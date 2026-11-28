@@ -252,7 +252,7 @@ namespace AstroDX.Tests
 			}
 
 			Assert.That(panel.gameObject.activeSelf, Is.False);
-			Touch(menu.Root.Find("LibraryPanel/OpenOnlineCatalog"));
+			Touch(menu.Root.Find("LibraryPanel/DownloadMenu/OpenOnlineCatalog"));
 			Assert.That(menu.Current, Is.EqualTo(UiPanel.OnlineCatalog));
 			Assert.That(panel.gameObject.activeInHierarchy, Is.True);
 			Assert.That(menu.Root.Find("LibraryPanel").gameObject.activeSelf, Is.False);
@@ -271,6 +271,20 @@ namespace AstroDX.Tests
 			Assert.That(Button(panel, "Back").interactable, Is.True);
 			menu.SetOnlineCatalogStatus("Failed. Try again.", false);
 			Assert.That(import.interactable, Is.True);
+			menu.SetOnlineCatalogStatus("Downloading…", true);
+			menu.SetOnlineCatalogProgress(1, 512, 1024);
+			var progress = panel.Find("ProgressTrack/ProgressFill").GetComponent<UnityEngine.UI.Image>();
+			Assert.That(progress.gameObject.activeInHierarchy, Is.True);
+			Assert.That(progress.fillAmount, Is.EqualTo(0.5f));
+			menu.SetOnlineCatalogProgress(1, 1024, -1);
+			Assert.That(progress.gameObject.activeInHierarchy, Is.False);
+			menu.SetInstalledOnlineSongs(new System.Collections.Generic.HashSet<System.Guid> { System.Guid.Parse("3c6c9eff-2bc1-491a-a63f-eee8b72ef714") });
+			menu.SetOnlineCatalogStatus("", false);
+			Button(panel, "PrevPage").onClick.Invoke();
+			Assert.That(import.interactable, Is.False);
+			Assert.That(import.transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("Downloaded"));
+			Assert.That(panel.Find("SongRow0/Artist").GetComponent<UnityEngine.UI.Text>().text, Does.StartWith("Downloaded"));
+			Assert.That(panel.Find("ChartSources").childCount, Is.EqualTo(3));
 			Button(panel, "Back").onClick.Invoke();
 			Assert.That(menu.Current, Is.EqualTo(UiPanel.Library));
 		}

@@ -18,7 +18,7 @@ namespace AstroDX.Runtime.Content
         private const int DownloadTimeoutMilliseconds = 25000;
 
         /// <summary>Downloads and publishes one online song. Call from a background thread.</summary>
-        public static void Queue(string inboxDirectory, Guid songId)
+        public static void Queue(string inboxDirectory, Guid songId, Action<int, long, long> progress = null)
         {
             string id = songId.ToString("D");
             Directory.CreateDirectory(inboxDirectory);
@@ -32,10 +32,11 @@ namespace AstroDX.Runtime.Content
             {
                 string api = $"{MajdataOrigin}/api3/api/maichart/{id}";
                 string chart = Path.Combine(staging, MaidataReader.MaidataFileName);
-                Download(new Uri(api + "/chart?intent=download"), chart, ChartLimit);
+                Download(new Uri(api + "/chart?intent=download"), chart, ChartLimit, (bytes, total) => progress?.Invoke(0, bytes, total));
 
                 string track = Path.Combine(staging, "track.part");
-                Download(new Uri(api + "/track"), track, TrackLimit);
+                Download(new Uri(api + "/track"), track, TrackLimit, (bytes, total) => progress?.Invoke(1, bytes, total));
+                progress?.Invoke(2, 0, 0);
                 string trackName = TrackName(track);
                 string namedTrack = Path.Combine(staging, trackName);
                 File.Move(track, namedTrack);
@@ -75,7 +76,7 @@ namespace AstroDX.Runtime.Content
             }
         }
 
-        private static void Download(Uri uri, string destination, int limit)
+        private static void Download(Uri uri, string destination, int limit, Action<long, long> progress)
         {
             using var deadline = new CancellationTokenSource(DownloadTimeoutMilliseconds);
             try
@@ -122,6 +123,8 @@ namespace AstroDX.Runtime.Content
                     using var output = File.Open(destination, FileMode.CreateNew, FileAccess.Write);
                     var buffer = new byte[64 * 1024];
                     int size = 0;
+                    int lastStep = -1;
+                    progress(0, expected);
                     while (true)
                     {
                         deadline.Token.ThrowIfCancellationRequested();
@@ -132,6 +135,12 @@ namespace AstroDX.Runtime.Content
                         if (size > limit)
                             throw new InvalidDataException("Majdata download exceeded the permitted size.");
                         output.Write(buffer, 0, count);
+                        int step = expected > 0 ? (int)(100L * size / expected) : size / (256 * 1024);
+                        if (step != lastStep)
+                        {
+                            lastStep = step;
+                            progress(size, expected);
+                        }
                     }
 
                     deadline.Token.ThrowIfCancellationRequested();

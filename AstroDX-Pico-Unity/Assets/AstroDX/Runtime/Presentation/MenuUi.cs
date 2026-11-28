@@ -235,7 +235,7 @@ namespace AstroDX.Runtime.Presentation
 			Arcade.Circle(mark.transform, "Center", Arcade.Cyan, 23f, Vector2.zero);
 			Arcade.Circle(mark.transform, "Satellite", Arcade.Yellow, 17f, new Vector2(23f, 23f));
 			Arcade.Display(nav, "Wordmark", "AstroDX", 58, TextAnchor.MiddleLeft,
-				new Vector2(410f, 76f), new Vector2(-422f, 0f), Arcade.Ink);
+				new Vector2(320f, 76f), new Vector2(-467f, 0f), Arcade.Ink);
 
 			var size = new Vector2(200f, 62f);
 			var songs = Button(nav, "TabSongs", UiText.Songs, size, new Vector2(182f, 0f), () => LibraryRequested?.Invoke(), 32);
@@ -266,6 +266,12 @@ namespace AstroDX.Runtime.Presentation
 		{
 			var panel = BuildBase("LibraryPanel");
 			BuildTopNavTabs(panel, UiPanel.Library);
+#if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+			var tools = Arcade.Panel(panel, "DownloadMenu", Arcade.Ink,
+				new Vector2(238f, 78f), new Vector2(-174f, 367f)).rectTransform;
+			Arcade.Paint(Button(tools, "OpenOnlineCatalog", UiText.OnlineImport, new Vector2(218f, 62f),
+				Vector2.zero, () => OnlineImportRequested?.Invoke(), 30), Arcade.Cyan, Arcade.Ink);
+#endif
 
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(644f, 648f), new Vector2(-426f, -33f));
 			Label(panel, "LibraryTitle", UiText.SongSelect, 43, TextAnchor.MiddleLeft,
@@ -294,11 +300,9 @@ namespace AstroDX.Runtime.Presentation
 			nextSongPage = Button(panel, "NextPage", UiText.Next, new Vector2(190f, 58f), new Vector2(-225f, -230f),
 				() => ChangeSongPage(1), 31);
 #if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
-			Arcade.Paint(Button(panel, "OpenOnlineCatalog", UiText.OnlineImport, new Vector2(198f, 57f),
-				new Vector2(-630f, -306f), () => OnlineImportRequested?.Invoke(), 28), Arcade.Cyan, Arcade.Ink);
 			Arcade.Paint(Button(panel, "Import", UiText.ImportFiles, new Vector2(192f, 57f),
-				new Vector2(-425f, -306f), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
-			Button(panel, "Refresh", UiText.Rescan, new Vector2(184f, 57f), new Vector2(-231f, -306f),
+				new Vector2(-575f, -306f), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
+			Button(panel, "Refresh", UiText.Rescan, new Vector2(184f, 57f), new Vector2(-278f, -306f),
 				() => RefreshRequested?.Invoke(), 28);
 #else
 			Arcade.Paint(Button(panel, "Import", UiText.ImportRefresh, new Vector2(290f, 57f),
@@ -998,6 +1002,9 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 #if UNITY_ANDROID
+		public void SetInstalledOnlineSongs(HashSet<Guid> ids) => _onlineCatalogPanel.SetInstalled(ids);
+		public void SetOnlineCatalogProgress(int stage, long received, long total) =>
+			_onlineCatalogPanel.SetProgress(stage, received, total);
 		public void SetOnlineCatalogStatus(string message, bool busy) => _onlineCatalogPanel.SetStatus(message, busy);
 #endif
 

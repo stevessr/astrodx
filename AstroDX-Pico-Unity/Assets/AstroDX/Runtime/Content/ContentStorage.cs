@@ -229,14 +229,14 @@ namespace AstroDX.Runtime.Content
             return false;
         }
 
-        internal ImportReport DownloadOnlineSong(Guid id)
+        internal ImportReport DownloadOnlineSong(Guid id, Action<int, long, long> progress = null)
         {
             EnsureDirectories();
             string existing = FindOnlineSong(OnlineSongSource(id));
             if (existing != null)
                 return new ImportReport { Installed = new[] { existing } };
 
-            MajdataOnlineDownload.Queue(OnlineInbox, id);
+            MajdataOnlineDownload.Queue(OnlineInbox, id, progress);
             return ImportOnlinePackages(new[] { Path.Combine(OnlineInbox, $"majdata-{id:D}.adx") });
         }
 
@@ -290,6 +290,31 @@ namespace AstroDX.Runtime.Content
         }
 
         private static string OnlineSongSource(Guid id) => $"https://majdata.net/song?id={id:D}";
+
+        internal static HashSet<Guid> InstalledOnlineSongs(ContentIndex index)
+        {
+            var result = new HashSet<Guid>();
+            foreach (var song in index.Songs)
+            {
+                if (string.IsNullOrEmpty(song.AudioPath) || song.Difficulties.Length == 0) continue;
+                try
+                {
+                    var source = new FileInfo(Path.Combine(song.Directory, "SOURCE.txt"));
+                    if (!source.Exists || source.Length > 4096) continue;
+                    using var reader = source.OpenText();
+                    string line = reader.ReadLine();
+                    const string prefix = "https://majdata.net/song?id=";
+                    if (line != null && line.StartsWith(prefix, StringComparison.Ordinal)
+                        && Guid.TryParseExact(line.Substring(prefix.Length), "D", out Guid id))
+                        result.Add(id);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // An inaccessible source marker must not hide the rest of the library.
+                }
+            }
+            return result;
+        }
 
         private string FindOnlineSong(string source)
         {

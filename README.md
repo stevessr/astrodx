@@ -30,13 +30,20 @@ Turn on **Mirror right cabinet** to show the same playfield on the right side.
 
 ## Online chart import on PICO
 
-In AstroDX PICO 0.3.0 or later on the headset, open **Songs ▸ Online Import**, select a
-chart from the built-in Majdata.Net catalog, and press **Download & Import**.
-AstroDX downloads and checks the chart on the headset, then selects the song in
-Songs. Opening a chart already in the library skips the download.
+On PICO, open **Online Import** from the separate download block at the top of
+**Songs**. Choose a recommended Majdata.Net chart and press **Download & Import**.
+The status bar shows chart and audio transfer progress separately (or received
+KiB when the server does not report a length), followed by validation and import.
+Installed Majdata charts are marked **Downloaded** and cannot be queued again
+from the catalog. **Back** returns to the song library.
 
-For other charts, the optional [PICO web catalog](https://stevessr.github.io/astrodx/online-import/?platform=pico)
-accepts Majdata.Net song links and can hand them off to the app.
+The download menu also links to [Fanmade Portal](https://fanmadeportal.com/top/),
+[SimaiHub](https://simaihub.dev/), and [INOTE](https://adxdls.saop.cc/en).
+These open in the headset browser, not the built-in downloader. For content you
+have permission to use, place a compatible package containing both the chart and
+audio into `AstroDX/Inbox/` and choose **Songs ▸ Import Files**. The optional
+[PICO web catalog](https://stevessr.github.io/astrodx/online-import/?platform=pico)
+still supports handoff for other Majdata.Net song links.
 
 ## Online chart import on Linux
 

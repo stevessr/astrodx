@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Arcade = AstroDX.Runtime.Presentation.ArcadeMenuStyle;
 using AstroDX.Runtime.Content;
 using UnityEngine;
@@ -27,6 +28,12 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button _download;
 		readonly Text _status;
 		readonly GameObject _statusRail;
+		readonly Image _progressTrack;
+		readonly Image _progressFill;
+		HashSet<Guid> _installed = new();
+		int _stage = -1;
+		long _received;
+		long _total;
 
 		int _page;
 		int _selectedRow;
@@ -42,13 +49,19 @@ namespace AstroDX.Runtime.Presentation
 			_request = request;
 			_labels = labels;
 			_labels.Bind(Arcade.Display(panel, "Title", string.Empty, 62, TextAnchor.MiddleLeft,
-				new Vector2(810f, 84f), new Vector2(-320f, 367f), Arcade.Ink), UiText.OnlineImport);
+				new Vector2(490f, 84f), new Vector2(-505f, 367f), Arcade.Ink), UiText.OnlineImport);
 			var backButton = Arcade.Button(panel, "Back", string.Empty, new Vector2(220f, 72f), new Vector2(610f, 367f), back, 35);
 			BindButton(backButton, UiText.Back);
 
+			var sources = Arcade.Panel(panel, "ChartSources", Arcade.Ink, new Vector2(722f, 78f),
+				new Vector2(121f, 367f)).rectTransform;
+			AddSource(sources, "Fanmade Portal", "https://fanmadeportal.com/top/", -235f);
+			AddSource(sources, "SimaiHub", "https://simaihub.dev/", 0f);
+			AddSource(sources, "INOTE", "https://adxdls.saop.cc/en", 235f);
+
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(798f, 640f), new Vector2(-356f, -22f));
 			_labels.Bind(Arcade.Display(panel, "CatalogTitle", string.Empty, 34, TextAnchor.MiddleLeft,
-				new Vector2(744f, 42f), new Vector2(-356f, 266f), Arcade.Ink), UiText.RecommendedCharts);
+				new Vector2(744f, 42f), new Vector2(-356f, 266f), Arcade.Ink), UiText.MajdataCatalog);
 
 			for (int i = 0; i < RowsPerPage; i++)
 			{
@@ -99,13 +112,39 @@ namespace AstroDX.Runtime.Presentation
 				new Vector2(0f, -231f), RequestSelected, 43);
 			Arcade.Paint(_download, Arcade.Yellow, Arcade.Ink);
 
+			_labels.Bind(Arcade.Display(card, "ExternalImportHint", "", 25, TextAnchor.MiddleCenter,
+				new Vector2(630f, 35f), new Vector2(0f, -288f), Arcade.Muted, 19), UiText.ExternalImportHint);
+
 			_statusRail = Arcade.Panel(panel, "StatusRail", Arcade.Ink, new Vector2(1510f, 64f),
 				new Vector2(0f, -391f)).gameObject;
 			_status = Arcade.Display(panel, "Status", "", 27, TextAnchor.MiddleCenter,
 				new Vector2(1440f, 59f), new Vector2(0f, -391f), Arcade.White, 19);
 
+			_progressTrack = Arcade.Panel(panel, "ProgressTrack", Arcade.Muted, new Vector2(1440f, 8f),
+				new Vector2(0f, -416f));
+			_progressFill = Arcade.Panel(_progressTrack.transform, "ProgressFill", Arcade.Cyan, new Vector2(1440f, 8f), Vector2.zero);
+			_progressFill.type = Image.Type.Filled;
+			_progressFill.fillMethod = Image.FillMethod.Horizontal;
 			RefreshPage();
 			SetStatus(string.Empty, false);
+		}
+
+		static void AddSource(Transform parent, string name, string url, float x) =>
+			Arcade.Button(parent, name, name, new Vector2(221f, 60f),
+				new Vector2(x, 0f), () => Application.OpenURL(url), 27);
+
+		public void SetInstalled(HashSet<Guid> ids)
+		{
+			_installed = ids;
+			RefreshPage();
+		}
+
+		public void SetProgress(int stage, long received, long total)
+		{
+			_stage = stage;
+			_received = received;
+			_total = total;
+			RefreshStatus();
 		}
 
 		void BindButton(Button button, UiText key) => _labels.Bind(button.transform.Find("Label").GetComponent<Text>(), key);
@@ -114,14 +153,14 @@ namespace AstroDX.Runtime.Presentation
 		{
 			_message = message;
 			_busy = busy;
+			_stage = -1;
 			RefreshStatus();
 			RefreshControls();
 		}
 
 		public void RefreshLanguage()
 		{
-			RefreshSelection();
-			RefreshStatus();
+			RefreshPage();
 		}
 
 		void RefreshStatus()
@@ -129,8 +168,20 @@ namespace AstroDX.Runtime.Presentation
 			_status.text = string.IsNullOrWhiteSpace(_message)
 				? (_busy ? _labels.Get(UiText.DownloadingAndImporting) : string.Empty)
 				: _message;
+			bool determinate = _busy && (_stage == 0 || _stage == 1) && _total > 0;
+			if (_busy && _stage >= 0)
+			{
+				string phase = _labels.Get(_stage == 0 ? UiText.ChartTransfer :
+					_stage == 1 ? UiText.AudioTransfer : UiText.CheckingChart);
+				_status.text = _stage == 2 ? phase : determinate
+					? $"{phase} · {100L * _received / _total}%"
+					: $"{phase} · {_received / 1024} KiB";
+			}
 			UiBuilder.SetActive(_statusRail, _status.text.Length > 0);
-			UiBuilder.SetButtonLabel(_download, _labels.Get(_busy ? UiText.ImportInProgress : UiText.DownloadImport));
+			UiBuilder.SetActive(_progressTrack.gameObject, determinate);
+			_progressFill.fillAmount = determinate ? (float)_received / _total : 0f;
+			UiBuilder.SetButtonLabel(_download, _labels.Get(_installed.Contains(SelectedEntry.Id) ?
+				UiText.CatalogDownloaded : _busy ? UiText.ImportInProgress : UiText.DownloadImport));
 		}
 
 		void ChangePage(int delta)
@@ -151,11 +202,13 @@ namespace AstroDX.Runtime.Presentation
 
 			_selectedRow = row;
 			RefreshSelection();
+			RefreshStatus();
+			RefreshControls();
 		}
 
 		void RequestSelected()
 		{
-			if (!_busy)
+			if (!_busy && !_installed.Contains(SelectedEntry.Id))
 				_request?.Invoke(SelectedEntry.Id);
 		}
 
@@ -171,11 +224,13 @@ namespace AstroDX.Runtime.Presentation
 
 				OnlineCatalog.Entry entry = OnlineCatalog.Entries[entryIndex];
 				_rowTitles[i].text = entry.Title;
-				_rowArtists[i].text = entry.Artist;
+				_rowArtists[i].text = _installed.Contains(entry.Id)
+					? $"{_labels.Get(UiText.CatalogDownloaded)} · {entry.Artist}" : entry.Artist;
 			}
 
 			_pageLabel.text = $"{_page + 1} / {PageCount}";
 			RefreshSelection();
+			RefreshStatus();
 			RefreshControls();
 		}
 
@@ -219,7 +274,7 @@ namespace AstroDX.Runtime.Presentation
 				row.interactable = !_busy;
 			_previousPage.interactable = !_busy && _page > 0;
 			_nextPage.interactable = !_busy && _page < PageCount - 1;
-			_download.interactable = !_busy && _request != null;
+			_download.interactable = !_busy && _request != null && !_installed.Contains(SelectedEntry.Id);
 		}
 	}
 }

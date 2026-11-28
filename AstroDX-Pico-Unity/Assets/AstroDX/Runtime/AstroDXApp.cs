@@ -34,7 +34,6 @@ namespace AstroDX.Runtime
 #if UNITY_ANDROID
 		readonly Queue<Guid> _pendingOnlineSongs = new();
 		Guid? _downloadingOnlineSong;
-		string _onlineCatalogStatus = "";
 #endif
 		const float ContactRadiusMetres = 0.020f;
 
@@ -1114,7 +1113,6 @@ namespace AstroDX.Runtime
 		void OpenOnlineCatalog()
 		{
 			if (_phase.Current != AppPhase.Library) return;
-			_menu.SetOnlineCatalogStatus(_onlineCatalogStatus, _downloadingOnlineSong.HasValue || _pendingOnlineSongs.Count != 0);
 			_menu.ShowPanel(UiPanel.OnlineCatalog);
 			PlaceAgainstBoard();
 		}
@@ -1151,11 +1149,17 @@ namespace AstroDX.Runtime
 
 		void SetOnlineCatalogStatus(string status)
 		{
-			_onlineCatalogStatus = status;
 			_menu.SetOnlineCatalogStatus(status, _downloadingOnlineSong.HasValue || _pendingOnlineSongs.Count != 0);
 			SetContentStatus(status);
 		}
 #endif
+
+		void ReportOnlineProgress(int stage, long received, long total)
+		{
+#if UNITY_ANDROID
+			_menu.SetOnlineCatalogProgress(stage, received, total);
+#endif
+		}
 
 #if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 		void CheckOnlineInbox()
@@ -1189,11 +1193,15 @@ namespace AstroDX.Runtime
 				{
 					ContentOperation.ImportInbox => _content.ImportInbox(),
 					ContentOperation.ImportOnline => downloadId.HasValue
-						? _content.DownloadOnlineSong(downloadId.Value)
+						? _content.DownloadOnlineSong(downloadId.Value, (stage, received, total) =>
+							Post(() => ReportOnlineProgress(stage, received, total)))
 						: _content.ImportOnlineInbox(),
 					_ => null
 				};
 				var index = _content.Scan();
+#if UNITY_ANDROID
+				var installedOnlineSongs = ContentStorage.InstalledOnlineSongs(index);
+#endif
 				Post(() =>
 				{
 					_contentBusy = false;
@@ -1213,14 +1221,13 @@ namespace AstroDX.Runtime
 						_scanStatus += " · " + _debugSeedWarning;
 #endif
 #if UNITY_ANDROID
+					_menu.SetInstalledOnlineSongs(installedOnlineSongs);
 					if (downloadId.HasValue)
 					{
 						_downloadingOnlineSong = null;
 						if (report.Installed.Length > 0)
 						{
-							_onlineCatalogStatus = "";
-							_menu.SetOnlineCatalogStatus("", _pendingOnlineSongs.Count != 0);
-							if (_menu.Current == UiPanel.OnlineCatalog) OnLibraryRequested();
+							SetOnlineCatalogStatus(Text(UiText.CatalogDownloaded));
 						}
 						else
 							SetOnlineCatalogStatus(Text(UiText.CatalogImportFailed));
