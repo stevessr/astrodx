@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="浏览 Majdata.Net 的原创曲与社区谱面，一键导入 AstroDX 桌面版。">
+    <meta name="theme-color" content="#0e1525">
+    <link rel="canonical" href="https://stevessr.github.io/astrodx/online-import/">
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./catalog.js" defer></script>
+    <script src="./app.js" defer></script>
+    <title>AstroDX 曲库 · 在线导入</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="shell header-inner">
+        <a class="brand" href="./" aria-label="AstroDX 曲库首页">
+          <span class="brand-mark" aria-hidden="true"></span>
+          AstroDX
+        </a>
+        <nav aria-label="页面导航">
+          <a href="https://majdata.net/eventTag?id=Original">Majdata.Net 原创</a>
+          <a href="#setup">导入帮助</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section class="hero" aria-labelledby="page-title">
+        <div>
+          <h1 id="page-title">曲库在线导入</h1>
+          <p>浏览 Majdata.Net 的原创曲与社区谱面，点一下就能导入本机 AstroDX。</p>
+        </div>
+        <details class="paste-panel" hidden>
+          <summary>从曲目链接导入</summary>
+          <form id="paste-form">
+            <label for="song-url">Majdata.Net 曲目链接</label>
+            <div class="paste-controls">
+              <input id="song-url" type="url" placeholder="https://majdata.net/song?id=…" aria-describedby="paste-error" spellcheck="false" required>
+              <button class="primary" type="submit">导入</button>
+            </div>
+            <p id="paste-error" class="error" role="alert"></p>
+          </form>
+        </details>
+      </section>
+
+      <section class="library" aria-labelledby="catalog-title">
+        <div class="library-heading">
+          <h2 id="catalog-title">推荐谱面</h2>
+          <p id="catalog-count" role="status"></p>
+        </div>
+        <div class="toolbar" id="toolbar" hidden>
+          <div class="filters" role="group" aria-label="谱面分类">
+            <button type="button" data-category="all" aria-pressed="true">全部</button>
+            <button type="button" data-category="original" aria-pressed="false">原创曲</button>
+            <button type="button" data-category="community" aria-pressed="false">社区谱面</button>
+          </div>
+          <label class="search">
+            <span class="sr-only">搜索曲名、作曲、谱师或难度</span>
+            <span class="search-icon" aria-hidden="true"></span>
+            <input id="search" type="search" placeholder="搜索曲名、作曲、谱师或难度" spellcheck="false">
+          </label>
+        </div>
+        <div id="catalog" class="catalog"></div>
+        <p id="empty" class="empty" hidden>没有符合条件的谱面。试试其他关键词或切换分类。</p>
+        <noscript>
+          <p>请启用 JavaScript 使用在线曲库。你也可以浏览 <a href="https://majdata.net/eventTag?id=Original">Majdata.Net 原创曲</a>。</p>
+        </noscript>
+      </section>
+
+      <details id="setup" class="setup">
+        <summary>导入帮助</summary>
+        <p>在已注册在线导入协议的 Linux 桌面上，点击「导入 AstroDX」。浏览器询问时允许打开导入助手。助手会把谱包发送到本机 AstroDX，在游戏曲库查看导入结果。</p>
+        <p>如果浏览器没有打开导入助手，请检查桌面端的协议注册。<a href="https://github.com/stevessr/astrodx/tree/online-import/Tools/OnlineImport">桌面端配置说明</a></p>
+        <p>当前版本暂不推荐导入 <a href="https://majdata.net/song?id=96ade0a1-d785-4669-b9e0-721aa4288abd">月下繚乱 ~2022 Re:Master~</a> 的 EXPERT 谱面和 <a href="https://majdata.net/song?id=557ea0c8-4e5e-4681-8bcc-a4bca080b2d2">勇气之火</a> 的 MASTER 谱面。两个谱包含有当前 AstroDX 无法解析的谱面。</p>
+      </details>
+    </main>
+
+    <footer class="site-footer">
+      <div class="shell">
+        <p>曲名、曲师、谱师、难度及封面来自 <a href="https://majdata.net/">Majdata.Net</a>。每张卡片均附原谱链接。</p>
+      </div>
+    </footer>
+
+    <div id="import-feedback" class="feedback" hidden>
+      <p id="import-status" role="status"></p>
+      <a href="#setup">导入帮助</a>
+      <button id="dismiss-status" type="button" aria-label="关闭导入提示">×</button>
+    </div>
+
+    <template id="chart-card">
+      <article class="chart-card">
+        <div class="chart-details">
+          <div class="cover" aria-hidden="true"><img alt="" width="80" height="80" loading="lazy" decoding="async" referrerpolicy="no-referrer"></div>
+          <div class="chart-text">
+            <p class="category"></p>
+            <h3 class="chart-title"></h3>
+            <p class="artist"></p>
+          </div>
+        </div>
+        <p class="designer"></p>
+        <ul class="difficulties" aria-label="谱面难度"></ul>
+        <div class="chart-actions">
+          <a class="primary import" href="">导入 AstroDX <span aria-hidden="true">↗</span></a>
+          <a class="source" href="">查看原谱 <span aria-hidden="true">↗</span></a>
+        </div>
+      </article>
+    </template>
+  </body>
+</html>
