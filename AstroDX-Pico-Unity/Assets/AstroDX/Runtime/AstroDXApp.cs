@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Concurrent;
+#if UNITY_ANDROID && !UNITY_EDITOR
+using System.Collections.Generic;
+#endif
 using System.IO;
 using System.Threading;
 using AstroDX.Runtime.Content;
@@ -26,8 +29,12 @@ namespace AstroDX.Runtime
 		const string OnlineCatalogUrl = "https://stevessr.github.io/astrodx/online-import/";
 
 		enum ContentOperation { Scan, ImportInbox, ImportOnline }
-#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+#if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 		float _nextOnlineInboxCheck;
+#endif
+#if UNITY_ANDROID && !UNITY_EDITOR
+		readonly Queue<Guid> _pendingOnlineSongs = new();
+		Guid? _downloadingOnlineSong;
 #endif
 		const float ContactRadiusMetres = 0.020f;
 
@@ -219,6 +226,10 @@ namespace AstroDX.Runtime
 			RefreshLibraryText(); // renders the actionable empty state incl. the real content root
 			_contentBusy = true;
 			SetContentStatus("Scanning content at " + _contentRoot + " …");
+#if UNITY_ANDROID && !UNITY_EDITOR
+			Application.deepLinkActivated += OnAndroidOnlineLink;
+			OnAndroidOnlineLink(Application.absoluteURL);
+#endif
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 			StartCoroutine(SeedDebugThenScan());
@@ -362,7 +373,11 @@ namespace AstroDX.Runtime
 			_menu.LibraryRequested    = OnLibraryRequested;
 			_menu.ImportRequested     = OnImportRequested;
 			_menu.RefreshRequested    = OnRefreshRequested;
+#if UNITY_ANDROID && !UNITY_EDITOR
+			_menu.OnlineImportRequested = () => Application.OpenURL(OnlineCatalogUrl + "?platform=pico");
+#else
 			_menu.OnlineImportRequested = () => Application.OpenURL(OnlineCatalogUrl);
+#endif
 			_menu.SettingsRequested   = OnSettingsRequested;
 			_menu.SkinsRequested      = OnSkinsRequested;
 			_menu.BackRequested       = OnBackRequested;
@@ -445,7 +460,10 @@ namespace AstroDX.Runtime
 				return;
 
 			DrainMainThreadQueue();
-#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+#if UNITY_ANDROID && !UNITY_EDITOR
+			StartNextAndroidOnlineDownload();
+#endif
+#if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 			CheckOnlineInbox();
 #endif
 
@@ -594,6 +612,9 @@ namespace AstroDX.Runtime
 
 		void OnDestroy()
 		{
+#if UNITY_ANDROID && !UNITY_EDITOR
+			Application.deepLinkActivated -= OnAndroidOnlineLink;
+#endif
 			_recenterApplied = false;
 			_menuTouch?.Dispose();
 			_cabinet?.Dispose();
@@ -1044,7 +1065,65 @@ namespace AstroDX.Runtime
 
 		// ------------------------------------------------------------------ content
 
-#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+#if UNITY_ANDROID && !UNITY_EDITOR
+		void OnAndroidOnlineLink(string url)
+		{
+			const string prefix = "astrodx-import://majdata/";
+			if (string.IsNullOrEmpty(url) || !url.StartsWith(prefix, StringComparison.Ordinal)) return;
+
+			if (url.Length != prefix.Length + 36 || !Guid.TryParseExact(url.Substring(prefix.Length), "D", out Guid id))
+			{
+				SetContentStatus("Invalid Majdata song link.");
+				return;
+			}
+			if (_downloadingOnlineSong == id || _pendingOnlineSongs.Contains(id)) return;
+			if (_pendingOnlineSongs.Count >= 8)
+			{
+				SetContentStatus("Online import queue is full. Try again shortly.");
+				return;
+			}
+			_pendingOnlineSongs.Enqueue(id);
+			Debug.Log("[AstroDX] PICO online import requested: " + id);
+		}
+
+		void StartNextAndroidOnlineDownload()
+		{
+			if (_downloadingOnlineSong.HasValue || _pendingOnlineSongs.Count == 0 || _contentBusy) return;
+
+			Guid id = _pendingOnlineSongs.Dequeue();
+			_downloadingOnlineSong = id;
+			SetContentStatus("Downloading from Majdata.Net …");
+			StartBackground(() =>
+			{
+				string failure = null;
+				try
+				{
+					MajdataOnlineDownload.Queue(_content.OnlineInbox, id);
+				}
+				catch (Exception error)
+				{
+					failure = error.Message;
+				}
+				Post(() =>
+				{
+					_downloadingOnlineSong = null;
+					if (failure == null)
+					{
+						Debug.Log("[AstroDX] PICO online download queued: " + id);
+						SetContentStatus("Download ready · return to Songs to import");
+						_nextOnlineInboxCheck = 0f;
+					}
+					else
+					{
+						Debug.LogWarning("[AstroDX] Online download failed for " + id + ": " + failure);
+						SetContentStatus("Online download failed: " + failure);
+					}
+				});
+			});
+		}
+#endif
+
+#if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 		void CheckOnlineInbox()
 		{
 			if (_contentBusy || _phase.Current != AppPhase.Library || Time.unscaledTime < _nextOnlineInboxCheck)
@@ -1102,7 +1181,11 @@ namespace AstroDX.Runtime
 					{
 						string importedDirectory = Path.Combine(_contentRoot, report.Installed[report.Installed.Length - 1]);
 						int selected = Array.FindIndex(index.Songs, song => song.Directory == importedDirectory);
-						if (selected >= 0) _menu.SelectSong(selected);
+						if (selected >= 0)
+						{
+							_menu.SelectSong(selected);
+							Debug.Log("[AstroDX] Online import ready: " + index.Songs[selected].Title);
+						}
 					}
 					RefreshSkinPanel();
 					ApplySavedSkin();

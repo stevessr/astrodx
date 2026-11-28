@@ -20,6 +20,15 @@ We intended to open-source AstroDX after publishing to the iOS/Android app store
 
 # PICO Unity port status
 
+## Online chart import on PICO
+
+Install [AstroDX PICO 0.2.0](https://github.com/stevessr/astrodx/releases/tag/pico-online-import-v0.2.0)
+on the headset. Open **Songs ▸ Online Import**, or visit the
+[PICO catalog](https://stevessr.github.io/astrodx/online-import/?platform=pico) in Chrome on the headset.
+Tap **导入 AstroDX** on a chart and allow Chrome to open the game. AstroDX downloads
+and checks the chart on the headset, then selects the song in the library.
+The catalog also accepts Majdata.Net song links.
+
 ## Online chart import on Linux
 
 Open [AstroDX Online Import](https://stevessr.github.io/astrodx/online-import/)

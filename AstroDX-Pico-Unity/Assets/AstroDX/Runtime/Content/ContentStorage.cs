@@ -40,7 +40,7 @@ namespace AstroDX.Runtime.Content
         public string SongsDirectory { get; }
         public string SkinsDirectory { get; }
         public string InboxDirectory { get; }
-        private string OnlineInbox => Path.Combine(InboxDirectory, "Online");
+        internal string OnlineInbox => Path.Combine(InboxDirectory, "Online");
 
         /// <summary>Creates the content layout on demand (idempotent).</summary>
         public void EnsureDirectories()

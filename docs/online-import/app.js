@@ -20,10 +20,21 @@ const pasteError = document.querySelector('#paste-error');
 const feedback = document.querySelector('#import-feedback');
 const status = document.querySelector('#import-status');
 const setup = document.querySelector('#setup');
+const importMode = document.querySelector('#import-mode');
+const picoFallback = encodeURIComponent(document.querySelector('#pico-release').href);
+const requestedMode = new URLSearchParams(window.location.search).get('platform');
+const isAndroid = /\bAndroid\b/i.test(navigator.userAgent);
+if (requestedMode === 'pico' || (requestedMode !== 'linux' && isAndroid)) {
+  importMode.value = 'pico';
+}
+
 let activeCategory = 'all';
 let previousAction;
 
 function importHref(id) {
+  if (importMode.value === 'pico') {
+    return `intent://majdata/${id}#Intent;scheme=astrodx-import;package=com.astrodx.pico;S.browser_fallback_url=${picoFallback};end`;
+  }
   return 'astrodx-import://majdata/' + id;
 }
 
@@ -51,7 +62,10 @@ function chartFromUrl(value) {
 function showImportStatus(label, action) {
   previousAction = action;
   feedback.hidden = false;
-  status.textContent = label + '：请允许浏览器打开 AstroDX 导入助手，并在游戏曲库中查看结果。';
+  const guidance = importMode.value === 'pico'
+    ? '请允许浏览器打开 AstroDX，下载完成后在游戏曲库查看结果。'
+    : '请允许浏览器打开 AstroDX 或导入助手，再到游戏曲库查看结果。';
+  status.textContent = label + '：' + guidance;
 }
 
 function createCard(chart) {
@@ -78,7 +92,6 @@ function createCard(chart) {
   }
 
   const importLink = card.querySelector('.import');
-  importLink.href = importHref(chart.id);
   importLink.setAttribute('aria-label', '导入 AstroDX：' + chart.title);
   importLink.addEventListener('click', () => showImportStatus(chart.title, importLink));
 
@@ -89,6 +102,7 @@ function createCard(chart) {
 }
 
 const cards = charts.map((chart) => ({
+  id: chart.id,
   category: chart.category,
   content: createCard(chart),
   keywords: normalize([
@@ -96,6 +110,12 @@ const cards = charts.map((chart) => ({
     ...chart.levels.map(([tier, level]) => tier + ' ' + level),
   ].join(' ')),
 }));
+
+function updateImportLinks() {
+  for (const card of cards) {
+    card.content.querySelector('.import').href = importHref(card.id);
+  }
+}
 
 function filterCharts() {
   const terms = normalize(search.value).trim().split(/\s+/);
@@ -111,6 +131,9 @@ function filterCharts() {
 }
 
 catalog.append(...cards.map((card) => card.content));
+updateImportLinks();
+importMode.addEventListener('change', updateImportLinks);
+window.addEventListener('pageshow', updateImportLinks);
 search.addEventListener('input', filterCharts);
 for (const button of buttons) {
   button.addEventListener('click', () => {
@@ -121,6 +144,7 @@ for (const button of buttons) {
 }
 
 document.querySelector('#toolbar').hidden = false;
+importMode.closest('label').hidden = false;
 pasteForm.closest('details').hidden = false;
 filterCharts();
 

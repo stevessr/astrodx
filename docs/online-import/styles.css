@@ -132,6 +132,26 @@ nav a:hover, .source:hover {
   color: #d5e2f3;
 }
 
+.import-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.7rem;
+  margin-top: 1rem;
+  color: #d5e2f3;
+  font-size: 0.875rem;
+}
+
+.import-mode select {
+  min-height: 2.5rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid #53706f;
+  border-radius: 0.5rem;
+  background: #122637;
+  color: var(--text);
+  font: inherit;
+}
+
 .paste-panel, .setup {
   border: 1px solid var(--line);
   border-radius: 0.75rem;
@@ -402,10 +422,16 @@ input::placeholder {
   margin-block: 2.4rem;
 }
 
+.setup h3 {
+  margin: 0.25rem 1rem 0.5rem;
+  font-size: 1rem;
+}
+
 .setup p {
   margin: 0 1rem 0.9rem;
   color: var(--muted);
   font-size: 0.875rem;
+  overflow-wrap: anywhere;
 }
 
 .site-footer {

@@ -267,7 +267,7 @@ namespace AstroDX.Runtime.Presentation
 				() => ChangeSongPage(-1), 40);
 			nextSongPage = Arcade.Button(panel, "NextPage", "›", new Vector2(86f, 50f), new Vector2(-198f, -231f),
 				() => ChangeSongPage(1), 40);
-#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+#if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 			Arcade.Paint(Arcade.Button(panel, "OpenOnlineCatalog", "Online Import", new Vector2(198f, 57f),
 				new Vector2(-630f, -306f), () => OnlineImportRequested?.Invoke(), 28), Arcade.Cyan, Arcade.Ink);
 			Arcade.Paint(Arcade.Button(panel, "Import", "Import Files", new Vector2(192f, 57f),

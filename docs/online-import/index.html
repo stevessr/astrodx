@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="浏览 Majdata.Net 的原创曲与社区谱面，一键导入 AstroDX 桌面版。">
+    <meta name="description" content="浏览 Majdata.Net 的原创曲与社区谱面，导入 PICO 或 Linux 上的 AstroDX。">
     <meta name="theme-color" content="#0e1525">
     <link rel="canonical" href="https://stevessr.github.io/astrodx/online-import/">
     <link rel="stylesheet" href="./styles.css">
@@ -29,7 +29,14 @@
       <section class="hero" aria-labelledby="page-title">
         <div>
           <h1 id="page-title">曲库在线导入</h1>
-          <p>浏览 Majdata.Net 的原创曲与社区谱面，点一下就能导入本机 AstroDX。</p>
+          <p>浏览 Majdata.Net 的原创曲与社区谱面，导入 PICO 头显或 Linux 桌面上的 AstroDX。</p>
+          <label class="import-mode" hidden>
+            导入方式
+            <select id="import-mode">
+              <option value="linux">Linux（通用链接）</option>
+              <option value="pico">PICO（Android）</option>
+            </select>
+          </label>
         </div>
         <details class="paste-panel" hidden>
           <summary>从曲目链接导入</summary>
@@ -70,9 +77,14 @@
 
       <details id="setup" class="setup">
         <summary>导入帮助</summary>
-        <p>在已注册在线导入协议的 Linux 桌面上，点击「导入 AstroDX」。浏览器询问时允许打开导入助手。助手会把谱包发送到本机 AstroDX，在游戏曲库查看导入结果。</p>
-        <p>如果浏览器没有打开导入助手，请检查桌面端的协议注册。<a href="https://github.com/stevessr/astrodx/tree/online-import/Tools/OnlineImport">桌面端配置说明</a></p>
-        <p>当前版本暂不推荐导入 <a href="https://majdata.net/song?id=96ade0a1-d785-4669-b9e0-721aa4288abd">月下繚乱 ~2022 Re:Master~</a> 的 EXPERT 谱面和 <a href="https://majdata.net/song?id=557ea0c8-4e5e-4681-8bcc-a4bca080b2d2">勇气之火</a> 的 MASTER 谱面。两个谱包含有当前 AstroDX 无法解析的谱面。</p>
+        <h3>PICO 头显</h3>
+        <p>在发布页的 Assets 下载支持在线导入的 APK，并安装到头显。<a id="pico-release" href="https://github.com/stevessr/astrodx/releases/tag/pico-online-import-v0.2.0">PICO APK 下载</a></p>
+        <p>在头显内的 Chrome 打开这个网址，网页会预选「PICO（Android）」。也可以在页面顶部的「导入方式」手动切换。<a href="https://stevessr.github.io/astrodx/online-import/?platform=pico">https://stevessr.github.io/astrodx/online-import/?platform=pico</a></p>
+        <p>在「Transcend My Love」卡片上点「导入 AstroDX」。如果浏览器询问是否打开 AstroDX，选择「打开」。应用会下载并导入谱包，完成后可在游戏曲库查看。</p>
+        <p>如果已安装 APK，但浏览器没有打开 AstroDX，可切换到「Linux（通用链接）」再试一次。也可以展开「从曲目链接导入」，粘贴 Majdata.Net 的曲目链接。</p>
+        <h3>Linux 桌面</h3>
+        <p>在项目目录运行 <code>sh Tools/OnlineImport/install.sh</code> 注册导入助手。保留默认的「Linux（通用链接）」，点击「导入 AstroDX」，并在浏览器询问时允许打开助手。导入结果可在游戏曲库查看。<a href="https://github.com/stevessr/astrodx/tree/online-import/Tools/OnlineImport">桌面端安装脚本</a></p>
+        <p>当前版本暂不推荐导入 <a href="https://majdata.net/song?id=96ade0a1-d785-4669-b9e0-721aa4288abd">月下繚乱 ~2022 Re:Master~</a> 和 <a href="https://majdata.net/song?id=557ea0c8-4e5e-4681-8bcc-a4bca080b2d2">勇气之火</a>。AstroDX 目前无法解析前者的 EXPERT 谱面和后者的 MASTER 谱面。</p>
       </details>
     </main>
 
