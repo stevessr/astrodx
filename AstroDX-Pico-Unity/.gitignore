@@ -1,0 +1,52 @@
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]serSettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+.vs/
+/.vscode/
+/*.csproj
+/*.sln
+/*.slnx
+
+# Optional local model and imported cabinet artwork. The menu and playfield
+# also run on their own, which is the configuration used for public previews.
+/Assets/AstroDX/Art/Cabinet/Materials/
+/Assets/AstroDX/Art/Cabinet/Materials.meta
+/Assets/AstroDX/Art/Cabinet/Textures/
+/Assets/AstroDX/Art/Cabinet/Textures.meta
+/Assets/AstroDX/Resources/Cabinet/
+/Assets/AstroDX/Resources/Cabinet.meta
+
+# Songs/skins live in persistentDataPath, not in the Unity asset database.
+/Assets/UserContent/
+/Assets/LocalContent/
+/Assets/PaidResources/
+/Assets/AstroDX/UserContent/
+/Assets/AstroDX/Content/
+/Assets/StreamingAssets/Songs/
+/Assets/StreamingAssets/Skins/
+/Assets/StreamingAssets/Inbox/
+# Temporary Development Build staging; removed after success or failure.
+/Assets/StreamingAssets/Debug/
+/Assets/StreamingAssets/Debug.meta
+/Assets/Resources/Songs/
+/Assets/Resources/Skins/
+/Assets/Resources/Inbox/
+/Assets/**/[mM][aA][iI][dD][aA][tT][aA].[tT][xX][tT]
+/Assets/**/[sS][kK][iI][nN].[jJ][sS][oO][nN]
+/Assets/**/*.[aA][dD][xX]
+/Assets/**/*.[zZ][iI][pP]
+/Assets/**/*.[oO][gG][gG]
+/Assets/**/*.[mM][pP]3
+/Assets/**/*.[wW][aA][vV]
+/Assets/**/*.[fF][lL][aA][cC]
+/Assets/**/*.[mM]4[aA]
+/Assets/**/*.[aA][aA][cC]
+/Assets/AstroDX/**/*.[pP][nN][gG]
+/Assets/AstroDX/**/*.[jJ][pP][gG]
+/Assets/AstroDX/**/*.[jJ][pP][eE][gG]

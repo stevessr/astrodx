@@ -1,2 +1,22 @@
 # Macintosh index files
 .DS_Store
+
+# User-owned content is imported locally, never distributed with this source.
+/UserContent/
+/LocalContent/
+/PaidResources/
+*.[aA][dD][xX]
+*.[zZ][iI][pP]
+
+# Reviewed CC0 debug bundle; never a blanket exception for user-owned packages.
+!/DebugContent/AstroDX-Debug-CC0.adx
+/DebugContent/src/
+/DebugContent/__pycache__/
+
+# Machine-local assistant and PICO tool configuration.
+/.claude/
+/.mcp.json
+/.pico-env.json
+/CLAUDE.md
+/PICO-GENERAL-AGENTIC-TOOLS.AGENTS.md
+/PICO-UNITY-AGENTIC-TOOLS.AGENTS.md

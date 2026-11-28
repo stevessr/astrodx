@@ -1,0 +1,17 @@
+{
+    "name": "AstroDX.Editor",
+    "rootNamespace": "AstroDX.Editor",
+    "references": [
+        "AstroDX.Runtime",
+        "AstroDX.Pico"
+    ],
+    "includePlatforms": ["Editor"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

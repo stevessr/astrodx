@@ -18,6 +18,174 @@ This game is a clean-room implementation of maimai, and has been developed witho
 
 We intended to open-source AstroDX after publishing to the iOS/Android app stores. Paid assets will be excluded to comply with licenses.
 
+# PICO Unity port status
+
+## PICO preview downloads
+
+The [PICO menu preview](https://github.com/stevessr/astrodx/releases/tag/pico-menu-preview-v0.1.0)
+is an unofficial development build for PICO 4 Ultra with PICO OS 5.14.0 or newer.
+It includes the arcade-style selection menu, score results, and eight CC0 practice
+and debug songs. The virtual playfield works without the optional imported cabinet model.
+
+- [PICO preview APK](https://github.com/stevessr/astrodx/releases/download/pico-menu-preview-v0.1.0/AstroDX-Pico.apk)
+
+- [Open Rhythm practice pack](https://github.com/stevessr/astrodx/releases/download/pico-menu-preview-v0.1.0/AstroDX-Open-Rhythm-01.adx)
+  adds six tracks and 18 Simai charts. The archive includes source links, credits and licenses.
+
+- [Majdata.Net](https://majdata.net/) hosts community-authored maimai charts.
+  Check each chart’s download availability and the music and chart permissions.
+  To import a compatible package on PICO, place it in the application’s `AstroDX/Inbox/`
+  folder and choose **Import & Refresh** from the Songs menu.
+
+- [AstroDX-Pico-Unity/](AstroDX-Pico-Unity) is an initialized Unity 6000.3.27f1 URP project targeting Android, recorded in `AstroDX-Pico-Unity/.pico-cli/config.json` (`mode=picoxr`, `devices=["pico 4 ultra"]`, `business_type=toC`, `pico_unity_init_completed=true`).
+- Installed SDK: `com.unity.xr.picoxr` 3.4.0 from the official [PICO Unity Integration SDK](https://github.com/Pico-Developer/PICO-Unity-Integration-SDK) `release_3.4.0` tag, plus `com.unity.ai.assistant` 2.21.0-pre.2. The OS6-only `com.bytedance.pico.xr` 6.1.1 toolchain (SpatialAdapter/MCP Extensions) was removed after verification: PICO OS 6 runs only on PICO Space Pro/new Emulator, while PICO 4 Ultra is supported on PICO OS 5.14.0+ via Integration SDK 3.4.0.
+- Runtime verification requires a PICO 4 Ultra on OS 5.14.0+. APK installation, foreground startup, binocular library rendering and five-song import have been observed on a PICO A9210. Native menu input and gameplay touch latency require separate hardware validation; startup alone does not establish working controls.
+- The missing gameplay/input/UI sources were reconstructed under `AstroDX-Pico-Unity/Assets/AstroDX/` (namespace `AstroDX.Runtime`): gameplay engine with all 12 slide families and public scoring, official MIT-licensed [SimaiSharp](https://github.com/reflektone-games/SimaiSharp) vendored at commit `9fe61f0560a7ea7ca6d3765ee4a023b4493c8b2a` (`Assets/ThirdParty/SimaiSharp/`), secure ADX/ZIP content importer, PICO OS 5 native hand input (`AstroDX.Pico`), and the full play/render/audio UI flow. Reconstructed timing windows, board radii and visual constants are documented approximations, not binary parity with the original app.
+- Paid/user-owned songs and skins are **not distributed** with this repository or player builds. Users extract/export their own lawful copies and import them into `Android/data/com.astrodx.pico/files/AstroDX/` (`Songs/`, `Skins/`, or `.adx`/`.zip` packages in `Inbox/`). The sole bundled-media exception is the reviewed **eight-song CC0 practice and debug package**, permitted only in Editor/Development workflows below. Release builds use external song content.
+- Hand tracking must be enabled via the PICO Inspector (`Assets/Resources/PXR_ProjectSetting.asset`, Hand Tracking checkbox). It is now enabled and saved (`handTracking=1`). The build command still checks this prerequisite and never changes the SDK setting itself.
+- Editor workflow: run **AstroDX ▸ Create or Open Game Scene** (creates/saves `Assets/AstroDX/Scenes/AstroDX.unity`, wires the camera/tracking root/board/input/app, sets `com.astrodx.pico`), then Play; or use **AstroDX ▸ Build Android Development APK**. The EditMode suite covers gameplay/input/content, direct-touch menu presses (press bands, cancel-on-loss, disabled controls, independent fingers), debug-import idempotence, user-content preservation, tamper rejection and development/release resource boundaries.
+
+## Cabinet and menu controls
+
+- With the optional local cabinet model installed, the scene displays the `DX Unity` model from the MIT-licensed
+  [MaiDXR](https://github.com/xiaopeng12138/MaiDXR) project is posed from the board transform, with the
+  game's playfield (Tap ring = playfield radius 1) landing on the cabinet's P1 panel (model button ring
+  radius 0.3226 m, panel lean-back 20°). Board defaults match the model 1:1 (radius 0.32 m,
+  distance 0.80 m, vertical −0.45 m, tilt 20°); any other board radius scales the cabinet by the same
+  factor, so playfield and cabinet always agree. Model provenance and local edits:
+  [`AstroDX-Pico-Unity/Assets/AstroDX/Art/Cabinet/SOURCE.md`](AstroDX-Pico-Unity/Assets/AstroDX/Art/Cabinet/SOURCE.md).
+- **Direct touch, no rays:** a fingertip (all ten joints) or a controller body ("hand ball") presses a
+  panel control when it comes within 2.2 cm of the panel plane while inside a control's rect, and
+  releases when it moves past 5.5 cm or leaves the control. A click fires only when a press is released
+  over the same control. Hand tracking must be active on the headset for hands to work.
+- **Desktop:** mouse clicks the world-space canvas through the Input System UI module.
+- Every touch point must observe a clean, non-touching frame before it can press; tracking loss,
+  disabled controls, hidden panels and missing sources cancel presses without clicks, so a hand that
+  appears inside the panel (or a controller that wakes up on it) can never phantom-click.
+- The menu and HUD share the panel plane a few centimetres in front of the board, so gameplay slides
+  and menu touches use one consistent geometry; the HUD (score, pause) floats above the cabinet.
+- Existing saved scenes automatically gain the controller touch source at startup. No XR provider,
+  package, controller prefab or gameplay fingertip gate is changed.
+
+
+## Bundled debug music (Editor / Development Build only)
+
+The repository includes [`DebugContent/AstroDX-Debug-CC0.adx`](DebugContent/AstroDX-Debug-CC0.adx)
+with **eight songs and 17 Simai charts**. Music credits and licenses are recorded
+in [LICENSES.md](DebugContent/LICENSES.md). The practice tracks are
+**Glass Tide** (112 BPM), **Copper Relay** (144 BPM) and **Violet Switchback**
+(174 BPM). Each has BASIC, ADVANCED, EXPERT and MASTER charts. The other five
+songs are the original debug set.
+
+- **Joth — Cyberpunk Moonlight Sonata v2** ([page](https://opengameart.org/content/cyberpunk-moonlight-sonata),
+  CC0), MP3, with the full diagnostic **Debug Chart (CC0)**.
+- **Deva / Abyss — Takeover** ([page](https://opengameart.org/content/kuesopop-takeover-electronic-music),
+  CC0), MP3, with the full diagnostic chart.
+- **Fupi — Melodic EDM Loops** ([page](https://opengameart.org/content/melodic-edm-loops),
+  CC0): three WAV/OGG loops (`Melodic EDM`, `Melodic Skippy EDM`, `Tense Bass Drums`)
+  with shortened debug charts.
+
+The five debug charts exercise gameplay features. The long MP3s cover all
+five note kinds, the 12 slide families and slide chains. The original practice
+charts follow the beat of their own tracks and increase in density and pattern
+complexity across difficulties. Each song folder includes a `LICENSE.md`.
+
+- **Editor:** open/create the game scene and press Play. The app imports the reviewed
+  package directly from repository `DebugContent/`; no manual Inbox copy is needed.
+  The saved scene starts the app at runtime; generated UI/audio objects are no longer
+  baked into the scene by the scene-generation command.
+- **Android:** use **AstroDX ▸ Build Android Development APK**. After the normal
+  preflight checks, this command temporarily stages only the exact hash-pinned bundle
+  in `Assets/StreamingAssets/Debug/`, then removes its own staged files after success
+  or failure. It refuses to overwrite/delete pre-existing staging content. The output
+  is `AstroDX-Pico-Unity/Builds/Android/AstroDX-Pico.apk`. This Development-only command
+  temporarily uses Android's debug signing key and restores the previous custom-keystore
+  preference in `finally`; it neither needs nor changes release signing credentials.
+- On the first launch of that bundle revision, the app streams it to a private temporary
+  file, verifies its SHA-256, and uses the existing secure archive importer. It does
+  **not** consume the user's Inbox or overwrite existing songs. A successful import
+  records `AstroDX/DebugSeed/<bundle-sha256>.done`; subsequent launches do not duplicate
+  the songs or recreate them after the user deletes them. A library with the previous
+  five-song marker imports only the three new practice tracks.
+- **Release builds:** the seed code is compiled out, and the build guard rejects the
+  entire debug staging folder. Development builds also reject any extra file or
+  modified bundle there; the folder is not a general exception for downloaded music.
+  Existing external library files are not deleted when changing build types.
+- **AstroDX ▸ Validate Debug Bundle Staging** checks development acceptance, release
+  rejection and staging cleanup without building an APK. The archive can be reproduced
+  offline with `python3 DebugContent/make_debug_package.py` — it reads the hash-pinned
+  audio from `DebugContent/src/` or, when that ignored folder is absent, recovers and
+  re-verifies the unchanged bytes from the current `AstroDX-Debug-CC0.adx`; changing
+  the bundle requires reviewing the resources and updating `DebugBundle.Sha256` / `Length`.
+  The new practice tracks are synthesized by the generator during the build.
+
+External Simai collections can use wrapper folders inside `.adx`, `.zip` or
+`.adx.zip`. Put packages in `Inbox/` and select **Import & Refresh**. The
+selected song and difficulty are retained when they are still present after a
+rescan. For a song with more than five charts, use the arrows on its difficulty
+card to reach the remaining charts.
+
+### Android build path requirement
+
+Unity's Android tools reject non-ASCII project paths, including this checkout's
+parent directory. Build from an ASCII-only **copy**, preserving the original:
+
+```bash
+mkdir -p /tmp/astrodx-build/AstroDX-Pico-Unity /tmp/astrodx-build/DebugContent
+rsync -a --exclude=Library --exclude=Temp --exclude=Logs --exclude=Builds \
+  AstroDX-Pico-Unity/ /tmp/astrodx-build/AstroDX-Pico-Unity/
+rsync -a --exclude=src DebugContent/ /tmp/astrodx-build/DebugContent/
+/home/steve/Unity/Hub/Editor/6000.3.27f1/Editor/Unity \
+  -projectPath /tmp/astrodx-build/AstroDX-Pico-Unity -buildTarget Android \
+  -batchMode -nographics -executeMethod AstroDX.Editor.ProjectCommands.BuildAndroid \
+  -quit -logFile /tmp/astrodx-android-build.log
+```
+
+Close the Editor before copying so the Inspector settings are saved. The sibling
+`DebugContent/` directory must accompany the project copy. Copy the resulting APK
+back from the ASCII workspace's `Builds/Android/` directory as needed.
+
+
+Verified in Unity batch mode: **55/55 EditMode regressions**, including eleven
+direct-touch press/release/cancel cases (press bands, lift-over-control clicks,
+slide-off cancels, tracking-loss rearm, disabled controls, independent fingers) and the
+development/release staging boundaries.
+A separate runtime-path smoke imported
+all five songs through `DebugContentDelivery`, decoded MP3/WAV/OGG through
+`AudioFileLoader` with non-silent PCM, parsed each chart, confirmed each chart ends
+before its audio, and completed each chart through `GameplayEngine`. Per-song
+licenses survived installation; a second seed install was a no-op. Offline rebuilding
+with no `src/` directory reproduced the exact archive bytes.
+The actual saved scene also passed a synthetic touch smoke:
+Library → Difficulty → Playing with decoded audio → Pause → Library, injecting
+world-space touch points in front of the real buttons on the cabinet panel — the same
+geometry a fingertip produces — through `MenuTouchRouter`, with real UGUI button
+events and application callbacks, not direct phase changes.
+That smoke ran on the cabinet rework as well: with the model present, the plate tilted 20° and the
+menu laid on the cabinet's P1 panel, a fingertip-shaped touch point in front of each real button drove
+Library → song row → difficulty row → Playing (decoded audio) → HUD Pause → Pause panel → Library
+again. It exercises the template's real canvas, buttons and callbacks, not direct phase changes — but
+it is still a synthetic touch point, not native hand hardware input.
+The ARM64 Development APK was built successfully from an ASCII-only workspace,
+copied to `AstroDX-Pico-Unity/Builds/Android/AstroDX-Pico.apk`, and verified with
+`aapt` and `apksigner`: `com.astrodx.pico`, version `0.1.0`, minimum API 29,
+target API 36, Android Debug signer, APK v2 signature valid. The APK's
+`assets/Debug/AstroDX-Debug-CC0.adx` matches the reviewed five-song bundle hash.
+The initial APK was installed successfully on the PICO A9210 at `192.168.3.52:5555`.
+Its process reached the foreground, a headset screenshot showed the five-song library,
+and all 15 installed song/chart/license file hashes matched the bundle. The seed marker
+listed exactly five installed folders. The user then reported that neither controllers
+nor hands could operate the menus, and asked for the maimai cabinet with hands touching
+the panel directly; the cabinet-and-touch rework above is the answer to that report.
+The cabinet-and-touch APK was rebuilt from the ASCII workspace (189,847,066 bytes,
+SHA-256 `27bf0c97718444edd4bb76b23a4eddef169f92a9bba1fcad70902bbf96f1aae2`), verified
+with `apksigner` (Android Debug signer, APK v2 valid), confirmed to contain the cabinet
+model payload (`DX Unity` node names inside the built data), and copied to
+`AstroDX-Pico-Unity/Builds/Android/AstroDX-Pico.apk`.
+A wearer's own hand/controller touches on the headset are still the missing evidence:
+the touch geometry is proven by the automated smokes and the model cannot be validated
+from a desktop, so treat launch checks as wiring checks, never as touch confirmation.
+
 # Q&A
 
 ## How do I download the iOS version?

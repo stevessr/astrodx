@@ -1,0 +1,1227 @@
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Threading;
+using AstroDX.Runtime.Content;
+using AstroDX.Runtime.Presentation;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.XR;
+
+namespace AstroDX.Runtime
+{
+	/// <summary>
+	///     Application root: owns content discovery, menus, audio clock, gameplay session and the board
+	///     presentation. The scene builder calls <see cref="ConfigureScene"/> with the camera, tracking
+	///     root, board and input hub; everything else (UI, renderer, audio, engine wiring) is created here.
+	///     Release builds require external user content. Editor/Development builds may
+	///     seed the reviewed CC0 debug songs without consuming the user's Inbox.
+	/// </summary>
+	[DisallowMultipleComponent]
+	public sealed class AstroDXApp : MonoBehaviour
+	{
+		const string ContentFolderName = "AstroDX";
+		const float ContactRadiusMetres = 0.020f;
+
+		[Header("Scene references (assigned by the scene builder; serialized so the saved scene survives)")]
+		[SerializeField] Camera    sceneCamera;
+		[SerializeField] Transform trackingRoot;
+		[SerializeField] Transform board;
+		[SerializeField] InputHub  inputHub;
+
+		readonly ConcurrentQueue<Action> _mainThreadQueue = new();
+		readonly AstroDXSettings         _settings        = new();
+		readonly AppPhaseMachine         _phase           = new();
+
+		ContentStorage _content;
+		ContentIndex   _index;
+		string         _contentRoot = string.Empty;
+		string         _scanStatus  = "Scanning…";
+		bool           _contentBusy;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+		string         _debugSeedWarning;
+#endif
+
+		SkinService        _skin;
+		CoverArtLoader     _coverLoader;
+		HitSoundPlayer     _hitSounds;
+		BoardVisual        _boardVisual;
+		NoteFieldRenderer  _field;
+		MenuUi             _menu;
+		HudUi              _hud;
+		MenuTouchRouter    _menuTouch;
+		XrJoystickLocomotion _locomotion;
+		CabinetGrabController _cabinetGrab;
+		XrControllerTouchSource _controllerSource;
+		CabinetVisual      _cabinet;
+		EventSystem        _eventSystem;
+		SongClock          _clock;
+		PlaySession        _session;
+		BoardCalibration   _calibration;
+		RecenterPolicy     _recenter;
+		HeadPoseTracker    _headTracker;
+
+		RhythmChart      _chart;
+		SongRecord       _song;
+		DifficultyRecord _difficulty;
+		AudioClip        _clip;
+		SongRecord       _clipSong; // owner of the cached decoded clip (retry reuse)
+
+		bool _built;
+		bool _recenterApplied;
+		bool _xrMenuWasPressed;
+		bool _judgedThisFrame;
+		int  _sessionToken; // bumped whenever a load/session is abandoned (Back / stop)
+		string _lastLoggedInputStatus;
+
+		Vector3    _lastBoardPos;
+		Quaternion _lastBoardRot;
+		Vector3    _lastBoardScale;
+		float      _lastBoardRadius = -1f;
+		bool       _boardLayoutDirty = true;
+
+		public AppPhase Phase => _phase.Current;
+
+		void Start() => Build();
+
+		// ------------------------------------------------------------------ configuration
+
+		/// <summary>
+		///     Called by the scene builder with the scene's camera, tracking root, board and input hub.
+		///     Stores scene references; runtime startup is also performed after a saved scene loads.
+		/// </summary>
+		public void ConfigureScene(Camera camera, Transform trackingRoot, Transform board, InputHub input)
+		{
+			sceneCamera       = camera;
+			this.trackingRoot = trackingRoot;
+			this.board        = board;
+			inputHub          = input;
+
+			if (Application.isPlaying) Build();
+		}
+
+		void Build()
+		{
+			if (_built)
+				return;
+
+			_built = true;
+
+			if (sceneCamera == null || board == null)
+			{
+				Debug.LogError("[AstroDX] ConfigureScene requires a camera and a board transform.");
+				enabled = false;
+				return;
+			}
+
+			_settings.Load();
+			QualitySettings.vSyncCount = 0;
+
+			_contentRoot = Path.Combine(Application.persistentDataPath, ContentFolderName);
+			_content     = new ContentStorage(_contentRoot);
+
+			// Transparent clear enables hardware passthrough (MR) on PICO when VST is active.
+			sceneCamera.clearFlags = CameraClearFlags.SolidColor;
+			sceneCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
+
+			_headTracker = sceneCamera.GetComponentInParent<HeadPoseTracker>();
+
+			SetupEventSystem();
+
+			_skin        = new SkinService();
+			_coverLoader = new CoverArtLoader();
+
+			// Board presentation.
+			var materials = new VisualMaterialCache();
+			_boardVisual = new BoardVisual(board, materials);
+			_boardVisual.SetBackgroundDim(_settings.BackgroundDim);
+			_boardVisual.SetCenterDisplayVisible(_settings.ShowCenterDisplay);
+			_field       = new NoteFieldRenderer(board, _skin, UiTheme.Font, materials);
+			_field.SetSpeed(_settings.NoteSpeed, _settings.TouchSpeed);
+
+			// UI.
+			var uiParent = new GameObject("AstroDXUiRoot").transform;
+			_menu = new MenuUi(uiParent, sceneCamera);
+			_menu.SetCoverLoader(_coverLoader);
+			_hud  = new HudUi(uiParent, sceneCamera);
+			_hud.PauseRequested = PauseGame;
+			HookMenuCallbacks();
+
+			_menuTouch = new MenuTouchRouter(_eventSystem, sceneCamera,
+				new[] { _menu.Canvas, _hud.Canvas }, uiParent);
+			_menuTouch.SetPlayBoard(board);
+			_menuTouch.RayFeedback = (rayId, isClick) => XrHaptics.PulseUi(rayId, isClick, _settings.HapticsEnabled);
+			_locomotion = new XrJoystickLocomotion { SnapTurnEnabled = _settings.SnapTurnEnabled };
+			_cabinetGrab = new CabinetGrabController();
+
+			// Cabinet model: the game's playfield is the cabinet's P1 panel, so the model is posed from
+			// the board every frame (see PlaceAgainstBoard). A missing model only logs.
+			_cabinet = CabinetVisual.Create(transform);
+			if (!_cabinet.Valid)
+				Debug.LogWarning("[AstroDX] " + _cabinet.MissingReason + " — running without the cabinet.");
+			else
+			{
+				_cabinet.ApplyLightIntensity(_settings.CabinetLightIntensity);
+				_cabinet.ApplyTheme((CabinetTheme2026)_settings.CabinetTheme);
+			}
+
+			// Audio.
+			var audioGo = new GameObject("AstroDXAudio");
+			audioGo.transform.SetParent(transform, false);
+			var source = audioGo.AddComponent<AudioSource>();
+			source.playOnAwake  = false;
+			source.loop         = false;
+			source.spatialBlend = 0f;
+			source.volume       = _settings.MusicVolume;
+
+			_clock = new SongClock();
+			_clock.BindSource(source);
+
+			var sfxGo = new GameObject("AstroDXHitSounds");
+			sfxGo.transform.SetParent(audioGo.transform, false);
+			var sfxSource = sfxGo.AddComponent<AudioSource>();
+			sfxSource.playOnAwake  = false;
+			sfxSource.loop         = false;
+			sfxSource.spatialBlend = 0f;
+			_hitSounds = new HitSoundPlayer(sfxSource);
+
+			_session     = new PlaySession();
+			_session.Judged += OnJudged;
+			_session.NoteEngaged += OnNoteEngaged;
+			_session.SlideCheckpointAdvanced += OnSlideCheckpointAdvanced;
+
+			_calibration = new BoardCalibration();
+			_calibration.Configure(board, trackingRoot, sceneCamera, _settings);
+
+			_recenter = new RecenterPolicy();
+
+			ConfigureInput();
+			if (_controllerSource != null)
+				_controllerSource.PlayMode = (ControllerPlayMode)_settings.ControllerPlayMode;
+			ApplyGraphicsQuality();
+
+			PlaceAgainstBoard();
+			_hud.SetVisible(false);
+
+			_phase.Set(AppPhase.Library);
+			_menu.ShowPanel(UiPanel.Library);
+			RefreshLibraryText(); // renders the actionable empty state incl. the real content root
+			_contentBusy = true;
+			SetContentStatus("Scanning content at " + _contentRoot + " …");
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+			StartCoroutine(SeedDebugThenScan());
+#else
+			StartBackground(() => BackgroundScan(import: false));
+#endif
+		}
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+		System.Collections.IEnumerator SeedDebugThenScan()
+		{
+			// The delivery enumerator is driven manually because a `yield return` may not
+			// sit inside a try/catch: seeding is optional, so ANY failure (inside the
+			// enumerator or while creating it) must surface as a warning and still fall
+			// through to the normal content scan instead of stranding the library screen.
+			System.Collections.IEnumerator seed = null;
+			string setupError = null;
+			try
+			{
+				seed = DebugContentDelivery.Install(ResolveDebugBundleSource(), _contentRoot,
+					message => { _debugSeedWarning = message; Debug.LogWarning("[AstroDX] " + message); });
+			}
+			catch (Exception error)
+			{
+				setupError = error.Message;
+			}
+
+			if (setupError != null)
+			{
+				_debugSeedWarning = "Debug bundle seed failed: " + setupError;
+				Debug.LogWarning("[AstroDX] " + _debugSeedWarning);
+			}
+			else
+			{
+				try
+				{
+					while (true)
+					{
+						object current = null;
+						try
+						{
+							if (!seed.MoveNext())
+								break;
+							current = seed.Current;
+						}
+						catch (Exception error)
+						{
+							_debugSeedWarning = "Debug bundle seed failed: " + error.Message;
+							Debug.LogWarning("[AstroDX] " + _debugSeedWarning);
+							break;
+						}
+
+						yield return current;
+					}
+				}
+				finally
+				{
+					(seed as IDisposable)?.Dispose();
+				}
+			}
+
+			StartBackground(() => BackgroundScan(import: false));
+		}
+
+		/// <summary>
+		///     Source of the reviewed CC0 bundle for development builds: the staged
+		///     <c>StreamingAssets/Debug/</c> copy packed by "Build Android Development APK".
+		///     In the Editor, Play mode falls back to <c>&lt;repository&gt;/DebugContent/</c>
+		///     so no staging step is needed; the file itself is optional everywhere.
+		/// </summary>
+		public static string ResolveDebugBundleSource()
+		{
+			string source = Path.Combine(Application.streamingAssetsPath,
+				DebugBundle.StagedFolderName, DebugBundle.PackageName);
+#if UNITY_EDITOR
+			string repositorySource = Path.GetFullPath(Path.Combine(Application.dataPath,
+				"..", "..", "DebugContent", DebugBundle.PackageName));
+			if (File.Exists(repositorySource)) source = repositorySource;
+#endif
+			return source;
+		}
+#endif
+
+		void ConfigureInput()
+		{
+			if (inputHub == null)
+				return;
+
+			// Upgrade existing saved scenes without requiring prefab or scene regeneration.
+			_controllerSource = inputHub.GetComponent<XrControllerTouchSource>();
+			if (_controllerSource == null)
+				_controllerSource = inputHub.gameObject.AddComponent<XrControllerTouchSource>();
+
+			// Visual hand/controller models live in AstroDX.Pico (which AstroDX.Runtime cannot
+			// reference directly). Use string-based lookup so old scenes auto-upgrade at runtime.
+			if (inputHub.GetComponent("PicoXrVisuals") == null)
+			{
+				var visualsType = System.Type.GetType("AstroDX.Pico.PicoXrVisuals, AstroDX.Pico");
+				if (visualsType != null)
+					inputHub.gameObject.AddComponent(visualsType);
+			}
+
+			var root = sceneCamera.transform.parent != null ? sceneCamera.transform.parent : trackingRoot;
+
+			var context = new InputContext
+			{
+				Board        = board,
+				TrackingRoot = root,
+				Camera       = sceneCamera,
+				PressDepth   = 0.018f,
+				ReleaseDepth = 0.045f,
+				ContactRadius = ContactRadiusMetres
+			};
+
+			inputHub.Configure(context);
+		}
+
+		void SetupEventSystem()
+		{
+			_eventSystem = EventSystem.current;
+			if (_eventSystem == null)
+			{
+				var go = new GameObject("AstroDXEventSystem");
+				_eventSystem = go.AddComponent<EventSystem>();
+			}
+
+			if (_eventSystem.GetComponent<InputSystemUIInputModule>() == null)
+				_eventSystem.gameObject.AddComponent<InputSystemUIInputModule>();
+
+			var legacy = _eventSystem.GetComponent<StandaloneInputModule>();
+			if (legacy != null)
+				legacy.enabled = false;
+		}
+
+		void HookMenuCallbacks()
+		{
+			_menu.SongSelected        = OnSongSelected;
+			_menu.DifficultySelected  = OnDifficultySelected;
+			_menu.StartChartRequested = OnStartChartRequested;
+			_menu.SkinSelected        = OnSkinSelected;
+			_menu.LibraryRequested    = OnLibraryRequested;
+			_menu.ImportRequested     = OnImportRequested;
+			_menu.RefreshRequested    = OnRefreshRequested;
+			_menu.SettingsRequested   = OnSettingsRequested;
+			_menu.SkinsRequested      = OnSkinsRequested;
+			_menu.BackRequested       = OnBackRequested;
+			_menu.ResumeRequested    = OnResumeRequested;
+			_menu.RetryRequested     = OnRetryRequested;
+			_menu.RecenterRequested  = OnRecenterRequested;
+			_menu.TimingOffsetDelta  = delta => { _settings.TimingOffsetSeconds += delta; SettingsChanged(); };
+			_menu.NoteSpeedDelta     = delta => { _settings.NoteSpeed = Mathf.Clamp(_settings.NoteSpeed + delta, 1.0f, 10.0f); SettingsChanged(); };
+			_menu.TouchSpeedDelta    = delta => { _settings.TouchSpeed = Mathf.Clamp(_settings.TouchSpeed + delta, 1.0f, 10.0f); SettingsChanged(); };
+			_menu.MusicVolumeDelta   = delta => { _settings.MusicVolume = Mathf.Clamp01(_settings.MusicVolume + delta); SettingsChanged(); };
+			_menu.HitSoundVolumeDelta = delta =>
+			{
+				_settings.HitSoundVolume   = Mathf.Clamp01(_settings.HitSoundVolume + delta);
+				_settings.HitSoundsEnabled = _settings.HitSoundVolume > 0.001f;
+				SettingsChanged();
+			};
+			_menu.BackgroundDimDelta = delta => { _settings.BackgroundDim = Mathf.Clamp(_settings.BackgroundDim + delta, 0f, 0.95f); SettingsChanged(); };
+			_menu.BoardRadiusDelta   = delta => { _settings.BoardRadius = Mathf.Clamp(_settings.BoardRadius + delta, 0.20f, 1.20f); SettingsChanged(); };
+			_menu.BoardDistanceDelta = delta => { _settings.BoardDistance = Mathf.Clamp(_settings.BoardDistance + delta, 0.30f, 2.00f); SettingsChanged(); };
+			_menu.BoardVerticalDelta = delta => { _settings.BoardVerticalOffset = Mathf.Clamp(_settings.BoardVerticalOffset + delta, -1.00f, 0.50f); SettingsChanged(); };
+			_menu.CabinetLightDelta  = delta =>
+			{
+				_settings.CabinetLightIntensity = Mathf.Clamp(_settings.CabinetLightIntensity + delta, 0f, 3f);
+				_cabinet?.ApplyLightIntensity(_settings.CabinetLightIntensity);
+				SettingsChanged();
+			};
+			_menu.ControllerModeCycle = delta => { _settings.ControllerPlayMode = (_settings.ControllerPlayMode + delta + 4) % 4; SettingsChanged(); };
+			_menu.HapticsToggle       = () => { _settings.HapticsEnabled = !_settings.HapticsEnabled; SettingsChanged(); };
+			_menu.CenterDisplayToggle = () => { _settings.ShowCenterDisplay = !_settings.ShowCenterDisplay; SettingsChanged(); };
+			_menu.SnapTurnToggle      = () => { _settings.SnapTurnEnabled = !_settings.SnapTurnEnabled; SettingsChanged(); };
+			_menu.CabinetThemeCycle   = delta =>
+			{
+				_settings.CabinetTheme = (_settings.CabinetTheme + delta + 3) % 3;
+				_cabinet?.ApplyTheme((CabinetTheme2026)_settings.CabinetTheme);
+				SettingsChanged();
+			};
+			_menu.GraphicsQualityCycle = delta =>
+			{
+				int currentPreset = _settings.GraphicsQuality > (int)GraphicsQualityPreset.Ultra
+					? (int)GraphicsQualityPreset.High
+					: _settings.GraphicsQuality;
+				int next = (currentPreset + delta + 4) % 4;
+				_settings.ApplyGraphicsPreset(next);
+				ApplyGraphicsQuality();
+				SettingsChanged();
+			};
+			_menu.RenderScaleDelta = delta =>
+			{
+				_settings.RenderScale = Mathf.Clamp(Mathf.Round((_settings.RenderScale + delta) * 20f) / 20f, 0.75f, 1.25f);
+				_settings.SyncGraphicsPresetFromValues();
+				ApplyGraphicsQuality();
+				SettingsChanged();
+			};
+			_menu.MsaaCycle = delta =>
+			{
+				_settings.MsaaLevel = AstroDXSettings.StepMsaa(_settings.MsaaLevel, delta);
+				_settings.SyncGraphicsPresetFromValues();
+				ApplyGraphicsQuality();
+				SettingsChanged();
+			};
+			_menu.FoveationCycle = delta =>
+			{
+				_settings.FoveationLevel = (_settings.FoveationLevel + delta + 5) % 5;
+				_settings.SyncGraphicsPresetFromValues();
+				ApplyGraphicsQuality();
+				SettingsChanged();
+			};
+		}
+
+		void ApplyGraphicsQuality()
+		{
+			GraphicsQualityController.Apply(_settings, sceneCamera, _cabinet);
+		}
+
+		// ------------------------------------------------------------------ update
+
+		void Update()
+		{
+			if (!_built)
+				return;
+
+			DrainMainThreadQueue();
+
+			float dt = Mathf.Min(Time.deltaTime, 0.05f);
+			var activeTrackingRoot = sceneCamera.transform.parent != null ? sceneCamera.transform.parent : trackingRoot;
+			bool controllerActive = _controllerSource == null || _controllerSource.RaysEnabled;
+			bool grabbingCabinet = _cabinetGrab != null &&
+				_cabinetGrab.Tick(board, activeTrackingRoot, dt, _phase.Current != AppPhase.Playing && controllerActive);
+			_locomotion?.Tick(activeTrackingRoot, sceneCamera, dt,
+				controllerActive && !grabbingCabinet);
+
+			if (_controllerSource != null)
+				_controllerSource.GameplayRaySweepEnabled = _phase.Current == AppPhase.Playing;
+
+			if (inputHub != null)
+			{
+				inputHub.Poll();
+				if (!string.Equals(_lastLoggedInputStatus, inputHub.Status, StringComparison.Ordinal))
+				{
+					_lastLoggedInputStatus = inputHub.Status;
+					Debug.Log("[AstroDX] " + _lastLoggedInputStatus);
+				}
+			}
+
+			_menuTouch.BeginFrame();
+			if (inputHub != null)
+			{
+				for (int i = 0; i < inputHub.MenuTouchCount; i++)
+				{
+					MenuTouchSample touch = inputHub.MenuTouches[i];
+					_menuTouch.Process(touch.Id, touch.WorldPoint, touch.Tracked);
+				}
+
+				for (int i = 0; i < inputHub.MenuRayCount; i++)
+				{
+					MenuRaySample ray = inputHub.MenuRays[i];
+					_menuTouch.ProcessRay(ray.Id, ray.Origin, ray.Direction, ray.TriggerDown, ray.Tracked);
+				}
+			}
+			_menuTouch.EndFrame();
+
+			HandleGlobalKeys();
+
+			_calibration.Tick();
+
+			_recenter.Tick(_calibration, sceneCamera, _headTracker, XRSettings.isDeviceActive);
+
+			if (!_recenterApplied && _recenter.InitialRecenterDone)
+				_recenterApplied = true;
+
+			PlaceAgainstBoardIfDirty();
+
+			_cabinet?.Tick(dt, inputHub != null ? inputHub.Frame.Held : 0UL, _phase.Current == AppPhase.Playing);
+
+			if (_boardVisual != null)
+			{
+				if (inputHub != null)
+					_boardVisual.SetGlows(inputHub.Frame.Held);
+				_boardVisual.Tick(dt);
+				_boardVisual.UpdateCenterDisplay(_session.Score, _phase.Current == AppPhase.Playing);
+			}
+
+			if (_phase.Current == AppPhase.Playing)
+				TickPlaying();
+		}
+
+		void TickPlaying()
+		{
+			var engine = _session.Engine;
+			if (engine == null)
+				return;
+
+			_clock.Step();
+			var chartTime = _clock.ChartTime;
+			var frame = inputHub != null ? inputHub.Frame : default;
+
+			_judgedThisFrame = false;
+			_session.Tick(chartTime, frame);
+
+			if (!_judgedThisFrame && (frame.Pressed & 0xFFUL) != 0)
+			{
+				if (_settings.HitSoundsEnabled)
+					_hitSounds?.PlayButtonTick(_settings.HitSoundVolume);
+				if (_settings.HapticsEnabled && inputHub != null)
+				{
+					ulong btnMask = frame.Pressed & 0xFFUL;
+					for (int b = 0; b < 8; b++)
+					{
+						if ((btnMask & (1UL << b)) != 0)
+							XrHaptics.PulseForSensor(b, inputHub.LeftHeldSensors, inputHub.RightHeldSensors, 0.14f, 0.012f);
+					}
+				}
+			}
+
+			_field.Tick(chartTime, engine.States, Time.deltaTime);
+			_hud.ApplyScore(_session.Score);
+			_hud.SetStatus(inputHub != null ? inputHub.Status : string.Empty);
+
+			if (_session.Finished)
+				ShowResults();
+		}
+
+		void HandleGlobalKeys()
+		{
+			bool backOrPause = false;
+
+			var keyboard = Keyboard.current;
+			if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+				backOrPause = true;
+
+			bool xrMenuDown = IsControllerMenuOrBackPressed();
+			if (xrMenuDown && !_xrMenuWasPressed)
+				backOrPause = true;
+			_xrMenuWasPressed = xrMenuDown;
+
+			if (!backOrPause)
+				return;
+
+			if (_phase.Current == AppPhase.Playing)
+				PauseGame();
+			else if (_phase.Current == AppPhase.Paused)
+				ResumeGame();
+			else if (_phase.Current == AppPhase.Results || _menu.Current != UiPanel.Library)
+				OnBackRequested();
+		}
+
+		static bool IsControllerMenuOrBackPressed()
+		{
+			var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+			if (left.isValid)
+			{
+				if (left.TryGetFeatureValue(UnityEngine.XR.CommonUsages.menuButton, out bool menuDown) && menuDown)
+					return true;
+				if (left.TryGetFeatureValue(UnityEngine.XR.CommonUsages.secondaryButton, out bool yDown) && yDown)
+					return true;
+			}
+
+			var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+			if (right.isValid && right.TryGetFeatureValue(UnityEngine.XR.CommonUsages.secondaryButton, out bool bDown) && bDown)
+				return true;
+
+			return false;
+		}
+
+		void OnDisable() => _menuTouch?.CancelAll();
+
+		void OnDestroy()
+		{
+			_recenterApplied = false;
+			_menuTouch?.Dispose();
+			_cabinet?.Dispose();
+
+			if (_session != null)
+			{
+				_session.Judged -= OnJudged;
+				_session.NoteEngaged -= OnNoteEngaged;
+				_session.SlideCheckpointAdvanced -= OnSlideCheckpointAdvanced;
+			}
+
+			_clock?.Stop();
+			ReleaseClip();
+			_hitSounds?.Dispose();
+			_coverLoader?.Dispose();
+			_skin?.Dispose();
+		}
+
+		// ------------------------------------------------------------------ menu actions
+
+		void OnSongSelected(int index)
+		{
+			if (_index?.Songs == null || index < 0 || index >= _index.Songs.Length)
+				return;
+
+			_song = _index.Songs[index];
+			_menu.SetSong(_song);
+			_menu.ShowPanel(UiPanel.Difficulty);
+			PlaceAgainstBoard();
+		}
+
+		void OnDifficultySelected(int index)
+		{
+			if (_song?.Difficulties == null || index < 0 || index >= _song.Difficulties.Length)
+				return;
+
+			_difficulty = _song.Difficulties[index];
+			StartChartLoad();
+		}
+
+		void OnStartChartRequested(int songIndex, int difficultyIndex)
+		{
+			if (_index?.Songs == null || songIndex < 0 || songIndex >= _index.Songs.Length)
+				return;
+
+			_song = _index.Songs[songIndex];
+			if (_song?.Difficulties == null || difficultyIndex < 0 || difficultyIndex >= _song.Difficulties.Length)
+				return;
+
+			_difficulty = _song.Difficulties[difficultyIndex];
+			StartChartLoad();
+		}
+
+		void OnLibraryRequested()
+		{
+			if (_phase.Current != AppPhase.Library)
+				return;
+
+			RefreshLibraryText();
+			_menu.ShowPanel(UiPanel.Library);
+			PlaceAgainstBoard();
+		}
+
+		void OnSkinSelected(int index)
+		{
+			if (index < 0 || _index?.Skins == null || index >= _index.Skins.Length)
+			{
+				_settings.SelectedSkin = string.Empty;
+				_skin.Apply(null);
+				ApplySkinToBoard();
+			}
+			else
+			{
+				var record = _index.Skins[index];
+				_settings.SelectedSkin = record.Name;
+				_skin.Apply(record);
+				ApplySkinToBoard();
+			}
+
+			_settings.Save();
+			RefreshSkinPanel();
+		}
+
+		void ApplySkinToBoard()
+		{
+			var ring = _skin.GetSprite(SkinKeys.Ring);
+			_boardVisual.SetSkinRing(ring);
+		}
+
+		void OnImportRequested()
+		{
+			if (_phase.Current != AppPhase.Library || _contentBusy)
+				return;
+
+			_contentBusy = true;
+			SetContentStatus("Importing packages from " + _contentRoot + "/Inbox …");
+			StartBackground(() => BackgroundScan(import: true));
+		}
+
+		void OnRefreshRequested()
+		{
+			if (_phase.Current != AppPhase.Library || _contentBusy)
+				return;
+
+			_contentBusy = true;
+			SetContentStatus("Rescanning " + _contentRoot + " …");
+			StartBackground(() => BackgroundScan(import: false));
+		}
+
+		void SetContentStatus(string status)
+		{
+			_scanStatus = status;
+			_menu.SetLibraryStatus(status);
+		}
+
+		void OnSettingsRequested()
+		{
+			_menu.SetSettingsValues(_settings, InputStatusText());
+			_menu.ShowPanel(UiPanel.Settings);
+			PlaceAgainstBoard();
+		}
+
+		void OnSkinsRequested()
+		{
+			RefreshSkinPanel();
+			_menu.ShowPanel(UiPanel.Skins);
+			PlaceAgainstBoard();
+		}
+
+		void OnBackRequested()
+		{
+			switch (_phase.Current)
+			{
+				case AppPhase.Playing:
+				case AppPhase.Paused:
+				case AppPhase.Results:
+					StopSessionToLibrary();
+					break;
+				case AppPhase.Library:
+					if (_menu.Current == UiPanel.Loading)
+						_sessionToken++;
+					if (_menu.Current != UiPanel.Library)
+					{
+						RefreshLibraryText();
+						_menu.ShowPanel(UiPanel.Library);
+						PlaceAgainstBoard();
+					}
+					break;
+				default:
+					// Leaving a loading/error screen: abandon any in-flight load.
+					_sessionToken++;
+					_phase.Set(AppPhase.Library);
+					RefreshLibraryText();
+					_menu.ShowPanel(UiPanel.Library);
+					PlaceAgainstBoard();
+					break;
+			}
+		}
+
+		void OnResumeRequested() => ResumeGame();
+
+		void OnRetryRequested()
+		{
+			if (_chart == null)
+			{
+				_menu.ShowPanel(UiPanel.Library);
+				return;
+			}
+
+			_sessionToken++;
+			_clock.Stop();
+			_session.Teardown();
+			BeginChartSession();
+		}
+
+		void OnRecenterRequested()
+		{
+			_recenter.ForceRecenter(_calibration, animate: false);
+			PlaceAgainstBoard();
+		}
+
+		void SettingsChanged()
+		{
+			_settings.Save();
+			_calibration.ApplyScale();
+			_field?.SetSpeed(_settings.NoteSpeed, _settings.TouchSpeed);
+			_boardVisual?.SetBackgroundDim(_settings.BackgroundDim);
+			_boardVisual?.SetCenterDisplayVisible(_settings.ShowCenterDisplay);
+			if (_controllerSource != null)
+				_controllerSource.PlayMode = (ControllerPlayMode)_settings.ControllerPlayMode;
+			if (_locomotion != null)
+				_locomotion.SnapTurnEnabled = _settings.SnapTurnEnabled;
+			_boardLayoutDirty = true;
+
+			if (_clock?.Source != null)
+				_clock.Source.volume = _settings.MusicVolume;
+
+			_menu.SetSettingsValues(_settings, InputStatusText() + "\nTiming offset applies on the next start/retry.");
+		}
+
+		// ------------------------------------------------------------------ session flow
+
+		void StartChartLoad()
+		{
+			if (_song == null || _difficulty == null)
+				return;
+
+			if (string.IsNullOrEmpty(_song.AudioPath))
+			{
+				ShowLoadingError("This song has no usable audio file (track.ogg / .mp3 / .wav).");
+				return;
+			}
+
+			_sessionToken++;
+			_menu.SetLoading("Loading chart…");
+			_menu.ShowPanel(UiPanel.Loading);
+			PlaceAgainstBoard();
+
+			var song       = _song;
+			var difficulty = _difficulty;
+
+			StartBackground(() =>
+			{
+				RhythmChart chart = null;
+				string error = null;
+				try
+				{
+					chart = MaidataReader.ReadChart(song, difficulty);
+					if (chart == null || chart.Notes == null || chart.Notes.Length == 0)
+						error = "Chart contains no notes.";
+				}
+				catch (Exception e)
+				{
+					error = "Chart parse failed: " + e.Message;
+				}
+
+				Post(() =>
+				{
+					if (error != null)
+					{
+						ShowLoadingError(error);
+						return;
+					}
+
+					_chart = chart;
+					BeginChartSession();
+				});
+			});
+		}
+
+		void BeginChartSession()
+		{
+			_menu.SetLoading("Loading audio…");
+			_menu.ShowPanel(UiPanel.Loading);
+
+			PlaceAgainstBoard();
+
+			_session.Teardown();
+			_session.Start(_chart, new GameplayOptions { TimingOffsetSeconds = _settings.TimingOffsetSeconds });
+
+			_field.Prepare(_chart);
+			_hud.Reset(_chart.Title, _chart.Difficulty, _chart.Level);
+
+			// Retry of the same song reuses the already-decoded clip (no second disk/web request).
+			if (_clip != null && ReferenceEquals(_clipSong, _song))
+			{
+				BeginPlayback();
+				return;
+			}
+
+			StartCoroutine(LoadAudioThenPlay(_sessionToken));
+		}
+
+		System.Collections.IEnumerator LoadAudioThenPlay(int token)
+		{
+			AudioClip clip = null;
+			string error = null;
+
+			yield return AudioFileLoader.Load(_song.AudioPath,
+				loaded => clip = loaded,
+				message => error = message);
+
+			// The user left the loading screen: discard the result instead of hijacking the UI.
+			if (token != _sessionToken)
+				yield break;
+
+			if (error != null || clip == null)
+			{
+				ShowLoadingError(error ?? "audio load failed");
+				yield break;
+			}
+
+			_clip     = clip;
+			_clipSong = _song;
+			BeginPlayback();
+		}
+
+		void BeginPlayback()
+		{
+			_clock.Source.volume = _settings.MusicVolume;
+			_clock.Start(_clip, _chart.FirstOffset);
+
+			_boardVisual?.SetCoverArt(_coverLoader?.Load(_song?.CoverPath));
+			_hud.ApplyScore(_session.Score);
+			_hud.SetVisible(true);
+			_menu.ShowPanel(UiPanel.None);
+			_phase.Set(AppPhase.Playing);
+		}
+
+		void ReleaseClip()
+		{
+			if (_clip != null)
+				Destroy(_clip);
+
+			_clip     = null;
+			_clipSong = null;
+		}
+
+		void PauseGame()
+		{
+			if (_phase.Current != AppPhase.Playing)
+				return;
+
+			_clock.Pause();
+			inputHub?.Clear(); // drop held/pressed edges so a resume cannot fire stale judgements
+			_phase.Set(AppPhase.Paused);
+			_menu.ShowPanel(UiPanel.Pause);
+			PlaceAgainstBoard();
+		}
+
+		void ResumeGame()
+		{
+			if (_phase.Current != AppPhase.Paused)
+				return;
+
+			_clock.Resume();
+			_phase.Set(AppPhase.Playing);
+			_menu.ShowPanel(UiPanel.None);
+		}
+
+		void ShowResults()
+		{
+			_clock.Stop();
+			inputHub?.Clear();
+			_phase.Set(AppPhase.Results);
+			_hud.SetVisible(false);
+
+			var score = _session.Score;
+			var title = _chart != null ? _chart.Title + "  [" + _chart.Difficulty + " " + _chart.Level + "]" : string.Empty;
+			_menu.SetResults(title, in score, score.Achievement);
+			_menu.ShowPanel(UiPanel.Results);
+			PlaceAgainstBoard();
+		}
+
+		void StopSessionToLibrary()
+		{
+			_sessionToken++;
+			_clock.Stop();
+			inputHub?.Clear();
+			_session.Teardown();
+			_field.Clear();
+			_boardVisual?.ClearCoverArt();
+			_hud.SetVisible(false);
+			ReleaseClip();
+			_chart = null;
+
+			_phase.Set(AppPhase.Library);
+			RefreshLibraryText();
+			_menu.ShowPanel(UiPanel.Library);
+			PlaceAgainstBoard();
+		}
+
+		void ShowLoadingError(string message)
+		{
+			_clock.Stop();
+			_session.Teardown();
+			_field.Clear();
+			_boardVisual?.ClearCoverArt();
+			_hud.SetVisible(false);
+
+			_phase.Set(AppPhase.Library);
+			_menu.SetLoading(message + "\n\nBack to library and check the song folder contents.");
+			_menu.ShowPanel(UiPanel.Loading);
+			PlaceAgainstBoard();
+		}
+
+		void OnJudged(Judgement judgement)
+		{
+			_judgedThisFrame = true;
+			_field.HandleJudgement(in judgement);
+			if (_settings.HitSoundsEnabled)
+				_hitSounds?.PlayJudgement(in judgement, _settings.HitSoundVolume);
+
+			int sensorId = ResolveNoteSensorId(judgement.NoteId);
+			if (sensorId >= 0 && sensorId < BoardLayout.TapCount)
+			{
+				Color gradeColor = GradePalette.Get(judgement.Flags, judgement.Grade);
+				_boardVisual?.TriggerButtonLed(sensorId, gradeColor);
+				_cabinet?.TriggerButtonLed(sensorId, gradeColor);
+			}
+
+			if ((judgement.Flags & NoteFlags.Break) != 0 && judgement.Grade != JudgeGrade.Miss)
+				_cabinet?.TriggerCabinetPulse(GradePalette.Get(judgement.Flags, judgement.Grade), 1.0f);
+
+			if (_settings.HapticsEnabled && sensorId >= 0 && inputHub != null)
+				XrHaptics.PulseJudgement(in judgement, sensorId, inputHub.LeftHeldSensors, inputHub.RightHeldSensors, true);
+		}
+
+		void OnNoteEngaged(Judgement judgement)
+		{
+			_judgedThisFrame = true;
+			_field.HandleNoteEngaged(in judgement);
+			if (_settings.HitSoundsEnabled)
+				_hitSounds?.PlayJudgement(in judgement, _settings.HitSoundVolume);
+
+			int sensorId = ResolveNoteSensorId(judgement.NoteId);
+			if (sensorId >= 0 && sensorId < BoardLayout.TapCount)
+			{
+				Color gradeColor = GradePalette.Get(judgement.Flags, judgement.Grade);
+				_boardVisual?.TriggerButtonLed(sensorId, gradeColor);
+				_cabinet?.TriggerButtonLed(sensorId, gradeColor);
+			}
+
+			if (_settings.HapticsEnabled && sensorId >= 0 && inputHub != null)
+				XrHaptics.PulseJudgement(in judgement, sensorId, inputHub.LeftHeldSensors, inputHub.RightHeldSensors, true);
+		}
+
+		void OnSlideCheckpointAdvanced(int noteId, int checkpointIndex, int totalCheckpoints)
+		{
+			if (_settings.HitSoundsEnabled)
+				_hitSounds?.PlaySlideTick(_settings.HitSoundVolume);
+
+			if (_settings.HapticsEnabled && inputHub != null)
+			{
+				if (inputHub.LeftHeldSensors != 0UL)
+					XrHaptics.Pulse(XRNode.LeftHand, 0.16f, 0.014f);
+				if (inputHub.RightHeldSensors != 0UL)
+					XrHaptics.Pulse(XRNode.RightHand, 0.16f, 0.014f);
+			}
+		}
+
+		int ResolveNoteSensorId(int noteId)
+		{
+			if (_chart?.Notes == null || noteId < 0 || noteId >= _chart.Notes.Length)
+				return -1;
+			return BoardLayout.GetSensorId(_chart.Notes[noteId].Location);
+		}
+
+		// ------------------------------------------------------------------ content
+
+		void BackgroundScan(bool import)
+		{
+			try
+			{
+				_content.EnsureDirectories();
+				var report = import ? _content.ImportInbox() : null;
+				var index = _content.Scan();
+				Post(() =>
+				{
+					_contentBusy = false;
+					_index = index;
+					_scanStatus = import ? DescribeImport(report) : DescribeIndex(index);
+					foreach (var diagnostic in report?.Diagnostics ?? Array.Empty<string>())
+						Debug.LogWarning("[AstroDX] " + diagnostic);
+					foreach (var diagnostic in index.Diagnostics)
+						Debug.LogWarning("[AstroDX] " + diagnostic);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+					if (!string.IsNullOrEmpty(_debugSeedWarning))
+						_scanStatus += " · " + _debugSeedWarning;
+#endif
+					RefreshLibraryText();
+					RefreshSkinPanel();
+					ApplySavedSkin();
+				});
+			}
+			catch (Exception e)
+			{
+				Post(() =>
+				{
+					_contentBusy = false;
+					SetContentStatus((import ? "Import failed: " : "Scan failed: ") + e.Message);
+				});
+			}
+		}
+
+		void ApplySavedSkin()
+		{
+			if (_index?.Skins == null || string.IsNullOrEmpty(_settings.SelectedSkin))
+			{
+				_boardVisual.SetSkinRing(null);
+				return;
+			}
+
+			foreach (var record in _index.Skins)
+			{
+				if (string.Equals(record.Name, _settings.SelectedSkin, StringComparison.Ordinal))
+				{
+					_skin.Apply(record);
+					ApplySkinToBoard();
+					return;
+				}
+			}
+
+			_boardVisual.SetSkinRing(null);
+		}
+
+		void RefreshLibraryText()
+		{
+			_menu.SetLibrary(_index, _contentRoot, _scanStatus);
+		}
+
+		void RefreshSkinPanel()
+		{
+			var attribution = string.IsNullOrEmpty(_skin.SkinName)
+				? "Using original procedural art (no skin selected)."
+				: "Skin: " + _skin.SkinName;
+
+			var diagnostics = _skin.Diagnostics != null && _skin.Diagnostics.Length > 0
+				? string.Join("\n", _skin.Diagnostics)
+				: string.Empty;
+
+			_menu.SetSkins(_index, _settings.SelectedSkin, attribution, diagnostics);
+		}
+
+		static string DescribeIndex(ContentIndex index)
+		{
+			var diagnostics = index.Diagnostics.Length;
+			return diagnostics > 0 ? diagnostics + " library warning(s)" : "Ready";
+		}
+
+		static string DescribeImport(ImportReport report)
+		{
+			var installed   = report?.Installed?.Length ?? 0;
+			var diagnostics = report?.Diagnostics?.Length ?? 0;
+			return "Imported " + installed + " item(s)" + (diagnostics > 0 ? " · " + diagnostics + " warning(s); see log" : "");
+		}
+
+		string InputStatusText()
+		{
+			if (inputHub == null)
+				return "Input: not configured";
+
+			return "Input: " + inputHub.Status + " · contacts " + inputHub.ContactCount;
+		}
+
+		// ------------------------------------------------------------------ placement
+
+		/// <summary>
+		///     Poses the cabinet, HUD and menu against the current board transform. Skips redundant
+		///     UGUI canvas writes while stationary, with zero deadband for slow board rotation.
+		/// </summary>
+		void PlaceAgainstBoardIfDirty()
+		{
+			if (board == null)
+				return;
+
+			if (!_boardLayoutDirty
+			    && board.position == _lastBoardPos
+			    && RotationsClose(_lastBoardRot, board.rotation)
+			    && board.localScale == _lastBoardScale
+			    && Mathf.Approximately(_settings.BoardRadius, _lastBoardRadius))
+				return;
+
+			PlaceAgainstBoard();
+		}
+
+		static bool RotationsClose(in Quaternion a, in Quaternion b)
+		{
+			float sign = (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) < 0f ? -1f : 1f;
+			float dx = a.x - b.x * sign;
+			float dy = a.y - b.y * sign;
+			float dz = a.z - b.z * sign;
+			float dw = a.w - b.w * sign;
+			return dx * dx + dy * dy + dz * dz + dw * dw < 1e-10f;
+		}
+
+		void PlaceAgainstBoard()
+		{
+			if (board == null)
+				return;
+
+			var radius = Mathf.Max(0.2f, _settings.BoardRadius);
+
+			_cabinet?.Align(board, radius);
+
+			if (_hud != null)
+			{
+				_hud.Root.position = board.position + board.up * (radius * 1.55f + 0.35f) - board.forward * (radius * 0.65f);
+				_hud.Root.rotation = board.rotation;
+			}
+
+			_menu?.PlaceOnPanel(board, radius * MenuWidthInPlayfieldRadii);
+
+			_lastBoardPos = board.position;
+			_lastBoardRot = board.rotation;
+			_lastBoardScale = board.localScale;
+			_lastBoardRadius = _settings.BoardRadius;
+			_boardLayoutDirty = false;
+		}
+
+		/// <summary>Menu width as a multiple of the playfield radius (~0.77 m at the 1:1 cabinet, fitting cleanly inside P1).</summary>
+		const float MenuWidthInPlayfieldRadii = 2.4f;
+
+		// ------------------------------------------------------------------ threading
+
+		void StartBackground(Action work)
+		{
+			var thread = new Thread(() =>
+			{
+				try
+				{
+					work();
+				}
+				catch (Exception e)
+				{
+					Post(() => Debug.LogError("[AstroDX] background work failed: " + e));
+				}
+			})
+			{
+				IsBackground = true,
+				Name         = "AstroDX.Content"
+			};
+
+			thread.Start();
+		}
+
+		void Post(Action action) => _mainThreadQueue.Enqueue(action);
+
+		void DrainMainThreadQueue()
+		{
+			while (_mainThreadQueue.TryDequeue(out var action))
+			{
+				try
+				{
+					action();
+				}
+				catch (Exception e)
+				{
+					Debug.LogError("[AstroDX] main-thread task failed: " + e);
+				}
+			}
+		}
+	}
+}

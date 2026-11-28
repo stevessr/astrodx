@@ -1,0 +1,17 @@
+{
+    "name": "AstroDX.Pico",
+    "rootNamespace": "AstroDX.Pico",
+    "references": [
+        "Unity.XR.PICO",
+        "AstroDX.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

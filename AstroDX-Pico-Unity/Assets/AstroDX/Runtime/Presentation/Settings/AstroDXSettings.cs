@@ -1,0 +1,236 @@
+using UnityEngine;
+
+namespace AstroDX.Runtime.Presentation
+{
+	public enum GraphicsQualityPreset
+	{
+		Low = 0,
+		Medium = 1,
+		High = 2,
+		Ultra = 3,
+		Custom = 4
+	}
+
+	/// <summary>
+	///     Player-tweakable presentation settings, persisted via PlayerPrefs.
+	///     Deliberately presentation-only: nothing here mutates SDK/provider/project settings.
+	/// </summary>
+	public sealed class AstroDXSettings
+	{
+		const string KeyTimingOffset   = "astrodx.timingOffsetMs";
+		const string KeyMusicVolume    = "astrodx.musicVolume";
+		const string KeyHitSoundEnabled = "astrodx.hitSoundsEnabled";
+		const string KeyHitSoundVolume  = "astrodx.hitSoundVolume";
+		const string KeyBoardRadius    = "astrodx.boardRadius";
+		const string KeyBoardDist      = "astrodx.boardDistance";
+		const string KeyBoardVert      = "astrodx.boardVertical";
+		const string KeyBoardTilt      = "astrodx.boardTilt";
+		const string KeyTravelTime     = "astrodx.recenterTravel";
+		const string KeySkin           = "astrodx.selectedSkin";
+		const string KeyLightIntensity = "astrodx.cabinetLightIntensity";
+		const string KeyNoteSpeed      = "astrodx.noteSpeed";
+		const string KeyTouchSpeed     = "astrodx.touchSpeed";
+		const string KeyBackgroundDim  = "astrodx.backgroundDim";
+		const string KeyControllerMode = "astrodx.controllerPlayMode";
+		const string KeyHaptics        = "astrodx.hapticsEnabled";
+		const string KeyCenterDisplay  = "astrodx.showCenterDisplay";
+		const string KeySnapTurn       = "astrodx.snapTurnEnabled";
+		const string KeyCabinetTheme   = "astrodx.cabinetTheme";
+		const string KeyGraphicsQuality = "astrodx.graphicsQuality";
+		const string KeyRenderScale    = "astrodx.renderScale";
+		const string KeyMsaaLevel      = "astrodx.msaaLevel";
+		const string KeyFoveationLevel = "astrodx.foveationLevel";
+
+		static readonly int[] MsaaOptions = { 1, 2, 4 };
+
+		/// <summary>User audio-vs-judgement offset in seconds (+ = judge later relative to audio).</summary>
+		public double TimingOffsetSeconds;
+
+		/// <summary>Music playback volume 0..1.</summary>
+		public float MusicVolume = 1f;
+
+		/// <summary>Whether note/key hit sounds are enabled during gameplay.</summary>
+		public bool HitSoundsEnabled = true;
+
+		/// <summary>Hit sound playback volume 0..1.</summary>
+		public float HitSoundVolume = 0.85f;
+
+		/// <summary>
+		///     Physical board playfield radius in metres (normalized BoardLayout radius of 1). The default
+		///     equals the cabinet model's button-ring radius, so the playfield lands 1:1 on the cabinet;
+		///     any other value scales the cabinet by the same factor.
+		/// </summary>
+		public float BoardRadius = 0.32f;
+
+		/// <summary>Horizontal distance of the board center from the head at recenter, in metres.</summary>
+		public float BoardDistance = 0.80f;
+
+		/// <summary>Vertical offset of the board center below the head at recenter, in metres (negative = below).</summary>
+		public float BoardVerticalOffset = -0.45f;
+
+		/// <summary>Panel lean-back angle in degrees; the cabinet model's panel uses 20°.</summary>
+		public float BoardTiltDegrees = 20f;
+
+		/// <summary>Duration of the smoothed recenter travel in seconds.</summary>
+		public float RecenterTravelSeconds = 2f;
+
+		/// <summary>
+		///     Intensity of the directional light that lights the cabinet's materials, 0..3. 0 keeps the
+		///     machine unlit (ambient only); the default 1.15 was tuned so the model reads in passthrough.
+		/// </summary>
+		public float CabinetLightIntensity = 1.15f;
+
+		/// <summary>Selected skin name; empty means the original procedural presentation.</summary>
+		public string SelectedSkin = string.Empty;
+
+		/// <summary>maimai DX approach speed for ring notes (1.0..10.0, default 5.5 ≈ 0.727s approach).</summary>
+		public float NoteSpeed = 5.5f;
+
+		/// <summary>maimai DX approach speed for touch/touch-hold notes (1.0..10.0, default 5.5).</summary>
+		public float TouchSpeed = 5.5f;
+
+		/// <summary>Circular playfield screen dim opacity (0..0.95) for high note contrast in MR/VR.</summary>
+		public float BackgroundDim = 0.78f;
+
+		/// <summary>Controller gameplay mode: 0=Auto, 1=Physical, 2=RaySweep, 3=RayTrigger.</summary>
+		public int ControllerPlayMode = 0;
+
+		/// <summary>Whether XR controller haptics are enabled on note hits and UI clicks.</summary>
+		public bool HapticsEnabled = true;
+
+		/// <summary>Whether the center combo/achievement display is shown inside the spawn ring.</summary>
+		public bool ShowCenterDisplay = true;
+
+		/// <summary>Whether right-stick turning snaps in 30° increments instead of smooth turning.</summary>
+		public bool SnapTurnEnabled = false;
+
+		/// <summary>2026 cabinet theme index: 0 = CiRCLE 26, 1 = PRiSM 26, 2 = MAGiCAL 26.</summary>
+		public int CabinetTheme = 0;
+
+		/// <summary>Graphics preset index: 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom.</summary>
+		public int GraphicsQuality = (int)GraphicsQualityPreset.High;
+
+		/// <summary>URP XR eye buffer render scale (0.75..1.25).</summary>
+		public float RenderScale = 1.00f;
+
+		/// <summary>URP MSAA sample count (1=Off, 2=2x, 4=4x).</summary>
+		public int MsaaLevel = 4;
+
+		/// <summary>PICO fixed foveated rendering level (0=Off, 1=Low, 2=Med, 3=High, 4=TopHigh).</summary>
+		public int FoveationLevel = 2;
+
+		public void ApplyGraphicsPreset(int preset)
+		{
+			int clamped = Mathf.Clamp(preset, (int)GraphicsQualityPreset.Low, (int)GraphicsQualityPreset.Ultra);
+			GraphicsQuality = clamped;
+			switch ((GraphicsQualityPreset)clamped)
+			{
+				case GraphicsQualityPreset.Low:
+					RenderScale = 0.85f;
+					MsaaLevel = 2;
+					FoveationLevel = 3;
+					break;
+				case GraphicsQualityPreset.Medium:
+					RenderScale = 1.00f;
+					MsaaLevel = 2;
+					FoveationLevel = 2;
+					break;
+				case GraphicsQualityPreset.Ultra:
+					RenderScale = 1.15f;
+					MsaaLevel = 4;
+					FoveationLevel = 1;
+					break;
+				default:
+					RenderScale = 1.00f;
+					MsaaLevel = 4;
+					FoveationLevel = 2;
+					break;
+			}
+		}
+
+		public void SyncGraphicsPresetFromValues()
+		{
+			RenderScale = Mathf.Clamp(RenderScale, 0.75f, 1.25f);
+			MsaaLevel = NormalizeMsaa(MsaaLevel);
+			FoveationLevel = Mathf.Clamp(FoveationLevel, 0, 4);
+
+			if (Mathf.Abs(RenderScale - 0.85f) < 0.005f && MsaaLevel == 2 && FoveationLevel == 3)
+				GraphicsQuality = (int)GraphicsQualityPreset.Low;
+			else if (Mathf.Abs(RenderScale - 1.00f) < 0.005f && MsaaLevel == 2 && FoveationLevel == 2)
+				GraphicsQuality = (int)GraphicsQualityPreset.Medium;
+			else if (Mathf.Abs(RenderScale - 1.00f) < 0.005f && MsaaLevel == 4 && FoveationLevel == 2)
+				GraphicsQuality = (int)GraphicsQualityPreset.High;
+			else if (Mathf.Abs(RenderScale - 1.15f) < 0.005f && MsaaLevel == 4 && FoveationLevel == 1)
+				GraphicsQuality = (int)GraphicsQualityPreset.Ultra;
+			else
+				GraphicsQuality = (int)GraphicsQualityPreset.Custom;
+		}
+
+		public static int NormalizeMsaa(int msaa) => msaa <= 1 ? 1 : (msaa <= 2 ? 2 : 4);
+
+		public static int StepMsaa(int current, int delta)
+		{
+			int normalized = NormalizeMsaa(current);
+			int idx = System.Array.IndexOf(MsaaOptions, normalized);
+			if (idx < 0) idx = 2;
+			int next = (idx + delta % MsaaOptions.Length + MsaaOptions.Length) % MsaaOptions.Length;
+			return MsaaOptions[next];
+		}
+
+		public void Load()
+		{
+			TimingOffsetSeconds   = PlayerPrefs.GetFloat(KeyTimingOffset, 0f) / 1000.0;
+			MusicVolume           = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyMusicVolume, 1f));
+			HitSoundsEnabled      = PlayerPrefs.GetInt(KeyHitSoundEnabled, 1) != 0;
+			HitSoundVolume        = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyHitSoundVolume, 0.85f));
+			BoardRadius           = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBoardRadius, 0.32f), 0.20f, 1.20f);
+			BoardDistance         = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBoardDist, 0.80f), 0.30f, 2.00f);
+			BoardVerticalOffset   = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBoardVert, -0.45f), -1.00f, 0.50f);
+			BoardTiltDegrees      = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBoardTilt, 20f), 0f, 45f);
+			RecenterTravelSeconds = Mathf.Clamp(PlayerPrefs.GetFloat(KeyTravelTime, 2f), 0.25f, 5f);
+			CabinetLightIntensity = Mathf.Clamp(PlayerPrefs.GetFloat(KeyLightIntensity, 1.15f), 0f, 3f);
+			SelectedSkin          = PlayerPrefs.GetString(KeySkin, string.Empty);
+			NoteSpeed             = Mathf.Clamp(PlayerPrefs.GetFloat(KeyNoteSpeed, 5.5f), 1.0f, 10.0f);
+			TouchSpeed            = Mathf.Clamp(PlayerPrefs.GetFloat(KeyTouchSpeed, 5.5f), 1.0f, 10.0f);
+			BackgroundDim         = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBackgroundDim, 0.78f), 0.0f, 0.95f);
+			ControllerPlayMode    = Mathf.Clamp(PlayerPrefs.GetInt(KeyControllerMode, 0), 0, 3);
+			HapticsEnabled        = PlayerPrefs.GetInt(KeyHaptics, 1) != 0;
+			ShowCenterDisplay     = PlayerPrefs.GetInt(KeyCenterDisplay, 1) != 0;
+			SnapTurnEnabled       = PlayerPrefs.GetInt(KeySnapTurn, 0) != 0;
+			CabinetTheme          = Mathf.Clamp(PlayerPrefs.GetInt(KeyCabinetTheme, 0), 0, 2);
+			GraphicsQuality       = Mathf.Clamp(PlayerPrefs.GetInt(KeyGraphicsQuality, (int)GraphicsQualityPreset.High), 0, (int)GraphicsQualityPreset.Custom);
+			RenderScale           = Mathf.Clamp(PlayerPrefs.GetFloat(KeyRenderScale, 1.00f), 0.75f, 1.25f);
+			MsaaLevel             = NormalizeMsaa(PlayerPrefs.GetInt(KeyMsaaLevel, 4));
+			FoveationLevel        = Mathf.Clamp(PlayerPrefs.GetInt(KeyFoveationLevel, 2), 0, 4);
+			SyncGraphicsPresetFromValues();
+		}
+
+		public void Save()
+		{
+			PlayerPrefs.SetFloat(KeyTimingOffset, (float)(TimingOffsetSeconds * 1000.0));
+			PlayerPrefs.SetFloat(KeyMusicVolume, MusicVolume);
+			PlayerPrefs.SetInt(KeyHitSoundEnabled, HitSoundsEnabled ? 1 : 0);
+			PlayerPrefs.SetFloat(KeyHitSoundVolume, HitSoundVolume);
+			PlayerPrefs.SetFloat(KeyBoardRadius, BoardRadius);
+			PlayerPrefs.SetFloat(KeyBoardDist, BoardDistance);
+			PlayerPrefs.SetFloat(KeyBoardVert, BoardVerticalOffset);
+			PlayerPrefs.SetFloat(KeyBoardTilt, BoardTiltDegrees);
+			PlayerPrefs.SetFloat(KeyTravelTime, RecenterTravelSeconds);
+			PlayerPrefs.SetFloat(KeyLightIntensity, CabinetLightIntensity);
+			PlayerPrefs.SetString(KeySkin, SelectedSkin ?? string.Empty);
+			PlayerPrefs.SetFloat(KeyNoteSpeed, NoteSpeed);
+			PlayerPrefs.SetFloat(KeyTouchSpeed, TouchSpeed);
+			PlayerPrefs.SetFloat(KeyBackgroundDim, BackgroundDim);
+			PlayerPrefs.SetInt(KeyControllerMode, ControllerPlayMode);
+			PlayerPrefs.SetInt(KeyHaptics, HapticsEnabled ? 1 : 0);
+			PlayerPrefs.SetInt(KeyCenterDisplay, ShowCenterDisplay ? 1 : 0);
+			PlayerPrefs.SetInt(KeySnapTurn, SnapTurnEnabled ? 1 : 0);
+			PlayerPrefs.SetInt(KeyCabinetTheme, CabinetTheme);
+			PlayerPrefs.SetInt(KeyGraphicsQuality, GraphicsQuality);
+			PlayerPrefs.SetFloat(KeyRenderScale, RenderScale);
+			PlayerPrefs.SetInt(KeyMsaaLevel, MsaaLevel);
+			PlayerPrefs.SetInt(KeyFoveationLevel, FoveationLevel);
+			PlayerPrefs.Save();
+		}
+	}
+}

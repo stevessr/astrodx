@@ -1,0 +1,732 @@
+using System;
+using AstroDX.Runtime;
+using AstroDX.Runtime.Presentation;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace AstroDX.Tests
+{
+	/// <summary>
+	///     Regressions for maimai-style chart rendering (<see cref="NoteFieldRenderer"/>), controller
+	///     board ray focus (<see cref="MenuTouchRouter.SetPlayBoard"/>), and menu tab/difficulty
+	///     switching (<see cref="MenuUi"/>).
+	/// </summary>
+	public sealed class NoteFieldAndMenuRegressionTests
+	{
+		GameObject root;
+		Transform board;
+		Camera camera;
+
+		[SetUp]
+		public void SetUp()
+		{
+			root = new GameObject("NoteField and Menu regression");
+			board = new GameObject("Board").transform;
+			board.SetParent(root.transform, false);
+			board.position = new Vector3(0f, 1.2f, 1.0f);
+			board.localScale = Vector3.one * 0.32f;
+
+			camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
+			camera.transform.SetParent(root.transform, false);
+			camera.transform.position = new Vector3(0f, 1.4f, 0f);
+		}
+
+		[TearDown]
+		public void TearDown() => UnityEngine.Object.DestroyImmediate(root);
+
+		[Test]
+		public void TapNotesApproachRadiallyFromCenterToOuterRingWithUrpMaterial()
+		{
+			var materials = new VisualMaterialCache();
+			var field = new NoteFieldRenderer(board, new SkinService(), UiTheme.Font, materials);
+
+			var chart = new RhythmChart
+			{
+				Notes = new[]
+				{
+					new NoteDefinition
+					{
+						Id = 0,
+						Kind = NoteKind.Tap,
+						Location = new BoardLocation(SensorGroup.Tap, 0),
+						Time = 2.0
+					}
+				},
+				EndTime = 2.5
+			};
+
+			field.Prepare(chart);
+			// Early fade-in window: spawned near inner ring (< 0.3 radius).
+			field.Tick(1.20, new NoteState[] { new NoteState() }, 0.016f);
+
+			Transform noteFieldRoot = board.Find("NoteField");
+			Assert.That(noteFieldRoot, Is.Not.Null);
+			SpriteRenderer head = FindActiveSprite(noteFieldRoot, "Head");
+			Assert.That(head, Is.Not.Null);
+			Assert.That(head.sharedMaterial, Is.EqualTo(materials.Solid));
+
+			float earlyRadius = new Vector2(head.transform.localPosition.x, head.transform.localPosition.y).magnitude;
+			Assert.That(earlyRadius, Is.LessThan(0.35f));
+
+			// Mid-approach: moves substantially outward.
+			field.Tick(1.65, new NoteState[] { new NoteState() }, 0.016f);
+			float midRadius = new Vector2(head.transform.localPosition.x, head.transform.localPosition.y).magnitude;
+			Assert.That(midRadius, Is.GreaterThan(earlyRadius + 0.25f));
+			Assert.That(midRadius, Is.LessThan(0.95f));
+
+			// At hit time: lands on outer tap ring (r ≈ 1.0).
+			field.Tick(2.00, new NoteState[] { new NoteState() }, 0.016f);
+			float hitRadius = new Vector2(head.transform.localPosition.x, head.transform.localPosition.y).magnitude;
+			Assert.That(hitRadius, Is.EqualTo(1.0f).Within(0.02f));
+		}
+
+		[Test]
+		public void HoldNotesRenderAnElongatedRadialBodyBetweenTailAndHead()
+		{
+			var materials = new VisualMaterialCache();
+			var field = new NoteFieldRenderer(board, new SkinService(), UiTheme.Font, materials);
+
+			var chart = new RhythmChart
+			{
+				Notes = new[]
+				{
+					new NoteDefinition
+					{
+						Id = 0,
+						Kind = NoteKind.Hold,
+						Location = new BoardLocation(SensorGroup.Tap, 2),
+						Time = 2.0,
+						Duration = 1.0
+					}
+				},
+				EndTime = 3.5
+			};
+
+			field.Prepare(chart);
+			field.Tick(2.0, new NoteState[] { new NoteState { Engaged = true, Progress = 0.1f } }, 0.016f);
+
+			Transform noteFieldRoot = board.Find("NoteField");
+			int activeSprites = 0;
+			float maxLength = 0f;
+			for (int i = 0; i < noteFieldRoot.childCount; i++)
+			{
+				var sr = noteFieldRoot.GetChild(i).GetComponent<SpriteRenderer>();
+				if (sr != null && sr.enabled)
+				{
+					activeSprites++;
+					maxLength = Mathf.Max(maxLength, sr.transform.localScale.y);
+				}
+			}
+
+			Assert.That(activeSprites, Is.GreaterThanOrEqualTo(3)); // Head + Body + Progress
+			Assert.That(maxLength, Is.GreaterThan(0.6f)); // Elongated radial body along the lane
+		}
+
+		[Test]
+		public void MenuUiSwitchesTabsAndInlineDifficultiesWithoutLosingLibrary()
+		{
+			var uiRoot = new GameObject("UiRoot").transform;
+			uiRoot.SetParent(root.transform, false);
+			var menu = new MenuUi(uiRoot, camera);
+
+			int startedSong = -1;
+			int startedDiff = -1;
+			int skinsClicked = 0;
+			int settingsClicked = 0;
+			int libraryClicked = 0;
+
+			menu.StartChartRequested = (s, d) => { startedSong = s; startedDiff = d; };
+			menu.SkinsRequested = () => skinsClicked++;
+			menu.SettingsRequested = () => settingsClicked++;
+			menu.LibraryRequested = () => libraryClicked++;
+
+			var index = new ContentIndex
+			{
+				Songs = new[]
+				{
+					new SongRecord
+					{
+						Title = "Song A",
+						Artist = "Artist A",
+						Difficulties = new[]
+						{
+							new DifficultyRecord { Index = 3, Name = "ADVANCED", Level = "7" },
+							new DifficultyRecord { Index = 5, Name = "MASTER", Level = "12" }
+						}
+					},
+					new SongRecord
+					{
+						Title = "Song B",
+						Artist = "Artist B",
+						Difficulties = new[]
+						{
+							new DifficultyRecord { Index = 4, Name = "EXPERT", Level = "10" }
+						}
+					}
+				}
+			};
+
+			menu.SetLibrary(index, "/tmp", "ok");
+			menu.ShowPanel(UiPanel.Library);
+
+			// Selecting Song B + pressing START launches Song B diff 0.
+			Transform libraryPanel = menu.Root.Find("LibraryPanel");
+			libraryPanel.Find("SongRow1").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			libraryPanel.Find("TrackCard/StartButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(startedSong, Is.EqualTo(1));
+			Assert.That(startedDiff, Is.EqualTo(0));
+
+			// Top navigation tabs exist on Skins and Settings too.
+			menu.Root.Find("SkinPanel/TopTabs/TabSongs").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			menu.Root.Find("SettingsPanel/TopTabs/TabSkins").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			menu.Root.Find("LibraryPanel/TopTabs/TabSettings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(libraryClicked, Is.EqualTo(1));
+			Assert.That(skinsClicked, Is.EqualTo(1));
+			Assert.That(settingsClicked, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void LibraryCanStartAnyChartAndRetainsItsSelectionAcrossRescans()
+		{
+			var menu = new MenuUi(root.transform, camera);
+			var songs = new SongRecord[7];
+			for (int i = 0; i < songs.Length; i++)
+				songs[i] = new SongRecord { Id = i.ToString(), Title = "Song " + i };
+			songs[6].Difficulties = new DifficultyRecord[7];
+			for (int i = 0; i < songs[6].Difficulties.Length; i++)
+				songs[6].Difficulties[i] = new DifficultyRecord { Index = i + 1, Name = "Chart " + (i + 1) };
+
+			(int song, int chart) started = (-1, -1);
+			menu.StartChartRequested = (s, d) => started = (s, d);
+			menu.SetLibrary(new ContentIndex { Songs = songs }, "/tmp", "Ready");
+			menu.ShowPanel(UiPanel.Library);
+			Transform library = menu.Root.Find("LibraryPanel");
+			Transform card = library.Find("TrackCard");
+			library.Find("NextPage").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(card.Find("TrackTitle").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("Song 6"));
+			card.Find("NextDifficultyPage").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(card.Find("DifficultyPage").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("2 / 2"));
+			card.Find("InlineDiff1").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			card.Find("StartButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(started, Is.EqualTo((6, 6)));
+
+			var updated = new SongRecord
+			{
+				Id = songs[6].Id,
+				Title = songs[6].Title,
+				Difficulties = new[] { songs[6].Difficulties[0], songs[6].Difficulties[6] }
+			};
+			menu.SetLibrary(new ContentIndex { Songs = new[] { updated, songs[0] } }, "/tmp", "Ready");
+			Assert.That(card.Find("NextDifficultyPage").gameObject.activeSelf, Is.False);
+			card.Find("StartButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(started, Is.EqualTo((0, 1)));
+		}
+
+		[Test]
+		public void ArcadeMenuKeepsDifficultyButtonsSeparateAndDisplaysResultValues()
+		{
+			var menu = new MenuUi(root.transform, camera);
+			var difficulties = new DifficultyRecord[5];
+			for (int i = 0; i < difficulties.Length; i++)
+				difficulties[i] = new DifficultyRecord { Index = i + 2, Name = "Chart " + i, Level = "11+" };
+			var song = new SongRecord { Title = "Local song", Difficulties = difficulties };
+			menu.SetLibrary(new ContentIndex { Songs = new[] { song } }, "/tmp", "Ready");
+			menu.ShowPanel(UiPanel.Library);
+			var card = menu.Root.Find("LibraryPanel/TrackCard");
+			var cover = card.Find("CoverFrame/TrackCover");
+			Assert.That(cover.parent.GetComponent<UnityEngine.UI.Mask>(), Is.Not.Null);
+			Assert.That(cover.GetComponent<UnityEngine.UI.RawImage>().raycastTarget, Is.False);
+			Rect nextTo = default;
+			for (int i = 0; i < difficulties.Length; i++)
+			{
+				var tile = (RectTransform)card.Find("InlineDiff" + i);
+				Rect bounds = tile.rect;
+				bounds.position += tile.anchoredPosition;
+				if (i > 0)
+					Assert.That(bounds.Overlaps(nextTo), Is.False);
+				nextTo = bounds;
+				Assert.That(tile.Find("Level").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("11+"));
+			}
+
+			var events = new GameObject("Menu touch events", typeof(EventSystem)).GetComponent<EventSystem>();
+			events.transform.SetParent(root.transform);
+			menu.Root.position = new Vector3(0f, 1.4f, 2f);
+			menu.Root.localScale = Vector3.one * 0.001f;
+			Canvas.ForceUpdateCanvases();
+			camera.Render();
+			using var router = new MenuTouchRouter(events, camera, new[] { menu.Canvas }, null);
+			int startedDifficulty = -1;
+			menu.StartChartRequested = (_, difficulty) => startedDifficulty = difficulty;
+			void TouchButton(string name)
+			{
+				Vector3 center = card.Find(name).position;
+				router.Process(1, Vector3.down * 3f, true);
+				router.Process(1, center - Vector3.forward * 0.005f, true);
+				router.Process(1, center - Vector3.forward * 0.12f, true);
+			}
+			TouchButton("InlineDiff1");
+			TouchButton("StartButton");
+			Assert.That(startedDifficulty, Is.EqualTo(1));
+
+			var score = new ScoreSnapshot { DxScore = 195, MaxDxScore = 200, ClearStatus = ClearStatus.FullCombo };
+			menu.SetResults("Local song", in score, 100.0000);
+			menu.ShowPanel(UiPanel.Results);
+			var results = menu.Root.Find("ResultsPanel");
+			Assert.That(results.Find("Achievement").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo(100.0.ToString("F4") + "%"));
+			Assert.That(results.Find("ClearStatus").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("FULL COMBO"));
+			Assert.That(results.Find("DxScore").GetComponent<UnityEngine.UI.Text>().text, Does.Contain("195 / 200"));
+			Assert.That(card.gameObject.activeInHierarchy, Is.False);
+		}
+
+		[Test]
+		public void RayIntersectsPlayBoardAndDrawsFocusReticleDuringGameplay()
+		{
+			var es = new GameObject("Events", typeof(EventSystem)).GetComponent<EventSystem>();
+			es.transform.SetParent(root.transform);
+			var canvasGo = new GameObject("EmptyMenu", typeof(RectTransform), typeof(Canvas));
+			canvasGo.transform.SetParent(root.transform);
+			var canvas = canvasGo.GetComponent<Canvas>();
+			canvasGo.SetActive(false);
+
+			var router = new MenuTouchRouter(es, camera, new[] { canvas }, root.transform);
+			try
+			{
+				router.SetPlayBoard(board);
+				Vector3 origin = new Vector3(0f, 1.2f, 0f);
+				router.ProcessRay(0, origin, Vector3.forward, triggerDown: true, tracked: true);
+
+				Transform rayVisual = root.transform.Find("MenuRay0");
+				Assert.That(rayVisual, Is.Not.Null);
+				Assert.That(rayVisual.gameObject.activeSelf, Is.True);
+				Assert.That(rayVisual.Find("FocusDot").GetComponent<SpriteRenderer>().enabled, Is.True);
+				Assert.That(rayVisual.Find("FocusRing").GetComponent<SpriteRenderer>().enabled, Is.True);
+			}
+			finally
+			{
+				router.Dispose();
+			}
+		}
+
+		[Test]
+		public void TouchNotesSpawnFourConvergingPetalsAndEachNotesDrawGoldenArc()
+		{
+			var materials = new VisualMaterialCache();
+			var field = new NoteFieldRenderer(board, new SkinService(), UiTheme.Font, materials);
+
+			var chart = new RhythmChart
+			{
+				Notes = new[]
+				{
+					new NoteDefinition
+					{
+						Id = 0,
+						Kind = NoteKind.Tap,
+						Location = new BoardLocation(SensorGroup.Tap, 0),
+						Flags = NoteFlags.Each,
+						Time = 2.0
+					},
+					new NoteDefinition
+					{
+						Id = 1,
+						Kind = NoteKind.Tap,
+						Location = new BoardLocation(SensorGroup.Tap, 2),
+						Flags = NoteFlags.Each,
+						Time = 2.0
+					},
+					new NoteDefinition
+					{
+						Id = 2,
+						Kind = NoteKind.Touch,
+						Location = new BoardLocation(SensorGroup.C, 0),
+						Time = 2.0
+					}
+				},
+				EndTime = 2.5
+			};
+
+			field.Prepare(chart);
+			field.Tick(1.65, new[] { new NoteState(), new NoteState(), new NoteState() }, 0.016f);
+
+			Transform noteFieldRoot = board.Find("NoteField");
+			LineRenderer arc = noteFieldRoot.Find("EachArc0").GetComponent<LineRenderer>();
+			Assert.That(arc.enabled, Is.True);
+
+			int enabledArrows = 0;
+			for (int i = 0; i < noteFieldRoot.childCount; i++)
+			{
+				Transform c = noteFieldRoot.GetChild(i);
+				if (c.name.StartsWith("Arrow", StringComparison.Ordinal))
+				{
+					var sr = c.GetComponent<SpriteRenderer>();
+					if (sr != null && sr.enabled)
+						enabledArrows++;
+				}
+			}
+			Assert.That(enabledArrows, Is.EqualTo(4));
+		}
+
+		[Test]
+		public void InitialRecenterIsInstantAndCabinetGrabMovesAndRotatesBoard()
+		{
+			var calibration = new BoardCalibration();
+			calibration.Configure(board, root.transform, camera, new AstroDXSettings());
+			var policy = new RecenterPolicy();
+			policy.Tick(calibration, camera, null, xrDeviceActive: false);
+			Assert.That(policy.InitialRecenterDone, Is.True);
+			Assert.That(calibration.IsTraveling, Is.False);
+
+			var grab = new CabinetGrabController();
+			Vector3 beforePos = board.position;
+			grab.BeginGrab(UnityEngine.XR.XRNode.RightHand, board, Vector3.zero, Vector3.forward);
+			Assert.That(board.position, Is.EqualTo(beforePos));
+
+			// Sweeping controller right + pushing stick X turns and moves the cabinet.
+			grab.StepGrab(board, new Vector3(0.5f, 0f, 0f), Vector3.forward, new Vector2(1f, 0f), 1f);
+			Assert.That(board.position.x, Is.EqualTo(beforePos.x + 0.5f).Within(0.01f));
+			Assert.That(board.eulerAngles.y, Is.GreaterThan(45f));
+		}
+
+		[Test]
+		public void BoardVisualDisplaysBottomCoverArtAndClearsCleanly()
+		{
+			var materials = new VisualMaterialCache();
+			var visual = new BoardVisual(board, materials);
+
+			var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+			try
+			{
+				visual.SetCoverArt(tex);
+				Transform cover = visual.Root.Find("BottomCoverArt");
+				Assert.That(cover, Is.Not.Null);
+				Assert.That(cover.gameObject.activeSelf, Is.True);
+				Assert.That(cover.localPosition.y, Is.LessThan(-1.0f));
+
+				var art = cover.Find("Art")?.GetComponent<SpriteRenderer>();
+				Assert.That(art, Is.Not.Null);
+				Assert.That(art.sprite, Is.Not.Null);
+
+				visual.ClearCoverArt();
+				Assert.That(cover.gameObject.activeSelf, Is.False);
+			}
+			finally
+			{
+				UnityEngine.Object.DestroyImmediate(tex);
+			}
+		}
+
+		[Test]
+		public void HitSoundPlayerSynthesizesAllClipsAndPlaysWithoutError()
+		{
+			var sourceGo = new GameObject("Audio", typeof(AudioSource));
+			sourceGo.transform.SetParent(root.transform, false);
+			var source = sourceGo.GetComponent<AudioSource>();
+
+			using var player = new HitSoundPlayer(source);
+			Assert.That(player.TapClip, Is.Not.Null);
+			Assert.That(player.ExClip, Is.Not.Null);
+			Assert.That(player.BreakClip, Is.Not.Null);
+			Assert.That(player.TouchClip, Is.Not.Null);
+			Assert.That(player.SlideClip, Is.Not.Null);
+			Assert.That(player.ButtonTickClip, Is.Not.Null);
+
+			player.PlayJudgement(new Judgement(0, NoteKind.Tap, NoteFlags.None, JudgeGrade.CriticalPerfect, 0.0), 0.85f);
+			player.PlayJudgement(new Judgement(1, NoteKind.Tap, NoteFlags.Break, JudgeGrade.Perfect, 0.02), 0.85f);
+			player.PlayJudgement(new Judgement(2, NoteKind.Touch, NoteFlags.None, JudgeGrade.Great, -0.04), 0.85f);
+			player.PlayJudgement(new Judgement(3, NoteKind.Slide, NoteFlags.None, JudgeGrade.Miss, 0.20), 0.85f);
+			player.PlayButtonTick(0.85f);
+		}
+
+		[Test]
+		public void MenuUiExposesHitSoundSettingAndTrackCoverFrame()
+		{
+			var uiRoot = new GameObject("UiRoot").transform;
+			uiRoot.SetParent(root.transform, false);
+			var menu = new MenuUi(uiRoot, camera);
+
+			float deltaReceived = 0f;
+			menu.HitSoundVolumeDelta = d => deltaReceived += d;
+
+			Transform plusBtn = menu.Root.Find("SettingsPanel/Hit soundsPlus");
+			Assert.That(plusBtn, Is.Not.Null);
+			plusBtn.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(deltaReceived, Is.GreaterThan(0f));
+
+			Transform cover = menu.Root.Find("LibraryPanel/TrackCard/CoverFrame/TrackCover");
+			Assert.That(cover, Is.Not.Null);
+		}
+
+		[Test]
+		public void MaimaiRankAndDxStarsMatchOfficialThresholds()
+		{
+			Assert.That(GradePalette.GetRank(100.5000), Is.EqualTo("SSS+"));
+			Assert.That(GradePalette.GetRank(100.0000), Is.EqualTo("SSS"));
+			Assert.That(GradePalette.GetRank(99.5000), Is.EqualTo("SS+"));
+			Assert.That(GradePalette.GetRank(97.0000), Is.EqualTo("S"));
+			Assert.That(GradePalette.GetRank(94.0000), Is.EqualTo("AAA"));
+			Assert.That(GradePalette.GetRank(80.0000), Is.EqualTo("A"));
+			Assert.That(GradePalette.GetRank(45.0000), Is.EqualTo("D"));
+
+			Assert.That(GradePalette.GetDxStars(97, 100), Is.EqualTo(5));
+			Assert.That(GradePalette.GetDxStars(95, 100), Is.EqualTo(4));
+			Assert.That(GradePalette.GetDxStars(93, 100), Is.EqualTo(3));
+			Assert.That(GradePalette.GetDxStars(90, 100), Is.EqualTo(2));
+			Assert.That(GradePalette.GetDxStars(85, 100), Is.EqualTo(1));
+			Assert.That(GradePalette.GetDxStars(80, 100), Is.EqualTo(0));
+			Assert.That(GradePalette.FormatDxStars(5), Is.EqualTo("★★★★★"));
+		}
+
+		[Test]
+		public void NoteSpeedSettingControlsApproachDurationAndTouchHoldSpawnsFourPetals()
+		{
+			var materials = new VisualMaterialCache();
+			var field = new NoteFieldRenderer(board, new SkinService(), UiTheme.Font, materials);
+			// Slow speed (2.0 -> approach = 2.0s, fadeIn = 0.5s, lead = 2.5s) spawns earlier than default.
+			field.SetSpeed(2.0f, 2.0f);
+
+			var chart = new RhythmChart
+			{
+				Notes = new[]
+				{
+					new NoteDefinition
+					{
+						Id = 0,
+						Kind = NoteKind.TouchHold,
+						Location = new BoardLocation(SensorGroup.C, 0),
+						Time = 3.0,
+						Duration = 1.0
+					}
+				},
+				EndTime = 4.5
+			};
+
+			field.Prepare(chart);
+			field.Tick(1.2, new[] { new NoteState() }, 0.016f); // 1.8s before hit -> already spawned at speed 2.0
+
+			Transform noteFieldRoot = board.Find("NoteField");
+			int enabledPetals = 0;
+			for (int i = 0; i < noteFieldRoot.childCount; i++)
+			{
+				Transform c = noteFieldRoot.GetChild(i);
+				if (c.name.StartsWith("Arrow", StringComparison.Ordinal))
+				{
+					var sr = c.GetComponent<SpriteRenderer>();
+					if (sr != null && sr.enabled)
+						enabledPetals++;
+				}
+			}
+			Assert.That(enabledPetals, Is.EqualTo(4));
+		}
+
+		[Test]
+		public void ExTapPreservesExHaloOutlineDuringUpdate()
+		{
+			var materials = new VisualMaterialCache();
+			var field = new NoteFieldRenderer(board, new SkinService(), UiTheme.Font, materials);
+
+			var chart = new RhythmChart
+			{
+				Notes = new[]
+				{
+					new NoteDefinition
+					{
+						Id = 0,
+						Kind = NoteKind.Tap,
+						Location = new BoardLocation(SensorGroup.Tap, 0),
+						Flags = NoteFlags.Ex,
+						Time = 2.0
+					}
+				},
+				EndTime = 2.5
+			};
+
+			field.Prepare(chart);
+			field.Tick(1.9, new[] { new NoteState() }, 0.016f);
+
+			Transform noteFieldRoot = board.Find("NoteField");
+			SpriteRenderer outline = null;
+			for (int i = 0; i < noteFieldRoot.childCount; i++)
+			{
+				var sr = noteFieldRoot.GetChild(i).GetComponent<SpriteRenderer>();
+				if (sr != null && sr.enabled && sr.sortingOrder == 4)
+				{
+					outline = sr;
+					break;
+				}
+			}
+			Assert.That(outline, Is.Not.Null);
+			Assert.That(outline.color.r, Is.EqualTo(NotePalette.ExHalo.r).Within(0.02f));
+			Assert.That(outline.color.g, Is.EqualTo(NotePalette.ExHalo.g).Within(0.02f));
+		}
+
+		[Test]
+		public void BoardVisualUpdatesBackdropDimLedsAndCenterComboDisplayWithoutErrors()
+		{
+			var materials = new VisualMaterialCache();
+			var visual = new BoardVisual(board, materials);
+			visual.SetBackgroundDim(0.82f);
+			visual.SetCenterDisplayVisible(true);
+			visual.TriggerButtonLed(0, GradePalette.CriticalPerfect);
+			visual.SetGlows(1UL << 8);
+			visual.Tick(0.05f);
+
+			var snapshot = new ScoreSnapshot { Combo = 42, Achievement = 100.25 };
+			visual.UpdateCenterDisplay(in snapshot, playing: true);
+
+			Transform center = visual.Root.Find("CenterDisplay");
+			Assert.That(center, Is.Not.Null);
+			Assert.That(center.gameObject.activeSelf, Is.True);
+			Assert.That(center.Find("CenterCombo").GetComponent<TextMesh>().text, Is.EqualTo("42"));
+			Assert.That(center.Find("CenterSub").GetComponent<TextMesh>().text, Does.Contain("SSS"));
+
+			visual.UpdateCenterDisplay(in snapshot, playing: false);
+			Assert.That(center.gameObject.activeSelf, Is.False);
+		}
+
+		[Test]
+		public void SlideArrowsClearFromPlayerCheckpointProgress()
+		{
+			var materials = new VisualMaterialCache();
+			var field = new NoteFieldRenderer(board, new SkinService(), UiTheme.Font, materials);
+
+			var note = new NoteDefinition
+			{
+				Id = 0,
+				Kind = NoteKind.Slide,
+				Location = new BoardLocation(SensorGroup.Tap, 0),
+				Time = 1.0,
+				Duration = 2.0,
+				Segments = new[]
+				{
+					new SlideSegmentDefinition
+					{
+						Shape = SlideShape.StraightLine,
+						Vertices = new[] { new BoardLocation(SensorGroup.Tap, 4) }
+					}
+				}
+			};
+			AstroDX.Runtime.Geometry.SlidePathBaker.Bake(note);
+			var chart = new RhythmChart { Notes = new[] { note }, EndTime = 3.5 };
+			var state = new NoteState { Status = NoteStatus.Active, CheckpointIndex = 0 };
+
+			field.Prepare(chart);
+			// Even at time 2.5 (75% through duration), CheckpointIndex=0 keeps arrows visible for the player.
+			field.Tick(2.5, new[] { state }, 0.016f);
+
+			Transform noteFieldRoot = board.Find("NoteField");
+			int visibleAtZero = CountActiveArrows(noteFieldRoot);
+			Assert.That(visibleAtZero, Is.GreaterThan(3));
+
+			// Advancing CheckpointIndex clears traversed arrows.
+			state.CheckpointIndex = note.Geometry.Checkpoints.Length - 1;
+			field.Tick(2.6, new[] { state }, 0.016f);
+			int visibleAfterAdvance = CountActiveArrows(noteFieldRoot);
+			Assert.That(visibleAfterAdvance, Is.LessThan(visibleAtZero));
+		}
+
+		[Test]
+		public void ProceduralArtPacksAllShapesIntoSingleSharedAtlas()
+		{
+			Assert.That(ProceduralArt.AtlasTexture, Is.Not.Null);
+			foreach (ProceduralArt.Shape shape in Enum.GetValues(typeof(ProceduralArt.Shape)))
+			{
+				Sprite sprite = ProceduralArt.Get(shape);
+				Assert.That(sprite, Is.Not.Null, "Missing sprite for " + shape);
+				Assert.That(sprite.texture, Is.SameAs(ProceduralArt.AtlasTexture), shape + " should share the single atlas texture");
+				Assert.That(sprite.rect.width, Is.GreaterThan(0f));
+				Assert.That(sprite.rect.height, Is.GreaterThan(0f));
+			}
+		}
+
+		[Test]
+		public void GraphicsQualityPresetsCustomTuningAndMenuWiringWork()
+		{
+			var settings = new AstroDXSettings();
+			settings.ApplyGraphicsPreset((int)GraphicsQualityPreset.Low);
+			Assert.That(settings.GraphicsQuality, Is.EqualTo((int)GraphicsQualityPreset.Low));
+			Assert.That(settings.RenderScale, Is.EqualTo(0.85f).Within(0.001f));
+			Assert.That(settings.MsaaLevel, Is.EqualTo(2));
+			Assert.That(settings.FoveationLevel, Is.EqualTo(3));
+
+			settings.ApplyGraphicsPreset((int)GraphicsQualityPreset.Ultra);
+			Assert.That(settings.RenderScale, Is.EqualTo(1.15f).Within(0.001f));
+			Assert.That(settings.MsaaLevel, Is.EqualTo(4));
+			Assert.That(settings.FoveationLevel, Is.EqualTo(1));
+
+			settings.RenderScale = 0.90f;
+			settings.SyncGraphicsPresetFromValues();
+			Assert.That(settings.GraphicsQuality, Is.EqualTo((int)GraphicsQualityPreset.Custom));
+
+			Assert.That(AstroDXSettings.StepMsaa(4, 1), Is.EqualTo(1));
+			Assert.That(AstroDXSettings.StepMsaa(1, 1), Is.EqualTo(2));
+			Assert.That(AstroDXSettings.StepMsaa(2, 1), Is.EqualTo(4));
+
+			var urpAsset = ScriptableObject.CreateInstance<UniversalRenderPipelineAsset>();
+			try
+			{
+				settings.RenderScale = 0.95f;
+				settings.MsaaLevel = 2;
+				GraphicsQualityController.ApplyToPipelineAsset(urpAsset, settings);
+				Assert.That(urpAsset.renderScale, Is.EqualTo(0.95f).Within(0.001f));
+				Assert.That(urpAsset.msaaSampleCount, Is.EqualTo(2));
+			}
+			finally
+			{
+				UnityEngine.Object.DestroyImmediate(urpAsset);
+			}
+
+			var uiRoot = new GameObject("UiRootGraphicsTest").transform;
+			uiRoot.SetParent(root.transform, false);
+			var menu = new MenuUi(uiRoot, camera);
+			int qualityDelta = 0, msaaDelta = 0, fovDelta = 0;
+			float scaleDelta = 0f;
+			menu.GraphicsQualityCycle = d => qualityDelta += d;
+			menu.RenderScaleDelta = d => scaleDelta += d;
+			menu.MsaaCycle = d => msaaDelta += d;
+			menu.FoveationCycle = d => fovDelta += d;
+
+			menu.Root.Find("SettingsPanel/GraphicsPlus").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			menu.Root.Find("SettingsPanel/Render scalePlus").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			menu.Root.Find("SettingsPanel/MSAAPlus").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			menu.Root.Find("SettingsPanel/FoveationPlus").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+
+			Assert.That(qualityDelta, Is.EqualTo(1));
+			Assert.That(scaleDelta, Is.GreaterThan(0f));
+			Assert.That(msaaDelta, Is.EqualTo(1));
+			Assert.That(fovDelta, Is.EqualTo(1));
+		}
+
+		static int CountActiveArrows(Transform noteFieldRoot)
+		{
+			int count = 0;
+			for (int i = 0; i < noteFieldRoot.childCount; i++)
+			{
+				Transform c = noteFieldRoot.GetChild(i);
+				if (c.name.StartsWith("Arrow", StringComparison.Ordinal))
+				{
+					var sr = c.GetComponent<SpriteRenderer>();
+					if (sr != null && sr.enabled)
+						count++;
+				}
+			}
+			return count;
+		}
+
+		static SpriteRenderer FindActiveSprite(Transform parent, string namePrefix)
+		{
+			for (int i = 0; i < parent.childCount; i++)
+			{
+				Transform c = parent.GetChild(i);
+				if (c.name.StartsWith(namePrefix, StringComparison.Ordinal))
+				{
+					var sr = c.GetComponent<SpriteRenderer>();
+					if (sr != null && sr.enabled)
+						return sr;
+				}
+			}
+			return null;
+		}
+	}
+}

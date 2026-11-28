@@ -1,0 +1,648 @@
+using System;
+using AstroDX.Runtime;
+using UnityEngine;
+
+namespace AstroDX.Runtime.Presentation
+{
+	/// <summary>
+	///     Sensor-rig visual: the physical ring, 8 lane separators, A/B/D/E area outlines, and the
+	///     center C button, all in normalized board coordinates (radius 1 = tap ring).
+	///     Built once from BoardLayout geometry; contact glow overlays are pooled meshes updated only
+	///     when the held-sensor mask changes.
+	/// </summary>
+	public sealed class BoardVisual
+	{
+		public readonly Transform Root;
+
+		const int RingSegments = 128;
+		const int LedArcSegments = 10;
+		const float LedFlashDuration = 0.24f;
+		const float GlowFadeOutSpeed = 7.5f;
+
+		readonly VisualMaterialCache _materials;
+		readonly Material            _screenBackdropMat;
+		readonly ProceduralMesh      _screenBackdrop;
+		readonly ProceduralMesh      _tapRing;
+		readonly ProceduralMesh      _staticOverlay;
+		readonly ProceduralMesh[]    _sensorGlows;
+		readonly float[]             _sensorIntensity = new float[BoardLayout.SensorCount];
+		readonly float[]             _ledFlashTimer   = new float[BoardLayout.TapCount];
+		readonly Color[]             _ledFlashColor   = new Color[BoardLayout.TapCount];
+		ulong                        _heldMask;
+		float                        _backgroundDim = 0.78f;
+
+		GameObject     _centerDisplayRoot;
+		TextMesh       _centerComboText;
+		TextMesh       _centerSubText;
+		MeshRenderer   _centerComboRenderer;
+		MeshRenderer   _centerSubRenderer;
+		bool           _showCenterDisplay = true;
+		bool           _centerPlaying;
+		int            _lastCenterCombo = -1;
+		int            _lastCenterAchBasis = -1;
+		float          _centerPopT = 1f;
+
+		GameObject     _coverRoot;
+		SpriteRenderer _coverFrame;
+		SpriteRenderer _coverRenderer;
+		Sprite         _coverSprite;
+
+		public BoardVisual(Transform boardRoot, VisualMaterialCache materials = null)
+		{
+			_materials = materials ?? new VisualMaterialCache();
+
+			Root = new GameObject("BoardVisual").transform;
+			Root.SetParent(boardRoot, false);
+
+			_screenBackdropMat = new Material(_materials.Solid) { name = "AstroDX.ScreenBackdrop" };
+			_screenBackdropMat.SetTexture(ShaderProperty.MainTex, TextureCache.White);
+			_screenBackdrop = new ProceduralMesh(Root, _screenBackdropMat, "ScreenBackdrop");
+			_screenBackdrop.Renderer.transform.localPosition = new Vector3(0f, 0f, 0.008f);
+			_screenBackdrop.Renderer.sortingOrder = -5;
+
+			_staticOverlay  = CreateMesh("StaticOverlay", 0f, 0);
+			_tapRing        = CreateMesh("TapRing", 0.002f, 0);
+
+			_sensorGlows = new ProceduralMesh[BoardLayout.SensorCount];
+			for (var i = 0; i < BoardLayout.SensorCount; i++)
+			{
+				_sensorGlows[i] = CreateMesh("SensorGlow" + i, -0.004f, 2);
+				BuildSensorGlowMesh(i, _sensorGlows[i]);
+			}
+
+			BuildStatic();
+			BuildCenterDisplay();
+			SetBackgroundDim(_backgroundDim);
+			SetGlows(0);
+		}
+
+		ProceduralMesh CreateMesh(string name, float zOffset, int sortingOrder)
+		{
+			var pm = new ProceduralMesh(Root, _materials.Solid, name);
+			pm.Renderer.transform.localPosition = new Vector3(0f, 0f, zOffset);
+			pm.Renderer.sortingOrder = sortingOrder;
+			return pm;
+		}
+
+		void BuildStatic()
+		{
+			{
+				const int seg = 64;
+				var verts = new Vector2[seg];
+				var tris  = new int[(seg - 2) * 3];
+				MeshShapes.Circle(verts, tris, Vector2.zero, 1.015f, seg);
+				ApplyMesh(_screenBackdrop, verts, tris, Color.white);
+			}
+
+			BuildRingMesh(_tapRing, 0.980f, 1.022f, new Color(0.95f, 0.98f, 1f, 0.92f));
+
+			var staticVerts  = new System.Collections.Generic.List<Vector3>(1600);
+			var staticUvs    = new System.Collections.Generic.List<Vector2>(1600);
+			var staticColors = new System.Collections.Generic.List<Color>(1600);
+			var staticTris   = new System.Collections.Generic.List<int>(3600);
+
+			{
+				// Inner spawn ring.
+				var seg   = RingSegments;
+				var verts = new Vector2[seg * 2];
+				var tris  = new int[seg * 6];
+				MeshShapes.Ring(verts, tris, Vector2.zero, 0.194f, 0.206f, seg);
+				AppendStaticLayer(staticVerts, staticUvs, staticColors, staticTris, verts, tris, 0.003f, new Color(0.45f, 0.88f, 1f, 0.28f));
+			}
+
+			{
+				const int seg = 64;
+				var radii = new[]
+				{
+					BoardLayout.AreaARadius, BoardLayout.AreaBRadius,
+					BoardLayout.AreaDRadius, BoardLayout.AreaERadius
+				};
+				var verts = new Vector2[4 * seg * 4];
+				var tris  = new int[4 * seg * 6];
+				var idx   = 0;
+				var tIdx  = 0;
+				var tint  = new Color(0.65f, 0.85f, 1.0f, 0.12f);
+				for (var r = 0; r < 4; r++)
+				{
+					var inner = radii[r] - 0.004f;
+					var outer = radii[r] + 0.004f;
+					for (var i = 0; i < seg; i++)
+					{
+						var a = (float)(Math.PI * 2.0 * i / seg);
+						var b = (float)(Math.PI * 2.0 * (i + 1) / seg);
+						verts[idx++] = new Vector2(Mathf.Cos(a) * inner, Mathf.Sin(a) * inner);
+						verts[idx++] = new Vector2(Mathf.Cos(a) * outer, Mathf.Sin(a) * outer);
+						verts[idx++] = new Vector2(Mathf.Cos(b) * inner, Mathf.Sin(b) * inner);
+						verts[idx++] = new Vector2(Mathf.Cos(b) * outer, Mathf.Sin(b) * outer);
+
+						tris[tIdx++] = idx - 4; tris[tIdx++] = idx - 3; tris[tIdx++] = idx - 2;
+						tris[tIdx++] = idx - 3; tris[tIdx++] = idx - 1; tris[tIdx++] = idx - 2;
+					}
+				}
+				AppendStaticLayer(staticVerts, staticUvs, staticColors, staticTris, verts, tris, 0.005f, tint);
+			}
+
+			{
+				var seg   = 32;
+				var verts = new Vector2[seg];
+				var tris  = new int[(seg - 2) * 3];
+				MeshShapes.Circle(verts, tris, Vector2.zero, BoardLayout.CenterRadius * 0.65f, seg);
+				AppendStaticLayer(staticVerts, staticUvs, staticColors, staticTris, verts, tris, 0.005f, new Color(0.75f, 0.90f, 1.0f, 0.10f));
+			}
+
+			{
+				// Crisp outer sensor ticks on the 8 tap lanes.
+				var verts = new Vector2[8 * 4];
+				var tris  = new int[8 * 6];
+				var idx   = 0;
+				var tIdx  = 0;
+				for (var lane = 0; lane < 8; lane++)
+				{
+					var angle = BoardLayout.GetAngle(new BoardLocation(SensorGroup.Tap, lane));
+					var cos   = Mathf.Cos(angle);
+					var sin   = Mathf.Sin(angle);
+
+					var inner = 0.93f;
+					var outer = 1.07f;
+
+					var dir  = new Vector2(cos, sin);
+					var norm = new Vector2(-sin, cos) * 0.015f;
+
+					verts[idx++] = dir * inner + norm;
+					verts[idx++] = dir * inner - norm;
+					verts[idx++] = dir * outer + norm;
+					verts[idx++] = dir * outer - norm;
+
+					tris[tIdx++] = idx - 4; tris[tIdx++] = idx - 3; tris[tIdx++] = idx - 2;
+					tris[tIdx++] = idx - 3; tris[tIdx++] = idx - 1; tris[tIdx++] = idx - 2;
+				}
+				AppendStaticLayer(staticVerts, staticUvs, staticColors, staticTris, verts, tris, 0.001f, new Color(0.92f, 0.97f, 1f, 0.72f));
+			}
+
+			{
+				// Subtle radial guide lines from inner spawn ring to outer judge ring.
+				var verts = new Vector2[8 * 4];
+				var tris  = new int[8 * 6];
+				var idx   = 0;
+				var tIdx  = 0;
+				for (var lane = 0; lane < 8; lane++)
+				{
+					var angle = BoardLayout.GetAngle(new BoardLocation(SensorGroup.Tap, lane));
+					var dir   = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+					var norm  = new Vector2(-dir.y, dir.x) * 0.004f;
+
+					verts[idx++] = dir * 0.21f + norm;
+					verts[idx++] = dir * 0.21f - norm;
+					verts[idx++] = dir * 0.93f + norm;
+					verts[idx++] = dir * 0.93f - norm;
+
+					tris[tIdx++] = idx - 4; tris[tIdx++] = idx - 3; tris[tIdx++] = idx - 2;
+					tris[tIdx++] = idx - 3; tris[tIdx++] = idx - 1; tris[tIdx++] = idx - 2;
+				}
+				AppendStaticLayer(staticVerts, staticUvs, staticColors, staticTris, verts, tris, 0.004f, new Color(0.75f, 0.90f, 1f, 0.07f));
+			}
+
+			{
+				// 8 outer judge target rings at each Tap button position.
+				const int seg = 24;
+				const float inner = 0.052f;
+				const float outer = 0.068f;
+				var verts = new Vector2[8 * seg * 2];
+				var tris  = new int[8 * seg * 6];
+				for (var lane = 0; lane < 8; lane++)
+				{
+					var pos   = BoardLayout.GetPosition(new BoardLocation(SensorGroup.Tap, lane));
+					var vBase = lane * seg * 2;
+					var tBase = lane * seg * 6;
+					for (var i = 0; i < seg; i++)
+					{
+						var a = (float)(Math.PI * 2.0 * i / seg);
+						var c = Mathf.Cos(a);
+						var s = Mathf.Sin(a);
+						verts[vBase + i * 2]     = pos + new Vector2(c * inner, s * inner);
+						verts[vBase + i * 2 + 1] = pos + new Vector2(c * outer, s * outer);
+
+						var next = (i + 1) % seg;
+						var i0 = vBase + i * 2;
+						var i1 = vBase + i * 2 + 1;
+						var i2 = vBase + next * 2;
+						var i3 = vBase + next * 2 + 1;
+
+						tris[tBase + i * 6]     = i0; tris[tBase + i * 6 + 1] = i1; tris[tBase + i * 6 + 2] = i2;
+						tris[tBase + i * 6 + 3] = i1; tris[tBase + i * 6 + 4] = i3; tris[tBase + i * 6 + 5] = i2;
+					}
+				}
+				AppendStaticLayer(staticVerts, staticUvs, staticColors, staticTris, verts, tris, 0.001f, new Color(1f, 1f, 1f, 0.45f));
+			}
+
+			var merged = _staticOverlay.Mesh;
+			merged.Clear();
+			merged.SetVertices(staticVerts);
+			merged.SetUVs(0, staticUvs);
+			merged.SetColors(staticColors);
+			merged.SetTriangles(staticTris, 0);
+			_staticOverlay.Upload();
+			_staticOverlay.SetVisible(true);
+		}
+
+		static void AppendStaticLayer(
+			System.Collections.Generic.List<Vector3> dstVerts,
+			System.Collections.Generic.List<Vector2> dstUvs,
+			System.Collections.Generic.List<Color> dstColors,
+			System.Collections.Generic.List<int> dstTris,
+			Vector2[] verts,
+			int[] tris,
+			float zOffset,
+			in Color color)
+		{
+			int baseVertex = dstVerts.Count;
+			for (var i = 0; i < verts.Length; i++)
+			{
+				dstVerts.Add(new Vector3(verts[i].x, verts[i].y, zOffset));
+				dstUvs.Add(verts[i] * 0.5f + Vector2.one * 0.5f);
+				dstColors.Add(color);
+			}
+			for (var i = 0; i < tris.Length; i++)
+				dstTris.Add(baseVertex + tris[i]);
+		}
+
+		void BuildRingMesh(ProceduralMesh target, float inner, float outer, in Color color)
+		{
+			var seg   = RingSegments;
+			var verts = new Vector2[seg * 2];
+			var tris  = new int[seg * 6];
+			MeshShapes.Ring(verts, tris, Vector2.zero, inner, outer, seg);
+			ApplyMesh(target, verts, tris, color);
+		}
+
+		static void ApplyMesh(ProceduralMesh target, Vector2[] verts, int[] tris, in Color color)
+		{
+			var mesh = target.Mesh;
+			mesh.Clear();
+
+			var vertices = new Vector3[verts.Length];
+			var uv       = new Vector2[verts.Length];
+			var colors   = new Color[verts.Length];
+			for (var i = 0; i < verts.Length; i++)
+			{
+				vertices[i] = new Vector3(verts[i].x, verts[i].y, 0f);
+				uv[i]       = verts[i] * 0.5f + Vector2.one * 0.5f;
+				colors[i]   = color;
+			}
+			mesh.vertices  = vertices;
+			mesh.uv        = uv;
+			mesh.colors    = colors;
+			mesh.triangles = tris;
+			target.Upload();
+			target.SetVisible(true);
+		}
+
+		void BuildSensorGlowMesh(int sensorIndex, ProceduralMesh glow)
+		{
+			var sensor = BoardLayout.GetLocation(sensorIndex);
+			if (sensor.Group == SensorGroup.Tap)
+			{
+				// Authentic maimai DX outer ring LED arc around each physical button.
+				float centerAngle = BoardLayout.GetAngle(sensor);
+				float halfArc = 15f * Mathf.Deg2Rad;
+				const float inner = 0.960f;
+				const float outer = 1.055f;
+				var verts = new Vector2[LedArcSegments * 4];
+				var tris  = new int[LedArcSegments * 6];
+				var idx   = 0;
+				var tIdx  = 0;
+				for (var s = 0; s < LedArcSegments; s++)
+				{
+					float a0 = Mathf.Lerp(centerAngle - halfArc, centerAngle + halfArc, s / (float)LedArcSegments);
+					float a1 = Mathf.Lerp(centerAngle - halfArc, centerAngle + halfArc, (s + 1) / (float)LedArcSegments);
+					verts[idx++] = new Vector2(Mathf.Cos(a0) * inner, Mathf.Sin(a0) * inner);
+					verts[idx++] = new Vector2(Mathf.Cos(a0) * outer, Mathf.Sin(a0) * outer);
+					verts[idx++] = new Vector2(Mathf.Cos(a1) * inner, Mathf.Sin(a1) * inner);
+					verts[idx++] = new Vector2(Mathf.Cos(a1) * outer, Mathf.Sin(a1) * outer);
+
+					tris[tIdx++] = idx - 4; tris[tIdx++] = idx - 3; tris[tIdx++] = idx - 2;
+					tris[tIdx++] = idx - 3; tris[tIdx++] = idx - 1; tris[tIdx++] = idx - 2;
+				}
+				ApplyMesh(glow, verts, tris, Color.white);
+			}
+			else
+			{
+				const int seg = 20;
+				var pos   = BoardLayout.GetPosition(sensor);
+				var verts = new Vector2[seg];
+				var tris  = new int[(seg - 2) * 3];
+				MeshShapes.Circle(verts, tris, pos, 0.062f, seg);
+				ApplyMesh(glow, verts, tris, Color.white);
+			}
+
+			glow.SetColor(new Color(0.45f, 0.95f, 1.0f, 0.0f));
+			glow.SetVisible(false);
+		}
+
+		void BuildCenterDisplay()
+		{
+			_centerDisplayRoot = new GameObject("CenterDisplay");
+			_centerDisplayRoot.transform.SetParent(Root, false);
+			_centerDisplayRoot.transform.localPosition = new Vector3(0f, 0f, 0.0015f);
+
+			var comboGo = new GameObject("CenterCombo");
+			comboGo.transform.SetParent(_centerDisplayRoot.transform, false);
+			comboGo.transform.localPosition = new Vector3(0f, 0.025f, 0f);
+			_centerComboText = comboGo.AddComponent<TextMesh>();
+			_centerComboText.font = UiTheme.Font;
+			_centerComboText.fontSize = 84;
+			_centerComboText.characterSize = 0.0095f;
+			_centerComboText.anchor = TextAnchor.MiddleCenter;
+			_centerComboText.alignment = TextAlignment.Center;
+			_centerComboText.richText = false;
+			_centerComboText.color = new Color(1f, 1f, 1f, 0.90f);
+			_centerComboRenderer = comboGo.GetComponent<MeshRenderer>();
+			_centerComboRenderer.sharedMaterial = UiTheme.Font.material;
+			_centerComboRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			_centerComboRenderer.receiveShadows = false;
+			_centerComboRenderer.sortingOrder = 1;
+
+			var subGo = new GameObject("CenterSub");
+			subGo.transform.SetParent(_centerDisplayRoot.transform, false);
+			subGo.transform.localPosition = new Vector3(0f, -0.095f, 0f);
+			_centerSubText = subGo.AddComponent<TextMesh>();
+			_centerSubText.font = UiTheme.Font;
+			_centerSubText.fontSize = 42;
+			_centerSubText.characterSize = 0.0052f;
+			_centerSubText.anchor = TextAnchor.MiddleCenter;
+			_centerSubText.alignment = TextAlignment.Center;
+			_centerSubText.richText = false;
+			_centerSubText.color = new Color(0.75f, 0.92f, 1f, 0.85f);
+			_centerSubRenderer = subGo.GetComponent<MeshRenderer>();
+			_centerSubRenderer.sharedMaterial = UiTheme.Font.material;
+			_centerSubRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			_centerSubRenderer.receiveShadows = false;
+			_centerSubRenderer.sortingOrder = 1;
+
+			_centerDisplayRoot.SetActive(false);
+		}
+
+		public void SetBackgroundDim(float dim)
+		{
+			_backgroundDim = Mathf.Clamp(dim, 0f, 0.95f);
+			_screenBackdropMat.SetColor(ShaderProperty.Color, new Color(0.02f, 0.03f, 0.06f, _backgroundDim));
+			_screenBackdrop.SetVisible(_backgroundDim > 0.005f);
+		}
+
+		public void SetCenterDisplayVisible(bool visible)
+		{
+			_showCenterDisplay = visible;
+			if (_centerDisplayRoot != null)
+				_centerDisplayRoot.SetActive(visible && _centerPlaying);
+		}
+
+		public void UpdateCenterDisplay(in ScoreSnapshot snapshot, bool playing)
+		{
+			_centerPlaying = playing;
+			bool shouldShow = playing && _showCenterDisplay;
+			if (_centerDisplayRoot != null && _centerDisplayRoot.activeSelf != shouldShow)
+				_centerDisplayRoot.SetActive(shouldShow);
+
+			if (!shouldShow)
+				return;
+
+			if (snapshot.Combo != _lastCenterCombo)
+			{
+				_lastCenterCombo = snapshot.Combo;
+				_centerComboText.text = snapshot.Combo > 0 ? snapshot.Combo.ToString() : string.Empty;
+				_centerComboText.color = snapshot.Combo >= 100
+					? new Color(1f, 0.86f, 0.30f, 0.96f)
+					: snapshot.Combo >= 50
+						? new Color(0.72f, 0.96f, 1f, 0.94f)
+						: new Color(1f, 1f, 1f, 0.90f);
+				if (snapshot.Combo > 0)
+					_centerPopT = 0f;
+			}
+
+			int achBasis = Mathf.RoundToInt((float)(snapshot.Achievement * 100.0));
+			if (achBasis != _lastCenterAchBasis)
+			{
+				_lastCenterAchBasis = achBasis;
+				_centerSubText.text = GradePalette.GetRank(snapshot.Achievement) + "  " + snapshot.Achievement.ToString("F2") + "%";
+				_centerSubText.color = GradePalette.GetRankColor(snapshot.Achievement);
+			}
+		}
+
+		/// <summary>Triggers a bright outer button LED flash in the judgement's grade color.</summary>
+		public void TriggerButtonLed(int laneIndex, in Color gradeColor)
+		{
+			if ((uint)laneIndex >= BoardLayout.TapCount)
+				return;
+
+			_ledFlashTimer[laneIndex] = LedFlashDuration;
+			_ledFlashColor[laneIndex] = gradeColor;
+			ApplySensorVisual(laneIndex);
+		}
+
+		/// <summary>Updates contact glows from the held mask without allocating mesh arrays.</summary>
+		public void SetGlows(ulong heldMask)
+		{
+			if (heldMask == _heldMask)
+				return;
+
+			var changed = heldMask ^ _heldMask;
+			_heldMask = heldMask;
+
+			for (var idx = 0; idx < _sensorGlows.Length && changed != 0; idx++)
+			{
+				var bit = 1UL << idx;
+				if ((changed & bit) == 0)
+					continue;
+
+				changed &= ~bit;
+				if ((heldMask & bit) != 0)
+					_sensorIntensity[idx] = 1f;
+				else if (_sensorIntensity[idx] < 0.01f)
+					_sensorIntensity[idx] = 0f;
+
+				ApplySensorVisual(idx);
+			}
+		}
+
+		/// <summary>Decays button LED flashes, sensor release trails, and center combo pop.</summary>
+		public void Tick(float deltaTime)
+		{
+			if (deltaTime <= 0f)
+				return;
+
+			for (var idx = 0; idx < BoardLayout.SensorCount; idx++)
+			{
+				bool held = (_heldMask & (1UL << idx)) != 0;
+				bool dirty = false;
+
+				if (idx < BoardLayout.TapCount && _ledFlashTimer[idx] > 0f)
+				{
+					_ledFlashTimer[idx] = Mathf.Max(0f, _ledFlashTimer[idx] - deltaTime);
+					dirty = true;
+				}
+
+				if (held)
+				{
+					if (_sensorIntensity[idx] < 1f)
+					{
+						_sensorIntensity[idx] = 1f;
+						dirty = true;
+					}
+				}
+				else if (_sensorIntensity[idx] > 0f)
+				{
+					_sensorIntensity[idx] = Mathf.Max(0f, _sensorIntensity[idx] - deltaTime * GlowFadeOutSpeed);
+					dirty = true;
+				}
+
+				if (dirty)
+					ApplySensorVisual(idx);
+			}
+
+			if (_centerPopT < 1f && _centerComboText != null)
+			{
+				_centerPopT = Mathf.Min(1f, _centerPopT + deltaTime * 8f);
+				float s = Mathf.Lerp(1.18f, 1.0f, _centerPopT);
+				_centerComboText.transform.localScale = new Vector3(s, s, 1f);
+			}
+		}
+
+		void ApplySensorVisual(int idx)
+		{
+			var glow = _sensorGlows[idx];
+			bool held = (_heldMask & (1UL << idx)) != 0;
+			float intensity = held ? 1f : _sensorIntensity[idx];
+
+			if (idx < BoardLayout.TapCount && _ledFlashTimer[idx] > 0f)
+			{
+				float flashNorm = _ledFlashTimer[idx] / LedFlashDuration;
+				Color flash = _ledFlashColor[idx];
+				flash.a = Mathf.Max(intensity * 0.90f, flashNorm * 0.98f);
+				glow.SetColor(in flash);
+				glow.SetVisible(true);
+				return;
+			}
+
+			if (intensity <= 0.005f)
+			{
+				glow.SetVisible(false);
+				return;
+			}
+
+			var color = new Color(0.45f, 0.95f, 1.0f, intensity * (idx < BoardLayout.TapCount ? 0.92f : 0.78f));
+			glow.SetColor(in color);
+			glow.SetVisible(true);
+		}
+
+		public void SetVisible(bool visible) => Root.gameObject.SetActive(visible);
+
+		/// <summary>
+		///     Applies an optional user-skin ring sprite, replacing the procedural ring band. Passing null
+		///     restores the procedural ring. Skin art is scaled by the legacy 1/4.5 factor.
+		/// </summary>
+		public void SetSkinRing(Sprite ringSprite)
+		{
+			if (ReferenceEquals(_skinRingSprite, ringSprite))
+				return;
+
+			_skinRingSprite = ringSprite;
+
+			if (ringSprite == null)
+			{
+				if (_skinRing != null)
+					_skinRing.enabled = false;
+				_tapRing.SetVisible(true);
+				return;
+			}
+
+			if (_skinRing == null)
+			{
+				var go = new GameObject("SkinRing");
+				go.transform.SetParent(Root, false);
+				_skinRing = go.AddComponent<SpriteRenderer>();
+				_skinRing.sortingOrder = 1;
+			}
+
+			_skinRing.enabled = true;
+			_skinRing.sprite  = ringSprite;
+			_skinRing.color   = Color.white;
+			_skinRing.transform.localPosition = new Vector3(0f, 0f, -0.001f);
+			_skinRing.transform.localScale    = Vector3.one * SkinRingArtScale;
+
+			_tapRing.SetVisible(false);
+		}
+
+		const float SkinRingArtScale = 1f / 4.5f;
+		const float CoverSize = 0.34f;
+		const float CoverY    = -1.25f;
+
+		SpriteRenderer _skinRing;
+		Sprite _skinRingSprite;
+
+		/// <summary>
+		///     Displays the current song's cover art at the bottom of the playfield (below the tap ring).
+		///     Passing null hides the bottom cover art cleanly.
+		/// </summary>
+		public void SetCoverArt(Texture2D coverTexture)
+		{
+			if (_coverSprite != null)
+			{
+				UnityEngine.Object.DestroyImmediate(_coverSprite);
+				_coverSprite = null;
+			}
+
+			if (coverTexture == null)
+			{
+				if (_coverRoot != null)
+					_coverRoot.SetActive(false);
+				return;
+			}
+
+			EnsureCoverObjects();
+
+			var w = coverTexture.width;
+			var h = coverTexture.height;
+			var ppu = Mathf.Max(w, h);
+			_coverSprite = Sprite.Create(
+				coverTexture,
+				new Rect(0f, 0f, w, h),
+				new Vector2(0.5f, 0.5f),
+				ppu,
+				0,
+				SpriteMeshType.FullRect);
+
+			_coverRenderer.sprite = _coverSprite;
+			_coverRenderer.transform.localScale = new Vector3(CoverSize, CoverSize, 1f);
+			_coverRoot.SetActive(true);
+		}
+
+		public void ClearCoverArt() => SetCoverArt(null);
+
+		void EnsureCoverObjects()
+		{
+			if (_coverRoot != null)
+				return;
+
+			_coverRoot = new GameObject("BottomCoverArt");
+			_coverRoot.transform.SetParent(Root, false);
+			_coverRoot.transform.localPosition = new Vector3(0f, CoverY, -0.015f);
+
+			var frameGo = new GameObject("Frame");
+			frameGo.transform.SetParent(_coverRoot.transform, false);
+			frameGo.transform.localPosition = new Vector3(0f, 0f, 0.002f);
+			frameGo.transform.localScale = new Vector3(CoverSize + 0.035f, CoverSize + 0.035f, 1f);
+			_coverFrame = frameGo.AddComponent<SpriteRenderer>();
+			_coverFrame.sprite = ProceduralArt.Get(ProceduralArt.Shape.Square);
+			_coverFrame.color = new Color(0.08f, 0.11f, 0.18f, 0.92f);
+			_coverFrame.sortingOrder = 1;
+			_coverFrame.sharedMaterial = _materials.Solid;
+
+			var artGo = new GameObject("Art");
+			artGo.transform.SetParent(_coverRoot.transform, false);
+			_coverRenderer = artGo.AddComponent<SpriteRenderer>();
+			_coverRenderer.color = Color.white;
+			_coverRenderer.sortingOrder = 2;
+			_coverRenderer.sharedMaterial = _materials.Solid;
+		}
+	}
+}

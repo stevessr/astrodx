@@ -1,0 +1,11 @@
+{
+  "project_name": "AstroDX-Pico-Unity",
+  "mode": "picoxr",
+  "unity_version": "6000.3.27f1",
+  "platform": "android",
+  "devices": [
+    "pico 4 ultra"
+  ],
+  "business_type": "toC",
+  "pico_unity_init_completed": true
+}
