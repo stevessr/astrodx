@@ -284,11 +284,26 @@ namespace AstroDX.Tests
 			Assert.That(import.interactable, Is.False);
 			Assert.That(import.transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("Downloaded"));
 			Assert.That(panel.Find("SongRow0/Artist").GetComponent<UnityEngine.UI.Text>().text, Does.StartWith("Downloaded"));
-			Assert.That(panel.Find("ChartSources").childCount, Is.EqualTo(3));
+			var sources = panel.Find("ChartSources");
+			Assert.That(Button(sources, "Majdata.Net").interactable, Is.True);
+			Assert.That(Button(sources, "INOTE").interactable, Is.True);
+			Assert.That(Button(sources, "AWMC").interactable, Is.True);
 			Button(panel, "Back").onClick.Invoke();
 			Assert.That(menu.Current, Is.EqualTo(UiPanel.Library));
 		}
 #endif
+
+		[TestCase("Aurora", "#6AFFD2")]
+		[TestCase("Ember", "#FF87AD")]
+		public void BuiltInSkinManifestUsesOfficialColorFields(string skinName, string tapColor)
+		{
+			var asset = Resources.Load<TextAsset>("AstroDXSkins/" + skinName);
+			Assert.That(asset, Is.Not.Null);
+			var manifest = JsonUtility.FromJson<AstroDX.Runtime.Content.SkinManifest>(asset.text);
+			Assert.That(manifest.name, Is.EqualTo(skinName));
+			Assert.That(manifest.tap_color, Is.EqualTo(tapColor));
+			Assert.That(ColorUtility.TryParseHtmlString(manifest.slide_color, out _), Is.True);
+		}
 
 		[Test]
 		public void ArcadeMenuKeepsDifficultyButtonsSeparateAndDisplaysResultValues()

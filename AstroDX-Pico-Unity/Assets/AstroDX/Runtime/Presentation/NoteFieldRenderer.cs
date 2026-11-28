@@ -850,7 +850,12 @@ namespace AstroDX.Runtime.Presentation
 			var flags    = _flags[noteId];
 			var view     = AcquireView();
 			var pos      = _headPos[noteId];
-			var color    = NoteColorResolver.Resolve(note, note.Location.Index);
+			var color    = _skin.GetColor(
+				(flags & NoteFlags.Break) != 0 ? "break" :
+				(flags & NoteFlags.Mine) != 0 ? "mine" :
+				(flags & NoteFlags.Each) != 0 ? "each" :
+				kind == NoteKind.Slide ? "slide" : "tap",
+				NoteColorResolver.Resolve(note, note.Location.Index));
 			var starLike = (flags & (NoteFlags.Star | NoteFlags.SpinningStar)) != 0;
 
 			view.NoteId          = noteId;
@@ -1065,6 +1070,10 @@ namespace AstroDX.Runtime.Presentation
 					: NotePalette.Star;
 			if ((flags & NoteFlags.Each) != 0)
 				starTint = NotePalette.EachTint;
+			starTint = _skin.GetColor(
+				(flags & NoteFlags.Break) != 0 ? "break" :
+				(flags & NoteFlags.Mine) != 0 ? "mine" :
+				(flags & NoteFlags.Each) != 0 ? "each" : "slide", starTint);
 
 			EnsureStars(view, starCount);
 			for (var s = 0; s < starCount; s++)

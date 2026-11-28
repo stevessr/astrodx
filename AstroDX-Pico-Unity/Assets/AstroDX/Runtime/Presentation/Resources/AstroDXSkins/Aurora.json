@@ -1,0 +1,9 @@
+{
+  "name": "Aurora",
+  "designer": "AstroDX PICO",
+  "tap_color": "#6AFFD2",
+  "each_color": "#FFFF8A",
+  "break_color": "#FF784D",
+  "mine_color": "#BE73FF",
+  "slide_color": "#72C9FF"
+}

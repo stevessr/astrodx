@@ -696,6 +696,8 @@ namespace AstroDX.Runtime.Presentation
 		{
 			var panel = BuildBase("SkinPanel");
 			BuildTopNavTabs(panel, UiPanel.Skins);
+			Arcade.Paint(Button(panel, "ImportSkins", UiText.ImportFiles, new Vector2(218f, 62f),
+				new Vector2(-174f, 367f), () => ImportRequested?.Invoke(), 30), Arcade.Lilac, Arcade.Ink);
 
 			for (var i = 0; i < ListRows; i++)
 			{

@@ -250,6 +250,7 @@ namespace AstroDX.Runtime
 
     public sealed class SkinRecord
     {
+        internal string BuiltInId;
         public string Directory = string.Empty;
         public string Name = string.Empty;
         public string Designer = string.Empty;

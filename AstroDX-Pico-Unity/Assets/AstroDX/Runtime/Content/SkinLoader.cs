@@ -193,6 +193,49 @@ namespace AstroDX.Runtime.Content
             ("slide", "slide_color")
         };
 
+        private static void ReadColors(SkinManifest manifest, string name, Dictionary<string, Color?> colors,
+            List<string> diagnostics)
+        {
+            foreach (var (key, property) in ColorKeys)
+            {
+                var raw = (string?)typeof(SkinManifest)
+                    .GetField(property)
+                    ?.GetValue(manifest);
+
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    colors[key] = null;
+                    continue;
+                }
+
+                if (SkinManifestParser.TryParseColor(raw, out var color))
+                    colors[key] = color;
+                else
+                    diagnostics.Add($"[{name}] color '{property}' has invalid hex value \"{raw}\"; ignored.");
+            }
+        }
+
+        internal static SkinRecord[] WithBuiltInPresets(SkinRecord[] external)
+        {
+            var all = new SkinRecord[2 + external.Length];
+            all[0] = new SkinRecord { BuiltInId = "Aurora", Name = "Aurora", Designer = "AstroDX PICO" };
+            all[1] = new SkinRecord { BuiltInId = "Ember", Name = "Ember", Designer = "AstroDX PICO" };
+            Array.Copy(external, 0, all, 2, external.Length);
+            return all;
+        }
+
+        internal static LoadedSkin LoadPreset(SkinRecord record)
+        {
+            var asset = Resources.Load<TextAsset>("AstroDXSkins/" + record.BuiltInId);
+            if (asset == null) throw new InvalidDataException("Built-in skin manifest not found.");
+            var manifest = JsonUtility.FromJson<SkinManifest>(asset.text);
+            var colors = new Dictionary<string, Color?>(StringComparer.Ordinal);
+            var diagnostics = new List<string>();
+            ReadColors(manifest, record.Name, colors, diagnostics);
+            return new LoadedSkin("", record.Name, record.Designer, new Dictionary<string, Sprite>(),
+                colors, new List<Texture2D>(), diagnostics);
+        }
+
         /// <summary>
         ///     Loads a skin synchronously on the MAIN thread (textures + sprites are
         ///     Unity objects). Throws for structurally invalid skins (no/invalid
@@ -231,23 +274,7 @@ namespace AstroDX.Runtime.Content
             var sprites = new Dictionary<string, Sprite>(64, StringComparer.Ordinal);
             var colors = new Dictionary<string, Color?>(8, StringComparer.Ordinal);
 
-            foreach (var (key, property) in ColorKeys)
-            {
-                var raw = (string?)typeof(SkinManifest)
-                    .GetField(property)
-                    ?.GetValue(manifest);
-
-                if (string.IsNullOrWhiteSpace(raw))
-                {
-                    colors[key] = null;
-                    continue;
-                }
-
-                if (SkinManifestParser.TryParseColor(raw, out var color))
-                    colors[key] = color;
-                else
-                    diagnostics.Add($"[{name}] color '{property}' has invalid hex value \"{raw}\"; ignored.");
-            }
+            ReadColors(manifest, name, colors, diagnostics);
 
             foreach (var (key, defaultPath, defaultPpu) in SpriteKeys)
             {

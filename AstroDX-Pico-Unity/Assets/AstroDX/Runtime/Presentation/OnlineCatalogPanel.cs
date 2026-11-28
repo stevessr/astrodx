@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Arcade = AstroDX.Runtime.Presentation.ArcadeMenuStyle;
 using AstroDX.Runtime.Content;
 using UnityEngine;
@@ -30,6 +31,14 @@ namespace AstroDX.Runtime.Presentation
 		readonly GameObject _statusRail;
 		readonly Image _progressTrack;
 		readonly Image _progressFill;
+		readonly Button[] _sourceTabs = new Button[3];
+		readonly Text _catalogTitle;
+		readonly Dictionary<int, IReadOnlyList<OnlineCatalog.Entry>> _sourceItems = new();
+		IReadOnlyList<OnlineCatalog.Entry> _entries = OnlineCatalog.Entries;
+		int _source;
+		int _sourceRequest;
+		bool _sourceLoading;
+		bool _sourceFailed;
 		HashSet<Guid> _installed = new();
 		int _stage = -1;
 		long _received;
@@ -40,28 +49,31 @@ namespace AstroDX.Runtime.Presentation
 		bool _busy;
 		string _message;
 
-		static int PageCount => (OnlineCatalog.Entries.Count + RowsPerPage - 1) / RowsPerPage;
+		int PageCount => (_entries.Count + RowsPerPage - 1) / RowsPerPage;
 		int FirstEntry => _page * RowsPerPage;
-		OnlineCatalog.Entry SelectedEntry => OnlineCatalog.Entries[FirstEntry + _selectedRow];
+		OnlineCatalog.Entry SelectedEntry => FirstEntry + _selectedRow < _entries.Count
+			? _entries[FirstEntry + _selectedRow] : null;
 
 		public OnlineCatalogPanel(RectTransform panel, UiTextBindings labels, Action<Guid> request, Action back)
 		{
 			_request = request;
 			_labels = labels;
-			_labels.Bind(Arcade.Display(panel, "Title", string.Empty, 62, TextAnchor.MiddleLeft,
-				new Vector2(490f, 84f), new Vector2(-505f, 367f), Arcade.Ink), UiText.OnlineImport);
+			_labels.Bind(Arcade.Display(panel, "Title", string.Empty, 42, TextAnchor.MiddleLeft,
+				new Vector2(288f, 84f), new Vector2(-604f, 367f), Arcade.Ink), UiText.OnlineImport);
 			var backButton = Arcade.Button(panel, "Back", string.Empty, new Vector2(220f, 72f), new Vector2(610f, 367f), back, 35);
 			BindButton(backButton, UiText.Back);
 
-			var sources = Arcade.Panel(panel, "ChartSources", Arcade.Ink, new Vector2(722f, 78f),
-				new Vector2(121f, 367f)).rectTransform;
-			AddSource(sources, "Fanmade Portal", "https://fanmadeportal.com/top/", -235f);
-			AddSource(sources, "SimaiHub", "https://simaihub.dev/", 0f);
-			AddSource(sources, "INOTE", "https://adxdls.saop.cc/en", 235f);
+			var sources = Arcade.Panel(panel, "ChartSources", Arcade.Ink, new Vector2(949f, 78f),
+				new Vector2(22f, 367f)).rectTransform;
+			_sourceTabs[0] = SourceButton(sources, "Majdata.Net", -375f, () => SelectSource(0));
+			_sourceTabs[1] = SourceButton(sources, "INOTE", -187.5f, () => SelectSource(1));
+			_sourceTabs[2] = SourceButton(sources, "AWMC", 0f, () => SelectSource(2));
+			SourceButton(sources, "Fanmade Portal", 187.5f, () => Application.OpenURL("https://fanmadeportal.com/top/"));
+			SourceButton(sources, "SimaiHub", 375f, () => Application.OpenURL("https://simaihub.dev/"));
 
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(798f, 640f), new Vector2(-356f, -22f));
-			_labels.Bind(Arcade.Display(panel, "CatalogTitle", string.Empty, 34, TextAnchor.MiddleLeft,
-				new Vector2(744f, 42f), new Vector2(-356f, 266f), Arcade.Ink), UiText.MajdataCatalog);
+			_catalogTitle = Arcade.Display(panel, "CatalogTitle", string.Empty, 34, TextAnchor.MiddleLeft,
+				new Vector2(744f, 42f), new Vector2(-356f, 266f), Arcade.Ink);
 
 			for (int i = 0; i < RowsPerPage; i++)
 			{
@@ -129,9 +141,45 @@ namespace AstroDX.Runtime.Presentation
 			SetStatus(string.Empty, false);
 		}
 
-		static void AddSource(Transform parent, string name, string url, float x) =>
-			Arcade.Button(parent, name, name, new Vector2(221f, 60f),
-				new Vector2(x, 0f), () => Application.OpenURL(url), 27);
+		static Button SourceButton(Transform parent, string name, float x, Action action) =>
+			Arcade.Button(parent, name, name, new Vector2(179f, 60f), new Vector2(x, 0f), action, 27);
+
+		async void SelectSource(int source)
+		{
+			if (_busy || (_source == source && !_sourceFailed)) return;
+			int request = ++_sourceRequest;
+			_source = source;
+			_page = _selectedRow = 0;
+			_sourceLoading = _sourceFailed = false;
+			if (source == 0)
+				_entries = OnlineCatalog.Entries;
+			else if (_sourceItems.TryGetValue(source, out var cached))
+				_entries = cached;
+			else
+			{
+				_entries = Array.Empty<OnlineCatalog.Entry>();
+				_sourceLoading = true;
+				RefreshPage();
+				try
+				{
+					var entries = await Task.Run(() => CommunityChartCatalog.Load(source == 1));
+					_sourceItems[source] = entries;
+					if (request != _sourceRequest || _status == null) return;
+					_entries = entries;
+				}
+				catch (Exception error)
+				{
+					if (request != _sourceRequest || _status == null) return;
+					_sourceFailed = true;
+					Debug.LogWarning("[AstroDX] Community catalog: " + error.Message);
+				}
+				_sourceLoading = false;
+			}
+			RefreshPage();
+		}
+
+		bool IsInstalled(OnlineCatalog.Entry entry) => entry != null &&
+			entry.BrowserUrl == null && _installed.Contains(entry.Id);
 
 		public void SetInstalled(HashSet<Guid> ids)
 		{
@@ -168,8 +216,11 @@ namespace AstroDX.Runtime.Presentation
 			_status.text = string.IsNullOrWhiteSpace(_message)
 				? (_busy ? _labels.Get(UiText.DownloadingAndImporting) : string.Empty)
 				: _message;
-			bool determinate = _busy && (_stage == 0 || _stage == 1) && _total > 0;
-			if (_busy && _stage >= 0)
+			if (_source != 0)
+				_status.text = _sourceLoading ? _labels.Get(UiText.SourceLoading) :
+					_sourceFailed ? _labels.Get(UiText.SourceFailed) : string.Empty;
+			bool determinate = _source == 0 && _busy && (_stage == 0 || _stage == 1) && _total > 0;
+			if (_source == 0 && _busy && _stage >= 0)
 			{
 				string phase = _labels.Get(_stage == 0 ? UiText.ChartTransfer :
 					_stage == 1 ? UiText.AudioTransfer : UiText.CheckingChart);
@@ -180,7 +231,7 @@ namespace AstroDX.Runtime.Presentation
 			UiBuilder.SetActive(_statusRail, _status.text.Length > 0);
 			UiBuilder.SetActive(_progressTrack.gameObject, determinate);
 			_progressFill.fillAmount = determinate ? (float)_received / _total : 0f;
-			UiBuilder.SetButtonLabel(_download, _labels.Get(_installed.Contains(SelectedEntry.Id) ?
+			UiBuilder.SetButtonLabel(_download, _labels.Get(_source != 0 ? UiText.OpenChartPage : IsInstalled(SelectedEntry) ?
 				UiText.CatalogDownloaded : _busy ? UiText.ImportInProgress : UiText.DownloadImport));
 		}
 
@@ -197,7 +248,7 @@ namespace AstroDX.Runtime.Presentation
 
 		void SelectRow(int row)
 		{
-			if (_busy || FirstEntry + row >= OnlineCatalog.Entries.Count)
+			if (_busy || FirstEntry + row >= _entries.Count)
 				return;
 
 			_selectedRow = row;
@@ -208,7 +259,13 @@ namespace AstroDX.Runtime.Presentation
 
 		void RequestSelected()
 		{
-			if (!_busy && !_installed.Contains(SelectedEntry.Id))
+			if (_busy || IsInstalled(SelectedEntry)) return;
+			if (_source != 0)
+			{
+				Application.OpenURL(SelectedEntry?.BrowserUrl ??
+					(_source == 1 ? CommunityChartCatalog.Inote : CommunityChartCatalog.Wmc));
+			}
+			else if (SelectedEntry != null)
 				_request?.Invoke(SelectedEntry.Id);
 		}
 
@@ -217,18 +274,20 @@ namespace AstroDX.Runtime.Presentation
 			for (int i = 0; i < RowsPerPage; i++)
 			{
 				int entryIndex = FirstEntry + i;
-				bool visible = entryIndex < OnlineCatalog.Entries.Count;
+				bool visible = entryIndex < _entries.Count;
 				UiBuilder.SetActive(_rows[i].gameObject, visible);
 				if (!visible)
 					continue;
 
-				OnlineCatalog.Entry entry = OnlineCatalog.Entries[entryIndex];
+				OnlineCatalog.Entry entry = _entries[entryIndex];
 				_rowTitles[i].text = entry.Title;
-				_rowArtists[i].text = _installed.Contains(entry.Id)
+				_rowArtists[i].text = IsInstalled(entry)
 					? $"{_labels.Get(UiText.CatalogDownloaded)} · {entry.Artist}" : entry.Artist;
 			}
 
-			_pageLabel.text = $"{_page + 1} / {PageCount}";
+			_pageLabel.text = PageCount > 0 ? $"{_page + 1} / {PageCount}" : "";
+			_catalogTitle.text = _source == 0 ? _labels.Get(UiText.MajdataCatalog) :
+				_source == 1 ? "INOTE" : "AWMC-MaiArchive";
 			RefreshSelection();
 			RefreshStatus();
 			RefreshControls();
@@ -245,11 +304,11 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			OnlineCatalog.Entry entry = SelectedEntry;
-			_trackTitle.text = entry.Title;
-			_trackArtist.text = entry.Artist;
+			_trackTitle.text = entry?.Title ?? _catalogTitle.text;
+			_trackArtist.text = entry?.Artist ?? "";
 			for (int i = 0; i < DifficultySlots; i++)
 			{
-				bool visible = i < entry.Difficulties.Count;
+				bool visible = entry != null && i < entry.Difficulties.Count;
 				UiBuilder.SetActive(_difficultyChips[i].gameObject, visible);
 				if (!visible)
 					continue;
@@ -274,7 +333,12 @@ namespace AstroDX.Runtime.Presentation
 				row.interactable = !_busy;
 			_previousPage.interactable = !_busy && _page > 0;
 			_nextPage.interactable = !_busy && _page < PageCount - 1;
-			_download.interactable = !_busy && _request != null && !_installed.Contains(SelectedEntry.Id);
+			for (int i = 0; i < _sourceTabs.Length; i++)
+			{
+				_sourceTabs[i].interactable = !_busy;
+				Arcade.SetSelected(_sourceTabs[i], i == _source);
+			}
+			_download.interactable = !_busy && (_source != 0 || (_request != null && SelectedEntry != null && !IsInstalled(SelectedEntry)));
 		}
 	}
 }

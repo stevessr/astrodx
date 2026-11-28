@@ -1199,6 +1199,7 @@ namespace AstroDX.Runtime
 					_ => null
 				};
 				var index = _content.Scan();
+				index.Skins = SkinLoader.WithBuiltInPresets(index.Skins);
 #if UNITY_ANDROID
 				var installedOnlineSongs = ContentStorage.InstalledOnlineSongs(index);
 #endif
@@ -1244,8 +1245,8 @@ namespace AstroDX.Runtime
 							Debug.Log("[AstroDX] Online import ready: " + index.Songs[selected].Title);
 						}
 					}
-					RefreshSkinPanel();
 					ApplySavedSkin();
+					RefreshSkinPanel();
 				});
 			}
 			catch (Exception e)

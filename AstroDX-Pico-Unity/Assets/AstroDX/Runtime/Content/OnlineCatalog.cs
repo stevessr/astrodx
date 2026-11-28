@@ -22,6 +22,7 @@ namespace AstroDX.Runtime.Content
 			public readonly Guid Id;
 			public readonly string Title;
 			public readonly string Artist;
+			public readonly string BrowserUrl;
 			public readonly IReadOnlyList<Difficulty> Difficulties;
 
 			public Entry(string id, string title, string artist, params Difficulty[] difficulties)
@@ -31,6 +32,14 @@ namespace AstroDX.Runtime.Content
 				Artist = artist;
 				Difficulties = Array.AsReadOnly(difficulties);
 			}
+			public Entry(string title, string artist, string browserUrl)
+			{
+				Title = title;
+				Artist = artist;
+				BrowserUrl = browserUrl;
+				Difficulties = Array.Empty<Difficulty>();
+			}
+
 		}
 
 		// Keep the recommended charts in the same order as docs/online-import/catalog.js.

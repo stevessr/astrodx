@@ -24,7 +24,7 @@ namespace AstroDX.Runtime.Presentation
 		{
 			DisposeSkin();
 
-			if (record == null || string.IsNullOrEmpty(record.Directory))
+			if (record == null || (record.BuiltInId == null && string.IsNullOrEmpty(record.Directory)))
 			{
 				_skinName    = string.Empty;
 				_diagnostics = Array.Empty<string>();
@@ -33,7 +33,7 @@ namespace AstroDX.Runtime.Presentation
 
 			try
 			{
-				_skin        = SkinLoader.Load(record);
+				_skin        = record.BuiltInId != null ? SkinLoader.LoadPreset(record) : SkinLoader.Load(record);
 				_skinName    = string.IsNullOrEmpty(record.Name) ? System.IO.Path.GetFileName(record.Directory) : record.Name;
 				_diagnostics = _skin?.Diagnostics ?? Array.Empty<string>();
 			}

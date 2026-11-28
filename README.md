@@ -37,13 +37,26 @@ KiB when the server does not report a length), followed by validation and import
 Installed Majdata charts are marked **Downloaded** and cannot be queued again
 from the catalog. **Back** returns to the song library.
 
-The download menu also links to [Fanmade Portal](https://fanmadeportal.com/top/),
-[SimaiHub](https://simaihub.dev/), and [INOTE](https://adxdls.saop.cc/en).
-These open in the headset browser, not the built-in downloader. For content you
-have permission to use, place a compatible package containing both the chart and
-audio into `AstroDX/Inbox/` and choose **Songs ▸ Import Files**. The optional
-[PICO web catalog](https://stevessr.github.io/astrodx/online-import/?platform=pico)
+Use the source tabs at the top of the download menu to browse **Majdata.Net**,
+[**INOTE**](https://adxdls.saop.cc/en/charts) or [**AWMC-MaiArchive**](https://download.wmc.pub/en/).
+The INOTE tab shows the charts on the site's public listing page; AWMC loads
+the index advertised on its home page. Select a song to open its own download
+page in the headset browser. Browser downloads and site checks are handled by
+the source site, not by the in-game downloader. The menu also links to
+[Fanmade Portal](https://fanmadeportal.com/top/) and [SimaiHub](https://simaihub.dev/).
+For content you have permission to use, put the compatible chart-and-audio
+package into `AstroDX/Inbox/` and choose **Songs ▸ Import Files**.
+The optional [PICO web catalog](https://stevessr.github.io/astrodx/online-import/?platform=pico)
 still supports handoff for other Majdata.Net song links.
+
+### Skins on PICO
+
+**Skins** offers the original look plus two original note-color presets,
+**Aurora** and **Ember**. The presets use AstroDX's
+[official skin manifest fields](https://wiki.astrodx.com/en/skin-creation/manifest).
+Use **Skins ▸ Import Files** for compatible skin ZIPs placed in `AstroDX/Inbox/`,
+or place an extracted custom skin folder containing `skin.json` in
+`AstroDX/Skins/` and rescan. No third-party skin textures are bundled.
 
 ## Online chart import on Linux
 
