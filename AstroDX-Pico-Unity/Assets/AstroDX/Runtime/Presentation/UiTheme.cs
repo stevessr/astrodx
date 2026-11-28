@@ -3,8 +3,7 @@ using UnityEngine;
 namespace AstroDX.Runtime.Presentation
 {
 	/// <summary>
-	///     Shared UI theme: colors, font resolution (engine built-in font only — no bundled or paid
-	///     fonts) and layout metrics for the worldspace menu canvas.
+	///     Shared colors, fonts and layout metrics for worldspace UI.
 	/// </summary>
 	public static class UiTheme
 	{
@@ -25,23 +24,42 @@ namespace AstroDX.Runtime.Presentation
 		public const float WorldScale   = 0.0009f; // ≈ 1.44m x 0.81m
 
 		static Font _font;
+		static readonly Font[] MenuFonts = new Font[2];
+		static readonly string[] SimplifiedFontNames =
+		{
+			"Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans CN", "Microsoft YaHei", "PingFang SC", "sans-serif"
+		};
+		static readonly string[] JapaneseFontNames =
+		{
+			"Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP", "Yu Gothic", "Hiragino Sans", "sans-serif"
+		};
 
-		/// <summary>Engine built-in font; falls back to an OS font if the builtin is unavailable.</summary>
+		/// <summary>Engine font used by the cabinet and the note field.</summary>
 		public static Font Font
 		{
 			get
 			{
-				if (_font != null)
-					return _font;
-
-				_font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 				if (_font == null)
-					_font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-				if (_font == null)
-					_font = UnityEngine.Font.CreateDynamicFontFromOSFont("sans-serif", 32);
-
+					_font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 				return _font;
 			}
+		}
+
+		/// <summary>Bundled regional menu fonts with OS font names configured as glyph fallbacks.</summary>
+		public static Font GetFont(int language)
+		{
+			bool japanese = language == 2;
+			int index = japanese ? 1 : 0;
+			if (MenuFonts[index] == null)
+			{
+				string resource = japanese ? "AstroDXUiFonts/AstroDXUiJP" : "AstroDXUiFonts/AstroDXUiSC";
+				MenuFonts[index] = Resources.Load<Font>(resource);
+				if (MenuFonts[index] == null)
+					MenuFonts[index] = UnityEngine.Font.CreateDynamicFontFromOSFont(japanese ? JapaneseFontNames : SimplifiedFontNames, 32);
+				if (MenuFonts[index] == null)
+					MenuFonts[index] = Font;
+			}
+			return MenuFonts[index];
 		}
 	}
 }

@@ -30,6 +30,9 @@ namespace AstroDX.Runtime.Presentation
 		public const float ModelPlayfieldCentreY = 1.1896f;
 		public const float ModelPlayfieldCentreZ = 0.0179f;
 
+		/// <summary>Model-space X of the corresponding P2 panel, to the player's right.</summary>
+		public const float ModelRightPlayfieldCentreX = -0.5165f;
+
 		/// <summary>Model-space radius of the eight outer buttons = board playfield radius in metres at 1:1.</summary>
 		public const float ModelButtonRingRadius = 0.3226f;
 
@@ -54,6 +57,8 @@ namespace AstroDX.Runtime.Presentation
 		const string UrpLitShaderName       = "Universal Render Pipeline/Lit";
 		const string UrpUnlitShaderName     = "Universal Render Pipeline/Unlit";
 
+		static readonly Color DisplayGlassColor = new(0.03f, 0.04f, 0.06f, 1f);
+
 		static Material _pearlWhite;
 		static Material _buttonsPearl;
 		static Material _chromeTrim;
@@ -65,6 +70,8 @@ namespace AstroDX.Runtime.Presentation
 		readonly Material _displayP2Mat;
 		readonly Material _groundPlateMat;
 		readonly Cabinet2026Kit _kit;
+		readonly CabinetButtonAnimation _buttonAnimation;
+		CabinetRightMirror _rightMirror;
 
 		public bool Valid => _instance != null;
 
@@ -84,13 +91,14 @@ namespace AstroDX.Runtime.Presentation
 			MissingReason = missingReason;
 			if (instance != null)
 			{
-				_displayP1Mat = CreateUnlitMaterial("AstroDX.CabinetDisplayP1", new Color(0.03f, 0.04f, 0.06f, 1f));
+				_displayP1Mat = CreateUnlitMaterial("AstroDX.CabinetDisplayP1", DisplayGlassColor);
 				_displayP2Mat = CreateUnlitMaterial("AstroDX.CabinetDisplayP2", Color.white);
 				_groundPlateMat = CreateLitMaterial("AstroDX.CabinetGround2026", Color.white, emissive: false);
 				if (_groundPlateMat.HasProperty("_Smoothness"))
 					_groundPlateMat.SetFloat("_Smoothness", 0.25f);
 
 				PrepareHierarchy(instance);
+				_buttonAnimation = CabinetButtonAnimation.Create(instance.transform);
 				_kit = Cabinet2026Builder.Build(instance.transform, PearlWhite, Gunmetal, ChromeTrim, CreateLitMaterial, CreateUnlitMaterial);
 				ApplyTheme(CabinetTheme2026.Circle2026);
 			}
@@ -130,12 +138,7 @@ namespace AstroDX.Runtime.Presentation
 			Theme = theme;
 			_kit?.ApplyTheme(theme);
 
-			if (_displayP2Mat != null)
-			{
-				Texture2D p2Tex = Cabinet2026Textures.GetP2AttractTexture(theme);
-				if (_displayP2Mat.HasProperty("_BaseMap")) _displayP2Mat.SetTexture("_BaseMap", p2Tex);
-				if (_displayP2Mat.HasProperty("_MainTex")) _displayP2Mat.SetTexture("_MainTex", p2Tex);
-			}
+			ApplyRightDisplay();
 
 			if (_groundPlateMat != null)
 			{
@@ -143,6 +146,46 @@ namespace AstroDX.Runtime.Presentation
 				if (_groundPlateMat.HasProperty("_BaseMap")) _groundPlateMat.SetTexture("_BaseMap", groundTex);
 				if (_groundPlateMat.HasProperty("_MainTex")) _groundPlateMat.SetTexture("_MainTex", groundTex);
 			}
+		}
+
+		/// <summary>Shows a live copy of the board at the right station. Only P1 handles play input.</summary>
+		public void SetRightMirror(bool enabled, Transform board)
+		{
+			bool showMirror = enabled && board != null;
+			if (_rightMirror == null && !showMirror)
+				return;
+			if (_rightMirror != null && showMirror && _rightMirror.Board == board)
+				return;
+
+			DestroyRightMirror();
+			if (showMirror)
+				_rightMirror = CabinetRightMirror.Create(board, _instance != null ? _instance.transform : null);
+			ApplyRightDisplay();
+		}
+
+		void ApplyRightDisplay()
+		{
+			if (_displayP2Mat == null)
+				return;
+
+			bool showMirror = _rightMirror != null;
+			Texture2D texture = showMirror ? null : Cabinet2026Textures.GetP2AttractTexture(Theme);
+			Color tint = showMirror ? DisplayGlassColor : Color.white;
+			if (_displayP2Mat.HasProperty("_BaseMap")) _displayP2Mat.SetTexture("_BaseMap", texture);
+			if (_displayP2Mat.HasProperty("_MainTex")) _displayP2Mat.SetTexture("_MainTex", texture);
+			if (_displayP2Mat.HasProperty("_BaseColor")) _displayP2Mat.SetColor("_BaseColor", tint);
+			if (_displayP2Mat.HasProperty("_Color")) _displayP2Mat.SetColor("_Color", tint);
+		}
+
+		void DestroyRightMirror()
+		{
+			if (_rightMirror == null)
+				return;
+
+			GameObject mirror = _rightMirror.gameObject;
+			_rightMirror = null;
+			mirror.SetActive(false);
+			DestroyObject(mirror);
 		}
 
 		/// <summary>Flashes P1's 3D physical button LED pod for the given lane in the judgement color.</summary>
@@ -161,6 +204,7 @@ namespace AstroDX.Runtime.Presentation
 		public void Tick(float deltaTime, ulong heldMask, bool playing)
 		{
 			_kit?.Tick(deltaTime, heldMask, playing);
+			_buttonAnimation?.Tick(deltaTime, heldMask, _rightMirror != null);
 		}
 
 		/// <summary>Toggles low-power mode to throttle idle cabinet LED updates.</summary>
@@ -376,7 +420,7 @@ namespace AstroDX.Runtime.Presentation
 						continue;
 					if (material.HasProperty("_BaseMap")) { material.SetTexture("_BaseMap", null); changed = true; }
 					if (material.HasProperty("_EmissionMap")) { material.SetTexture("_EmissionMap", null); changed = true; }
-					if (material.HasProperty("_BaseColor")) { material.SetColor("_BaseColor", new Color(0.03f, 0.04f, 0.06f, 1f)); changed = true; }
+					if (material.HasProperty("_BaseColor")) { material.SetColor("_BaseColor", DisplayGlassColor); changed = true; }
 					if (material.HasProperty("_EmissionColor")) { material.SetColor("_EmissionColor", Color.black); changed = true; }
 				}
 
@@ -423,17 +467,21 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			if (!_instance.activeSelf)
-				_instance.SetActive(true);
+				SetVisible(true);
 		}
 
 		public void SetVisible(bool visible)
 		{
 			if (_instance != null)
 				_instance.SetActive(visible);
+			if (_rightMirror != null)
+				_rightMirror.gameObject.SetActive(visible);
 		}
 
 		public void Dispose()
 		{
+			DestroyRightMirror();
+			_buttonAnimation?.Dispose();
 			_kit?.Dispose();
 			DestroyObject(_instance);
 			DestroyObject(_displayP1Mat);

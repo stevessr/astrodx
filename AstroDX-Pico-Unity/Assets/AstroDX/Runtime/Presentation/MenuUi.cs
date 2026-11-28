@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Arcade = AstroDX.Runtime.Presentation.ArcadeMenuStyle;
 using AstroDX.Runtime;
 using UnityEngine;
@@ -15,7 +16,8 @@ namespace AstroDX.Runtime.Presentation
 		Settings,
 		Pause,
 		Results,
-		Loading
+		Loading,
+		OnlineCatalog
 	}
 
 	/// <summary>
@@ -43,7 +45,12 @@ namespace AstroDX.Runtime.Presentation
 		readonly RectTransform _pause;
 		readonly RectTransform _results;
 		readonly RectTransform _loading;
+#if UNITY_ANDROID
+		readonly RectTransform _onlineCatalog;
+		readonly OnlineCatalogPanel _onlineCatalogPanel;
+#endif
 
+		readonly UiTextBindings _labels = new();
 		readonly Text _libraryStatus;
 		readonly Text _libraryPage;
 		readonly Button _previousSongPage;
@@ -51,6 +58,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button[] _songRows = new Button[LibraryRows];
 		readonly Text[] _songTitles = new Text[LibraryRows];
 		readonly Text[] _songArtists = new Text[LibraryRows];
+		readonly Image[] _songMarkers = new Image[LibraryRows];
 
 		// Inline maimai track/difficulty card inside LibraryPanel.
 		readonly RawImage _cardCover;
@@ -63,6 +71,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button _nextDiffPage;
 		readonly Text _difficultyPage;
 		readonly Button _startButton;
+		readonly Text _startSummary;
 		CoverArtLoader _coverLoader;
 
 		readonly Text _difficultyTitle;
@@ -72,25 +81,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _skinDiagnostics;
 		readonly Button[] _skinRows = new Button[ListRows];
 
-		readonly Text _offsetValue;
-		readonly Text _noteSpeedValue;
-		readonly Text _touchSpeedValue;
-		readonly Text _volumeValue;
-		readonly Text _hitSoundValue;
-		readonly Text _dimValue;
-		readonly Text _radiusValue;
-		readonly Text _distanceValue;
-		readonly Text _verticalValue;
-		readonly Text _lightValue;
-		readonly Text _controllerModeValue;
-		readonly Text _hapticsValue;
-		readonly Text _centerDisplayValue;
-		readonly Text _snapTurnValue;
-		readonly Text _cabinetThemeValue;
-		readonly Text _graphicsQualityValue;
-		readonly Text _renderScaleValue;
-		readonly Text _msaaValue;
-		readonly Text _foveationValue;
+		readonly Dictionary<UiText, Text> _settingValues = new();
 		readonly Text _settingsStatus;
 
 		readonly Text _resultsTitle;
@@ -113,6 +104,9 @@ namespace AstroDX.Runtime.Presentation
 		public Action ImportRequested;
 		public Action RefreshRequested;
 		public Action OnlineImportRequested;
+#if UNITY_ANDROID
+		public Action<Guid> OnlineSongRequested;
+#endif
 		public Action SettingsRequested;
 		public Action SkinsRequested;
 		public Action BackRequested;
@@ -138,6 +132,9 @@ namespace AstroDX.Runtime.Presentation
 		public Action<float> RenderScaleDelta;
 		public Action<int> MsaaCycle;
 		public Action<int> FoveationCycle;
+		public Action<int> LanguageCycle;
+		public Action<float> ButtonSoundVolumeDelta;
+		public Action MirrorRightToggle;
 
 		ContentIndex _libraryIndex;
 		int _songPage;
@@ -148,6 +145,14 @@ namespace AstroDX.Runtime.Presentation
 		int _skinCount;
 		string _selectedSkin = string.Empty;
 		ContentIndex _skinIndex;
+		SongRecord _difficultySong;
+		AstroDXSettings _settingsValues;
+		string _contentRoot;
+		string _scanStatus;
+		string _libraryStatusOverride;
+		ScoreSnapshot? _lastScore;
+		double _lastAchievement;
+		bool _hasLoadingMessage;
 
 		public MenuUi(Transform parent, Camera camera)
 		{
@@ -170,36 +175,54 @@ namespace AstroDX.Runtime.Presentation
 
 			_library    = BuildLibrary(out _libraryStatus, out _libraryPage, out _previousSongPage, out _nextSongPage,
 				out _cardCover, out _cardTitle, out _cardArtist,
-				out _cardDesigner, out _previousDiffPage, out _nextDiffPage, out _difficultyPage, out _startButton);
+				out _cardDesigner, out _previousDiffPage, out _nextDiffPage, out _difficultyPage, out _startButton, out _startSummary);
 			_difficulty = BuildDifficulty(out _difficultyTitle);
 			_skins      = BuildSkins(out _skinAttribution, out _skinDiagnostics);
-			_settings   = BuildSettings(
-				out _offsetValue, out _noteSpeedValue, out _touchSpeedValue, out _volumeValue,
-				out _hitSoundValue, out _dimValue, out _radiusValue, out _distanceValue,
-				out _verticalValue, out _lightValue, out _controllerModeValue, out _hapticsValue,
-				out _centerDisplayValue, out _snapTurnValue, out _cabinetThemeValue,
-				out _graphicsQualityValue, out _renderScaleValue, out _msaaValue, out _foveationValue,
-				out _settingsStatus);
+			_settings   = BuildSettings(out _settingsStatus);
 			_pause      = BuildPause();
 			_results    = BuildResults(out _resultsTitle, out _resultsRank, out _resultsAchievement, out _resultsClear,
 				out _resultsDx, out _resultsCounts, out _resultsTiming);
 			_loading    = BuildLoading(out _loadingLabel);
+#if UNITY_ANDROID
+			_onlineCatalog = BuildBase("OnlineCatalogPanel");
+			_onlineCatalogPanel = new OnlineCatalogPanel(_onlineCatalog, _labels,
+				id => OnlineSongRequested?.Invoke(id), () => BackRequested?.Invoke());
+#endif
 
+			_labels.ApplyFont(Root);
+			RefreshLibraryRows();
+			RefreshSelectedCard();
 			ShowPanel(UiPanel.None);
 		}
 
-		RectTransform BuildBase(string name, string title)
+		RectTransform BuildBase(string name, UiText? title = null)
 		{
 			var panel = Arcade.Panel(Root, name, Arcade.Blue,
 				new Vector2(UiTheme.DesignWidth, UiTheme.DesignHeight), Vector2.zero).rectTransform;
 
 			panel.GetComponent<Image>().raycastTarget = true;
 			Arcade.Frame(panel);
-			if (!string.IsNullOrEmpty(title))
-				Arcade.Display(panel, "Title", title, 62, TextAnchor.MiddleLeft,
+			if (title.HasValue)
+				Label(panel, "Title", title.Value, 62, TextAnchor.MiddleLeft,
 					new Vector2(1410f, 84f), new Vector2(0f, 367f), Arcade.Ink);
 
 			return panel;
+		}
+
+		Text Label(Transform parent, string name, UiText key, int fontSize, TextAnchor anchor,
+			Vector2 size, Vector2 position, Color color, int minSize = 0)
+		{
+			Text label = Arcade.Display(parent, name, string.Empty, fontSize, anchor, size, position, color, minSize);
+			_labels.Bind(label, key);
+			return label;
+		}
+
+		Button Button(Transform parent, string name, UiText key, Vector2 size, Vector2 position,
+			Action action, int fontSize = 38)
+		{
+			Button button = Arcade.Button(parent, name, string.Empty, size, position, action, fontSize);
+			_labels.Bind(button.transform.Find("Label").GetComponent<Text>(), key);
+			return button;
 		}
 
 		void BuildTopNavTabs(RectTransform panel, UiPanel activeTab)
@@ -215,9 +238,9 @@ namespace AstroDX.Runtime.Presentation
 				new Vector2(410f, 76f), new Vector2(-422f, 0f), Arcade.Ink);
 
 			var size = new Vector2(200f, 62f);
-			var songs = Arcade.Button(nav, "TabSongs", "Songs", size, new Vector2(182f, 0f), () => LibraryRequested?.Invoke(), 32);
-			var skins = Arcade.Button(nav, "TabSkins", "Skins", size, new Vector2(397f, 0f), () => SkinsRequested?.Invoke(), 32);
-			var settings = Arcade.Button(nav, "TabSettings", "Settings", size, new Vector2(612f, 0f), () => SettingsRequested?.Invoke(), 32);
+			var songs = Button(nav, "TabSongs", UiText.Songs, size, new Vector2(182f, 0f), () => LibraryRequested?.Invoke(), 32);
+			var skins = Button(nav, "TabSkins", UiText.Skins, size, new Vector2(397f, 0f), () => SkinsRequested?.Invoke(), 32);
+			var settings = Button(nav, "TabSettings", UiText.Settings, size, new Vector2(612f, 0f), () => SettingsRequested?.Invoke(), 32);
 
 			Arcade.SetSelected(songs, activeTab == UiPanel.Library || activeTab == UiPanel.Difficulty);
 			Arcade.SetSelected(skins, activeTab == UiPanel.Skins);
@@ -238,46 +261,49 @@ namespace AstroDX.Runtime.Presentation
 			out Button previousDiffPage,
 			out Button nextDiffPage,
 			out Text difficultyPage,
-			out Button startButton)
+			out Button startButton,
+			out Text startSummary)
 		{
-			var panel = BuildBase("LibraryPanel", "");
+			var panel = BuildBase("LibraryPanel");
 			BuildTopNavTabs(panel, UiPanel.Library);
 
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(644f, 648f), new Vector2(-426f, -33f));
-			Arcade.Display(panel, "LibraryTitle", "Song select", 43, TextAnchor.MiddleLeft,
+			Label(panel, "LibraryTitle", UiText.SongSelect, 43, TextAnchor.MiddleLeft,
 				new Vector2(395f, 58f), new Vector2(-522f, 250f), Arcade.Ink);
 			page = Arcade.Display(panel, "Page", "1 / 1", 28, TextAnchor.MiddleRight,
-				new Vector2(134f, 54f), new Vector2(-194f, 250f), Arcade.Muted);
+				new Vector2(124f, 58f), new Vector2(-426f, -230f), Arcade.Muted);
 
 			for (int i = 0; i < LibraryRows; i++)
 			{
 				var rowIndex = i;
-				var button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(592f, 63f),
+				var button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(592f, 66f),
 					new Vector2(-426f, 179f - i * 70f), () => OnSongRowClicked(_songPage * LibraryRows + rowIndex), 31);
 				_songRows[i] = button;
 				_songTitles[i] = button.transform.Find("Label").GetComponent<Text>();
 				_songTitles[i].alignment = TextAnchor.MiddleLeft;
-				_songTitles[i].rectTransform.sizeDelta = new Vector2(540f, 37f);
-				_songTitles[i].rectTransform.anchoredPosition = new Vector2(0f, 10f);
+				_songTitles[i].rectTransform.sizeDelta = new Vector2(514f, 37f);
+				_songTitles[i].rectTransform.anchoredPosition = new Vector2(13f, 11f);
 				_songArtists[i] = Arcade.Display(button.transform, "Artist", "", 22, TextAnchor.MiddleLeft,
-					new Vector2(540f, 26f), new Vector2(0f, -16f), Arcade.Muted, 18);
+					new Vector2(514f, 26f), new Vector2(13f, -17f), Arcade.Muted, 18);
+				_songMarkers[i] = Arcade.Panel(button.transform, "SelectedMarker", Arcade.Cyan,
+					new Vector2(8f, 42f), new Vector2(-273f, 0f));
 			}
 
-			previousSongPage = Arcade.Button(panel, "PrevPage", "‹", new Vector2(86f, 50f), new Vector2(-654f, -231f),
-				() => ChangeSongPage(-1), 40);
-			nextSongPage = Arcade.Button(panel, "NextPage", "›", new Vector2(86f, 50f), new Vector2(-198f, -231f),
-				() => ChangeSongPage(1), 40);
+			previousSongPage = Button(panel, "PrevPage", UiText.Previous, new Vector2(190f, 58f), new Vector2(-627f, -230f),
+				() => ChangeSongPage(-1), 31);
+			nextSongPage = Button(panel, "NextPage", UiText.Next, new Vector2(190f, 58f), new Vector2(-225f, -230f),
+				() => ChangeSongPage(1), 31);
 #if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
-			Arcade.Paint(Arcade.Button(panel, "OpenOnlineCatalog", "Online Import", new Vector2(198f, 57f),
+			Arcade.Paint(Button(panel, "OpenOnlineCatalog", UiText.OnlineImport, new Vector2(198f, 57f),
 				new Vector2(-630f, -306f), () => OnlineImportRequested?.Invoke(), 28), Arcade.Cyan, Arcade.Ink);
-			Arcade.Paint(Arcade.Button(panel, "Import", "Import Files", new Vector2(192f, 57f),
+			Arcade.Paint(Button(panel, "Import", UiText.ImportFiles, new Vector2(192f, 57f),
 				new Vector2(-425f, -306f), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
-			Arcade.Button(panel, "Refresh", "Rescan", new Vector2(184f, 57f), new Vector2(-231f, -306f),
+			Button(panel, "Refresh", UiText.Rescan, new Vector2(184f, 57f), new Vector2(-231f, -306f),
 				() => RefreshRequested?.Invoke(), 28);
 #else
-			Arcade.Paint(Arcade.Button(panel, "Import", "Import & Refresh", new Vector2(290f, 57f),
+			Arcade.Paint(Button(panel, "Import", UiText.ImportRefresh, new Vector2(290f, 57f),
 				new Vector2(-576f, -306f), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
-			Arcade.Button(panel, "Refresh", "Rescan", new Vector2(280f, 57f), new Vector2(-283f, -306f),
+			Button(panel, "Refresh", UiText.Rescan, new Vector2(280f, 57f), new Vector2(-283f, -306f),
 				() => RefreshRequested?.Invoke(), 28);
 #endif
 
@@ -304,14 +330,14 @@ namespace AstroDX.Runtime.Presentation
 			cardCover.raycastTarget = false;
 			cardCover.enabled = false;
 
-			cardTitle = Arcade.Display(card, "TrackTitle", "Select a song", 54, TextAnchor.MiddleLeft,
+			cardTitle = Arcade.Display(card, "TrackTitle", string.Empty, 54, TextAnchor.MiddleLeft,
 				new Vector2(470f, 112f), new Vector2(126f, 218f), Arcade.Ink, 30);
 			cardArtist = Arcade.Display(card, "TrackArtist", "", 30, TextAnchor.MiddleLeft,
 				new Vector2(470f, 42f), new Vector2(126f, 138f), Arcade.Ink, 22);
 			cardDesigner = Arcade.Display(card, "TrackDesigner", "", 24, TextAnchor.MiddleLeft,
 				new Vector2(470f, 44f), new Vector2(126f, 91f), Arcade.Muted, 18);
 
-			Arcade.Display(card, "DifficultyTitle", "Difficulty", 31, TextAnchor.MiddleLeft,
+			Label(card, "DifficultyTitle", UiText.Difficulty, 31, TextAnchor.MiddleLeft,
 				new Vector2(280f, 45f), new Vector2(-225f, -13f), Arcade.Ink);
 			for (int i = 0; i < MaxInlineDiffs; i++)
 			{
@@ -327,22 +353,24 @@ namespace AstroDX.Runtime.Presentation
 				UiBuilder.SetActive(button.gameObject, false);
 			}
 
-			previousDiffPage = Arcade.Button(card, "PrevDifficultyPage", "‹", new Vector2(70f, 44f),
+			previousDiffPage = Arcade.Button(card, "PrevDifficultyPage", "‹", new Vector2(84f, 50f),
 				new Vector2(139f, -13f), () => ChangeDifficultyPage(-1), 35);
-			nextDiffPage = Arcade.Button(card, "NextDifficultyPage", "›", new Vector2(70f, 44f),
+			nextDiffPage = Arcade.Button(card, "NextDifficultyPage", "›", new Vector2(84f, 50f),
 				new Vector2(329f, -13f), () => ChangeDifficultyPage(1), 35);
 			difficultyPage = Arcade.Display(card, "DifficultyPage", "", 26, TextAnchor.MiddleCenter,
 				new Vector2(110f, 42f), new Vector2(234f, -13f), Arcade.Muted);
 
-			Arcade.Panel(card, "StartRail", Arcade.Tint, new Vector2(780f, 131f), new Vector2(0f, -231f));
-			startButton = Arcade.Button(card, "StartButton", "START", new Vector2(620f, 84f),
-				new Vector2(0f, -230f), OnStartClicked, 51);
+			Arcade.Panel(card, "StartRail", Arcade.Ink, new Vector2(780f, 132f), new Vector2(0f, -231f));
+			startSummary = Arcade.Display(card, "SelectedChart", string.Empty, 25, TextAnchor.MiddleCenter,
+				new Vector2(696f, 28f), new Vector2(0f, -187f), Arcade.Cyan, 18);
+			startButton = Button(card, "StartButton", UiText.Start, new Vector2(696f, 75f),
+				new Vector2(0f, -247f), OnStartClicked, 47);
 			Arcade.Paint(startButton, Arcade.Yellow, Arcade.Ink);
 			UiBuilder.SetActive(startButton.gameObject, false);
 
-			Arcade.Panel(panel, "StatusRail", Arcade.Ink, new Vector2(1510f, 57f), new Vector2(0f, -395f));
+			Arcade.Panel(panel, "StatusRail", Arcade.Ink, new Vector2(1510f, 68f), new Vector2(0f, -392f));
 			status = Arcade.Display(panel, "Status", "", 26, TextAnchor.MiddleCenter,
-				new Vector2(1430f, 53f), new Vector2(0f, -395f), Arcade.White, 19);
+				new Vector2(1430f, 64f), new Vector2(0f, -392f), Arcade.White, 19);
 			return panel;
 		}
 
@@ -455,15 +483,25 @@ namespace AstroDX.Runtime.Presentation
 			RefreshLibraryRows();
 			RefreshSelectedCard();
 
-			if (_songCount == 0)
+			_contentRoot = contentRoot;
+			_scanStatus = scanStatus;
+			_libraryStatusOverride = null;
+			RefreshLibraryStatus();
+		}
+
+		void RefreshLibraryStatus()
+		{
+			if (_libraryStatusOverride != null)
 			{
-				_libraryStatus.text =
-					"No songs found. Put song folders under " + contentRoot + "/Songs or .adx/.zip in Inbox and press Import & Refresh. " + scanStatus;
+				_libraryStatus.text = _libraryStatusOverride;
+				return;
 			}
-			else
-			{
-				_libraryStatus.text = _songCount + " songs · " + (index.Skins?.Length ?? 0) + " skins · " + scanStatus;
-			}
+
+			string summary = _songCount == 0
+				? (string.IsNullOrEmpty(_contentRoot) ? string.Empty : _labels.Format(UiText.EmptyLibrary, _contentRoot))
+				: _labels.Format(UiText.LibraryCounts, _songCount, _libraryIndex?.Skins?.Length ?? 0);
+			_libraryStatus.text = string.IsNullOrEmpty(_scanStatus) ? summary
+				: string.IsNullOrEmpty(summary) ? _scanStatus : summary + " · " + _scanStatus;
 		}
 
 		void RefreshLibraryRows()
@@ -483,9 +521,10 @@ namespace AstroDX.Runtime.Presentation
 
 				var song = _libraryIndex.Songs[songIndex];
 				bool selected = songIndex == _selectedSongIndex;
-				_songTitles[i].text = string.IsNullOrEmpty(song.Title) ? "Untitled" : song.Title;
+				_songTitles[i].text = string.IsNullOrEmpty(song.Title) ? _labels.Get(UiText.Untitled) : song.Title;
 				_songArtists[i].text = song.Artist;
 				_songArtists[i].color = selected ? Arcade.Cyan : Arcade.Muted;
+				_songMarkers[i].enabled = selected;
 				Arcade.SetSelected(_songRows[i], selected);
 			}
 
@@ -500,11 +539,12 @@ namespace AstroDX.Runtime.Presentation
 			{
 				_cardCover.texture = null;
 				_cardCover.enabled = false;
-				_cardTitle.text = _songCount == 0 ? "No songs available" : "Select a song";
+				_cardTitle.text = _labels.Get(_songCount == 0 ? UiText.NoSongs : UiText.SelectSong);
 				_cardArtist.text = string.Empty;
 				_cardDesigner.text = string.Empty;
 				for (var i = 0; i < MaxInlineDiffs; i++)
 					UiBuilder.SetActive(_inlineDiffButtons[i].gameObject, false);
+				_startSummary.text = string.Empty;
 				SetDifficultyPager(0, 0);
 				UiBuilder.SetActive(_startButton.gameObject, false);
 				return;
@@ -521,7 +561,7 @@ namespace AstroDX.Runtime.Presentation
 				float height = side / coverTex.height;
 				_cardCover.uvRect = new Rect((1f - width) * 0.5f, (1f - height) * 0.5f, width, height);
 			}
-			_cardTitle.text = string.IsNullOrEmpty(song.Title) ? "Untitled" : song.Title;
+			_cardTitle.text = string.IsNullOrEmpty(song.Title) ? _labels.Get(UiText.Untitled) : song.Title;
 			_cardArtist.text = song.Artist ?? string.Empty;
 
 			var diffs = song.Difficulties;
@@ -533,12 +573,14 @@ namespace AstroDX.Runtime.Presentation
 			{
 				var active = diffs[_selectedDiffIndex];
 				_cardDesigner.text = string.IsNullOrEmpty(active.Designer)
-					? "Chart: " + DifficultyDisplayName(active)
-					: "Chart by " + active.Designer;
+					? _labels.Format(UiText.ChartName, DifficultyDisplayName(active))
+					: _labels.Format(UiText.ChartAuthor, active.Designer);
+				_startSummary.text = _labels.Format(UiText.SelectedChart, DifficultyDisplayName(active), active.Level);
 			}
 			else
 			{
-				_cardDesigner.text = "No difficulties found in maidata.txt";
+				_cardDesigner.text = _labels.Get(UiText.MissingDifficulties);
+				_startSummary.text = string.Empty;
 			}
 
 			int page = _selectedDiffIndex / MaxInlineDiffs;
@@ -552,7 +594,7 @@ namespace AstroDX.Runtime.Presentation
 
 				var diff = diffs[chartIndex];
 				bool selected = chartIndex == _selectedDiffIndex;
-				UiBuilder.SetButtonLabel(_inlineDiffButtons[i], selected ? "• " + DifficultyDisplayName(diff) : DifficultyDisplayName(diff));
+				UiBuilder.SetButtonLabel(_inlineDiffButtons[i], DifficultyDisplayName(diff));
 				_inlineDiffLevels[i].text = string.IsNullOrEmpty(diff.Level) ? "—" : diff.Level;
 				_inlineDiffLevels[i].color = StyleDifficultyButton(_inlineDiffButtons[i], diff.Index, selected);
 			}
@@ -576,10 +618,9 @@ namespace AstroDX.Runtime.Presentation
 			_difficultyPage.text = (page + 1) + " / " + (lastPage + 1);
 		}
 
-		static string DifficultyDisplayName(DifficultyRecord diff)
-		{
-			return string.IsNullOrEmpty(diff.Name) ? "Level " + diff.Index : diff.Name;
-		}
+		string DifficultyDisplayName(DifficultyRecord diff) => string.IsNullOrEmpty(diff.Name)
+			? _labels.Format(UiText.DifficultyLevel, diff.Index)
+			: UiLocalization.DifficultyName(_labels.Language, diff.Name);
 
 		static Color StyleDifficultyButton(Button button, int difficultyIndex, bool selected)
 		{
@@ -606,7 +647,7 @@ namespace AstroDX.Runtime.Presentation
 
 		RectTransform BuildDifficulty(out Text title)
 		{
-			var panel = BuildBase("DifficultyPanel", "");
+			var panel = BuildBase("DifficultyPanel");
 			BuildTopNavTabs(panel, UiPanel.Difficulty);
 			title = Arcade.Display(panel, "SongTitle", "", 52, TextAnchor.MiddleCenter,
 				new Vector2(1300f, 80f), new Vector2(0f, 260f), Arcade.Ink, 30);
@@ -619,12 +660,13 @@ namespace AstroDX.Runtime.Presentation
 				_difficultyRows[i] = button;
 			}
 
-			Arcade.Button(panel, "Back", "Back", new Vector2(260f, 76f), new Vector2(0f, -385f), () => BackRequested?.Invoke());
+			Button(panel, "Back", UiText.Back, new Vector2(260f, 76f), new Vector2(0f, -385f), () => BackRequested?.Invoke());
 			return panel;
 		}
 
 		public void SetSong(SongRecord song)
 		{
+			_difficultySong = song;
 			_difficultyTitle.text = song == null ? "" : song.Title + "  ·  " + song.Artist;
 
 			var count = song?.Difficulties?.Length ?? 0;
@@ -641,14 +683,14 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			if (count == 0)
-				_difficultyTitle.text = (song?.Title ?? "") + "\nNo difficulties in this song.";
+				_difficultyTitle.text = (song?.Title ?? "") + "\n" + _labels.Get(UiText.NoSongDifficulties);
 		}
 
 		// ---------------------------------------------------------------- skins
 
 		RectTransform BuildSkins(out Text attribution, out Text diagnostics)
 		{
-			var panel = BuildBase("SkinPanel", "");
+			var panel = BuildBase("SkinPanel");
 			BuildTopNavTabs(panel, UiPanel.Skins);
 
 			for (var i = 0; i < ListRows; i++)
@@ -667,7 +709,7 @@ namespace AstroDX.Runtime.Presentation
 			attribution = Arcade.Display(panel, "Attribution", "", 32, TextAnchor.MiddleCenter, new Vector2(1300f, 44f), new Vector2(0f, -260f), Arcade.Muted);
 			diagnostics = Arcade.Display(panel, "Diagnostics", "", 28, TextAnchor.UpperCenter, new Vector2(1300f, 90f), new Vector2(0f, -320f), Arcade.Blue);
 
-			Arcade.Button(panel, "Back", "Back to Songs", new Vector2(300f, 72f), new Vector2(0f, -400f), () => BackRequested?.Invoke(), 34);
+			Button(panel, "Back", UiText.BackToSongs, new Vector2(300f, 72f), new Vector2(0f, -400f), () => BackRequested?.Invoke(), 34);
 			return panel;
 		}
 
@@ -698,7 +740,7 @@ namespace AstroDX.Runtime.Presentation
 				bool selected;
 				if (isProcedural)
 				{
-					label    = "Procedural (built-in original art)";
+					label    = _labels.Get(UiText.OriginalSkin);
 					selected = string.IsNullOrEmpty(_selectedSkin);
 				}
 				else
@@ -715,134 +757,150 @@ namespace AstroDX.Runtime.Presentation
 
 		// ---------------------------------------------------------------- settings
 
-		RectTransform BuildSettings(
-			out Text offset,
-			out Text noteSpeed,
-			out Text touchSpeed,
-			out Text volume,
-			out Text hitSound,
-			out Text backgroundDim,
-			out Text radius,
-			out Text distance,
-			out Text vertical,
-			out Text lightIntensity,
-			out Text controllerMode,
-			out Text haptics,
-			out Text centerDisplay,
-			out Text snapTurn,
-			out Text cabinetTheme,
-			out Text graphicsQuality,
-			out Text renderScale,
-			out Text msaa,
-			out Text foveation,
-			out Text status)
+		RectTransform BuildSettings(out Text status)
 		{
-			var panel = BuildBase("SettingsPanel", "");
+			var panel = BuildBase("SettingsPanel");
 			BuildTopNavTabs(panel, UiPanel.Settings);
 
 			const float leftX = -371f;
 			const float rightX = 371f;
-			Arcade.Panel(panel, "PlaySettingsCard", Arcade.Tint, new Vector2(713f, 600f), new Vector2(leftX, -2f));
-			Arcade.Panel(panel, "CabinetSettingsCard", Arcade.Tint, new Vector2(713f, 600f), new Vector2(rightX, -2f));
-			Arcade.Display(panel, "PlaySettingsTitle", "Play & display", 33, TextAnchor.MiddleLeft,
-				new Vector2(628f, 50f), new Vector2(leftX, 280f), Arcade.Ink);
-			Arcade.Display(panel, "CabinetSettingsTitle", "Cabinet & input", 33, TextAnchor.MiddleLeft,
-				new Vector2(628f, 50f), new Vector2(rightX, 280f), Arcade.Ink);
-			const float topY = 238f;
-			const float step = 53f;
+			Arcade.Panel(panel, "PlaySettingsCard", Arcade.Tint, new Vector2(713f, 606f), new Vector2(leftX, -3f));
+			Arcade.Panel(panel, "CabinetSettingsCard", Arcade.Tint, new Vector2(713f, 606f), new Vector2(rightX, -3f));
+			Label(panel, "PlaySettingsTitle", UiText.PlaySettings, 33, TextAnchor.MiddleLeft,
+				new Vector2(628f, 45f), new Vector2(leftX, 275f), Arcade.Ink);
+			Label(panel, "CabinetSettingsTitle", UiText.CabinetSettings, 33, TextAnchor.MiddleLeft,
+				new Vector2(628f, 45f), new Vector2(rightX, 275f), Arcade.Ink);
 
-			float ly = topY;
-			offset          = BuildSettingRowAt(panel, "Timing offset", leftX, ly, () => TimingOffsetDelta?.Invoke(-0.005), () => TimingOffsetDelta?.Invoke(0.005)); ly -= step;
-			noteSpeed       = BuildSettingRowAt(panel, "Note speed", leftX, ly, () => NoteSpeedDelta?.Invoke(-0.5f), () => NoteSpeedDelta?.Invoke(0.5f)); ly -= step;
-			touchSpeed      = BuildSettingRowAt(panel, "Touch speed", leftX, ly, () => TouchSpeedDelta?.Invoke(-0.5f), () => TouchSpeedDelta?.Invoke(0.5f)); ly -= step;
-			volume          = BuildSettingRowAt(panel, "Music volume", leftX, ly, () => MusicVolumeDelta?.Invoke(-0.1f), () => MusicVolumeDelta?.Invoke(0.1f)); ly -= step;
-			hitSound        = BuildSettingRowAt(panel, "Hit sounds", leftX, ly, () => HitSoundVolumeDelta?.Invoke(-0.15f), () => HitSoundVolumeDelta?.Invoke(0.15f)); ly -= step;
-			backgroundDim   = BuildSettingRowAt(panel, "Screen dim", leftX, ly, () => BackgroundDimDelta?.Invoke(-0.10f), () => BackgroundDimDelta?.Invoke(0.10f)); ly -= step;
-			graphicsQuality = BuildSettingRowAt(panel, "Graphics", leftX, ly, () => GraphicsQualityCycle?.Invoke(-1), () => GraphicsQualityCycle?.Invoke(1)); ly -= step;
-			renderScale     = BuildSettingRowAt(panel, "Render scale", leftX, ly, () => RenderScaleDelta?.Invoke(-0.05f), () => RenderScaleDelta?.Invoke(0.05f)); ly -= step;
-			msaa            = BuildSettingRowAt(panel, "MSAA", leftX, ly, () => MsaaCycle?.Invoke(-1), () => MsaaCycle?.Invoke(1)); ly -= step;
-			foveation       = BuildSettingRowAt(panel, "Foveation", leftX, ly, () => FoveationCycle?.Invoke(-1), () => FoveationCycle?.Invoke(1));
+			const float topY = 229f;
+			const float step = 50f;
+			int leftRow = 0;
+			int rightRow = 0;
+			void Left(UiText key, string id, Action minus, Action plus) =>
+				BuildSettingRowAt(panel, key, id, leftX, topY - leftRow++ * step, minus, plus);
+			void Right(UiText key, string id, Action minus, Action plus) =>
+				BuildSettingRowAt(panel, key, id, rightX, topY - rightRow++ * step, minus, plus);
 
-			float ry = topY;
-			cabinetTheme   = BuildSettingRowAt(panel, "Cabinet theme", rightX, ry, () => CabinetThemeCycle?.Invoke(-1), () => CabinetThemeCycle?.Invoke(1)); ry -= step;
-			lightIntensity = BuildSettingRowAt(panel, "Cabinet light", rightX, ry, () => CabinetLightDelta?.Invoke(-0.15f), () => CabinetLightDelta?.Invoke(0.15f)); ry -= step;
-			radius         = BuildSettingRowAt(panel, "Board radius", rightX, ry, () => BoardRadiusDelta?.Invoke(-0.05f), () => BoardRadiusDelta?.Invoke(0.05f)); ry -= step;
-			distance       = BuildSettingRowAt(panel, "Board distance", rightX, ry, () => BoardDistanceDelta?.Invoke(-0.05f), () => BoardDistanceDelta?.Invoke(0.05f)); ry -= step;
-			vertical       = BuildSettingRowAt(panel, "Board height", rightX, ry, () => BoardVerticalDelta?.Invoke(-0.05f), () => BoardVerticalDelta?.Invoke(0.05f)); ry -= step;
-			controllerMode = BuildSettingRowAt(panel, "Controller", rightX, ry, () => ControllerModeCycle?.Invoke(-1), () => ControllerModeCycle?.Invoke(1)); ry -= step;
-			haptics        = BuildSettingRowAt(panel, "Haptics", rightX, ry, () => HapticsToggle?.Invoke(), () => HapticsToggle?.Invoke()); ry -= step;
-			centerDisplay  = BuildSettingRowAt(panel, "Center HUD", rightX, ry, () => CenterDisplayToggle?.Invoke(), () => CenterDisplayToggle?.Invoke()); ry -= step;
-			snapTurn       = BuildSettingRowAt(panel, "Turn mode", rightX, ry, () => SnapTurnToggle?.Invoke(), () => SnapTurnToggle?.Invoke());
+			Left(UiText.Language, "Language", () => LanguageCycle?.Invoke(-1), () => LanguageCycle?.Invoke(1));
+			Left(UiText.TimingOffset, "Timing offset", () => TimingOffsetDelta?.Invoke(-0.005), () => TimingOffsetDelta?.Invoke(0.005));
+			Left(UiText.NoteSpeed, "Note speed", () => NoteSpeedDelta?.Invoke(-0.5f), () => NoteSpeedDelta?.Invoke(0.5f));
+			Left(UiText.TouchSpeed, "Touch speed", () => TouchSpeedDelta?.Invoke(-0.5f), () => TouchSpeedDelta?.Invoke(0.5f));
+			Left(UiText.MusicVolume, "Music volume", () => MusicVolumeDelta?.Invoke(-0.1f), () => MusicVolumeDelta?.Invoke(0.1f));
+			Left(UiText.HitSound, "Hit sounds", () => HitSoundVolumeDelta?.Invoke(-0.15f), () => HitSoundVolumeDelta?.Invoke(0.15f));
+			Left(UiText.ButtonSound, "Button volume", () => ButtonSoundVolumeDelta?.Invoke(-0.1f), () => ButtonSoundVolumeDelta?.Invoke(0.1f));
+			Left(UiText.Graphics, "Graphics", () => GraphicsQualityCycle?.Invoke(-1), () => GraphicsQualityCycle?.Invoke(1));
+			Left(UiText.RenderScale, "Render scale", () => RenderScaleDelta?.Invoke(-0.05f), () => RenderScaleDelta?.Invoke(0.05f));
+			Left(UiText.Msaa, "MSAA", () => MsaaCycle?.Invoke(-1), () => MsaaCycle?.Invoke(1));
+			Left(UiText.Foveation, "Foveation", () => FoveationCycle?.Invoke(-1), () => FoveationCycle?.Invoke(1));
 
-			Arcade.Button(panel, "Recenter", "Recenter board", new Vector2(420f, 56f), new Vector2(rightX, -242f), () => RecenterRequested?.Invoke(), 32);
+			Right(UiText.CabinetTheme, "Cabinet theme", () => CabinetThemeCycle?.Invoke(-1), () => CabinetThemeCycle?.Invoke(1));
+			Right(UiText.MirrorRight, "Mirror right cabinet", () => MirrorRightToggle?.Invoke(), () => MirrorRightToggle?.Invoke());
+			Right(UiText.CabinetLight, "Cabinet light", () => CabinetLightDelta?.Invoke(-0.15f), () => CabinetLightDelta?.Invoke(0.15f));
+			Right(UiText.BoardRadius, "Board radius", () => BoardRadiusDelta?.Invoke(-0.05f), () => BoardRadiusDelta?.Invoke(0.05f));
+			Right(UiText.BoardDistance, "Board distance", () => BoardDistanceDelta?.Invoke(-0.05f), () => BoardDistanceDelta?.Invoke(0.05f));
+			Right(UiText.BoardHeight, "Board height", () => BoardVerticalDelta?.Invoke(-0.05f), () => BoardVerticalDelta?.Invoke(0.05f));
+			Right(UiText.ScreenDim, "Screen dim", () => BackgroundDimDelta?.Invoke(-0.10f), () => BackgroundDimDelta?.Invoke(0.10f));
+			Right(UiText.Controller, "Controller", () => ControllerModeCycle?.Invoke(-1), () => ControllerModeCycle?.Invoke(1));
+			Right(UiText.Haptics, "Haptics", () => HapticsToggle?.Invoke(), () => HapticsToggle?.Invoke());
+			Right(UiText.CenterHud, "Center HUD", () => CenterDisplayToggle?.Invoke(), () => CenterDisplayToggle?.Invoke());
+			Right(UiText.TurnMode, "Turn mode", () => SnapTurnToggle?.Invoke(), () => SnapTurnToggle?.Invoke());
 
-			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter, new Vector2(1420f, 72f), new Vector2(0f, -298f), Arcade.Muted);
-			Arcade.Button(panel, "Back", "Back to Songs", new Vector2(300f, 64f), new Vector2(0f, -395f), () => BackRequested?.Invoke(), 32);
+			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
+				new Vector2(1420f, 64f), new Vector2(0f, -334f), Arcade.Muted, 18);
+			Button(panel, "Back", UiText.BackToSongs, new Vector2(390f, 64f), new Vector2(-371f, -399f), () => BackRequested?.Invoke(), 32);
+			Button(panel, "Recenter", UiText.Recenter, new Vector2(390f, 64f), new Vector2(371f, -399f), () => RecenterRequested?.Invoke(), 32);
 			return panel;
 		}
 
-		Text BuildSettingRowAt(RectTransform panel, string name, float centerX, float y, Action minus, Action plus)
+		void BuildSettingRowAt(RectTransform panel, UiText key, string id, float centerX, float y, Action minus, Action plus)
 		{
-			Arcade.Panel(panel, name + "Surface", Arcade.Paper, new Vector2(650f, 48f), new Vector2(centerX, y));
-			Arcade.Display(panel, name + "Label", name, 28, TextAnchor.MiddleLeft,
-				new Vector2(260f, 46f), new Vector2(centerX - 168f, y), Arcade.Ink, 22);
-			var previous = Arcade.Button(panel, name + "Minus", "−", new Vector2(68f, 45f), new Vector2(centerX - 10f, y), minus, 33);
+			Arcade.Panel(panel, id + "Surface", Arcade.Paper, new Vector2(650f, 46f), new Vector2(centerX, y));
+			Label(panel, id + "Label", key, 27, TextAnchor.MiddleLeft,
+				new Vector2(268f, 44f), new Vector2(centerX - 179f, y), Arcade.Ink, 18);
+			var previous = Arcade.Button(panel, id + "Minus", "−", new Vector2(76f, 43f), new Vector2(centerX + 3f, y), minus, 32);
 			Arcade.Paint(previous, Arcade.Lilac, Arcade.Ink);
 
-			var value = Arcade.Display(panel, name + "Value", "", 28, TextAnchor.MiddleCenter,
-				new Vector2(180f, 46f), new Vector2(centerX + 120f, y), Arcade.Blue, 20);
+			_settingValues[key] = Arcade.Display(panel, id + "Value", "", 27, TextAnchor.MiddleCenter,
+				new Vector2(170f, 44f), new Vector2(centerX + 132f, y), Arcade.Blue, 17);
 
-			var next = Arcade.Button(panel, name + "Plus", "+", new Vector2(68f, 45f), new Vector2(centerX + 250f, y), plus, 33);
+			var next = Arcade.Button(panel, id + "Plus", "+", new Vector2(76f, 43f), new Vector2(centerX + 261f, y), plus, 32);
 			Arcade.Paint(next, Arcade.Cyan, Arcade.Ink);
-			return value;
 		}
 
 		public void SetSettingsValues(AstroDXSettings settings, string statusText)
 		{
-			_offsetValue.text     = (settings.TimingOffsetSeconds * 1000.0).ToString("+0;-0;0") + " ms";
-			_noteSpeedValue.text  = settings.NoteSpeed.ToString("F1");
-			_touchSpeedValue.text = settings.TouchSpeed.ToString("F1");
-			_volumeValue.text     = Mathf.RoundToInt(settings.MusicVolume * 100f) + "%";
-			_hitSoundValue.text   = !settings.HitSoundsEnabled || settings.HitSoundVolume <= 0.001f
-				? "OFF"
-				: Mathf.RoundToInt(settings.HitSoundVolume * 100f) + "%";
-			_dimValue.text        = Mathf.RoundToInt(settings.BackgroundDim * 100f) + "%";
-			_radiusValue.text     = settings.BoardRadius.ToString("F2") + " m";
-			_distanceValue.text   = settings.BoardDistance.ToString("F2") + " m";
-			_verticalValue.text   = settings.BoardVerticalOffset.ToString("F2") + " m";
-			_lightValue.text      = settings.CabinetLightIntensity == 0f
-				? "off"
-				: settings.CabinetLightIntensity.ToString("F2");
-			_controllerModeValue.text = settings.ControllerPlayMode switch
+			_settingsValues = settings;
+			_settingsStatus.text = statusText ?? string.Empty;
+			if (settings == null || !RefreshLanguage(settings.Language))
+				RefreshSettingsValues();
+		}
+
+		void RefreshSettingsValues()
+		{
+			var settings = _settingsValues;
+			if (settings == null)
+				return;
+
+			void Value(UiText key, string value) => _settingValues[key].text = value;
+			string Toggle(bool on) => _labels.Get(on ? UiText.On : UiText.Off);
+			string Percent(float value) => Mathf.RoundToInt(value * 100f) + "%";
+
+			Value(UiText.Language, UiLocalization.LanguageName(settings.Language));
+			Value(UiText.TimingOffset, (settings.TimingOffsetSeconds * 1000.0).ToString("+0;-0;0") + " ms");
+			Value(UiText.NoteSpeed, settings.NoteSpeed.ToString("F1"));
+			Value(UiText.TouchSpeed, settings.TouchSpeed.ToString("F1"));
+			Value(UiText.MusicVolume, Percent(settings.MusicVolume));
+			Value(UiText.HitSound, !settings.HitSoundsEnabled || settings.HitSoundVolume <= 0.001f
+				? Toggle(false) : Percent(settings.HitSoundVolume));
+			Value(UiText.ButtonSound, settings.ButtonSoundVolume <= 0.001f ? Toggle(false) : Percent(settings.ButtonSoundVolume));
+			Value(UiText.ScreenDim, Percent(settings.BackgroundDim));
+			Value(UiText.BoardRadius, settings.BoardRadius.ToString("F2") + " m");
+			Value(UiText.BoardDistance, settings.BoardDistance.ToString("F2") + " m");
+			Value(UiText.BoardHeight, settings.BoardVerticalOffset.ToString("F2") + " m");
+			Value(UiText.CabinetLight, settings.CabinetLightIntensity == 0f ? Toggle(false) : settings.CabinetLightIntensity.ToString("F2"));
+			Value(UiText.Controller, _labels.Get(settings.ControllerPlayMode switch
 			{
-				1 => "Physical",
-				2 => "RaySweep",
-				3 => "Trigger",
-				_ => "Auto"
-			};
-			_hapticsValue.text         = settings.HapticsEnabled ? "ON" : "OFF";
-			_centerDisplayValue.text   = settings.ShowCenterDisplay ? "ON" : "OFF";
-			_snapTurnValue.text        = settings.SnapTurnEnabled ? "Snap 30°" : "Smooth";
-			_cabinetThemeValue.text    = Cabinet2026Textures.GetColors((CabinetTheme2026)settings.CabinetTheme).DisplayName;
-			_graphicsQualityValue.text = GraphicsQualityController.FormatPreset(settings.GraphicsQuality);
-			_renderScaleValue.text     = Mathf.RoundToInt(settings.RenderScale * 100f) + "%";
-			_msaaValue.text            = GraphicsQualityController.FormatMsaa(settings.MsaaLevel);
-			_foveationValue.text       = GraphicsQualityController.FormatFoveation(settings.FoveationLevel);
-			_settingsStatus.text       = statusText ?? string.Empty;
+				1 => UiText.Physical,
+				2 => UiText.RaySweep,
+				3 => UiText.Trigger,
+				_ => UiText.Auto
+			}));
+			Value(UiText.Haptics, Toggle(settings.HapticsEnabled));
+			Value(UiText.CenterHud, Toggle(settings.ShowCenterDisplay));
+			Value(UiText.TurnMode, _labels.Get(settings.SnapTurnEnabled ? UiText.SnapTurn : UiText.SmoothTurn));
+			Value(UiText.CabinetTheme, Cabinet2026Textures.GetColors((CabinetTheme2026)settings.CabinetTheme).DisplayName);
+			Value(UiText.MirrorRight, Toggle(settings.MirrorRightCabinet));
+			Value(UiText.Graphics, _labels.Get((GraphicsQualityPreset)settings.GraphicsQuality switch
+			{
+				GraphicsQualityPreset.Low => UiText.Low,
+				GraphicsQualityPreset.Medium => UiText.Medium,
+				GraphicsQualityPreset.High => UiText.High,
+				GraphicsQualityPreset.Ultra => UiText.Ultra,
+				_ => UiText.Custom
+			}));
+			Value(UiText.RenderScale, Percent(settings.RenderScale));
+			Value(UiText.Msaa, settings.MsaaLevel <= 1 ? Toggle(false) : GraphicsQualityController.FormatMsaa(settings.MsaaLevel));
+			Value(UiText.Foveation, _labels.Get(Mathf.Clamp(settings.FoveationLevel, 0, 4) switch
+			{
+				0 => UiText.Off,
+				1 => UiText.Low,
+				2 => UiText.Med,
+				3 => UiText.High,
+				_ => UiText.TopHigh
+			}));
 		}
 
 		// ---------------------------------------------------------------- pause
 
 		RectTransform BuildPause()
 		{
-			var panel = BuildBase("PausePanel", "Paused");
+			var panel = BuildBase("PausePanel", UiText.Paused);
 			Arcade.Panel(panel, "PauseCard", Arcade.Paper, new Vector2(1090f, 380f), new Vector2(0f, 36f));
 			var size = new Vector2(470f, 98f);
-			var resume = Arcade.Button(panel, "Resume", "Resume", size, new Vector2(-254f, 105f), () => ResumeRequested?.Invoke(), 46);
+			var resume = Button(panel, "Resume", UiText.Resume, size, new Vector2(-254f, 105f), () => ResumeRequested?.Invoke(), 46);
 			Arcade.Paint(resume, Arcade.Yellow, Arcade.Ink);
-			Arcade.Button(panel, "Retry", "Retry", size, new Vector2(254f, 105f), () => RetryRequested?.Invoke(), 40);
-			Arcade.Button(panel, "Recenter", "Recenter board", size, new Vector2(-254f, -33f), () => RecenterRequested?.Invoke(), 38);
-			Arcade.Button(panel, "Library", "Back to library", size, new Vector2(254f, -33f), () => BackRequested?.Invoke(), 38);
+			Button(panel, "Retry", UiText.Retry, size, new Vector2(254f, 105f), () => RetryRequested?.Invoke(), 40);
+			Button(panel, "Recenter", UiText.Recenter, size, new Vector2(-254f, -33f), () => RecenterRequested?.Invoke(), 38);
+			Button(panel, "Library", UiText.BackToLibrary, size, new Vector2(254f, -33f), () => BackRequested?.Invoke(), 38);
 			return panel;
 		}
 
@@ -851,7 +909,7 @@ namespace AstroDX.Runtime.Presentation
 		RectTransform BuildResults(out Text title, out Text rank, out Text achievement, out Text clear,
 			out Text dx, out Text counts, out Text timing)
 		{
-			var panel = BuildBase("ResultsPanel", "Results");
+			var panel = BuildBase("ResultsPanel", UiText.Results);
 			Arcade.Panel(panel, "ResultCard", Arcade.Paper, new Vector2(1438f, 550f), new Vector2(0f, -2f));
 			title = Arcade.Display(panel, "SongTitle", "", 42, TextAnchor.MiddleLeft,
 				new Vector2(1320f, 70f), new Vector2(0f, 220f), Arcade.Ink, 24);
@@ -861,7 +919,7 @@ namespace AstroDX.Runtime.Presentation
 				new Vector2(268f, 130f), new Vector2(0f, 5f), Arcade.Ink, 66);
 
 			Arcade.Panel(panel, "AchievementCard", Arcade.Tint, new Vector2(846f, 295f), new Vector2(223f, 37f));
-			Arcade.Display(panel, "AchievementLabel", "Achievement", 27, TextAnchor.MiddleLeft,
+			Label(panel, "AchievementLabel", UiText.Achievement, 27, TextAnchor.MiddleLeft,
 				new Vector2(452f, 42f), new Vector2(73f, 135f), Arcade.Muted);
 			achievement = Arcade.Display(panel, "Achievement", "", 87, TextAnchor.MiddleLeft,
 				new Vector2(630f, 117f), new Vector2(164f, 61f), Arcade.Ink, 44);
@@ -875,57 +933,97 @@ namespace AstroDX.Runtime.Presentation
 			timing = Arcade.Display(panel, "Timing", "", 27, TextAnchor.MiddleLeft,
 				new Vector2(846f, 54f), new Vector2(223f, -218f), Arcade.Muted, 18);
 
-			var retry = Arcade.Button(panel, "Retry", "Retry", new Vector2(372f, 78f), new Vector2(-223f, -349f), () => RetryRequested?.Invoke(), 42);
+			var retry = Button(panel, "Retry", UiText.Retry, new Vector2(372f, 78f), new Vector2(-223f, -349f), () => RetryRequested?.Invoke(), 42);
 			Arcade.Paint(retry, Arcade.Yellow, Arcade.Ink);
-			Arcade.Button(panel, "Library", "Back to library", new Vector2(422f, 78f), new Vector2(224f, -349f), () => BackRequested?.Invoke(), 40);
+			Button(panel, "Library", UiText.BackToLibrary, new Vector2(422f, 78f), new Vector2(224f, -349f), () => BackRequested?.Invoke(), 40);
 			return panel;
 		}
 
 		public void SetResults(string title, in ScoreSnapshot score, double achievement)
 		{
 			_resultsTitle.text = title;
+			_lastScore = score;
+			_lastAchievement = achievement;
+			RefreshResults(in score, achievement);
+		}
+
+		void RefreshResults(in ScoreSnapshot score, double achievement)
+		{
 			_resultsRank.text = GradePalette.GetRank(achievement);
 			_resultsAchievement.text = achievement.ToString("F4") + "%";
 			_resultsClear.text = DescribeClear(score.ClearStatus);
 			int stars = GradePalette.GetDxStars(score.DxScore, score.MaxDxScore);
 			string starSuffix = stars > 0 ? " " + GradePalette.FormatDxStars(stars) : string.Empty;
 			_resultsDx.text = "DX " + score.DxScore + " / " + score.MaxDxScore + starSuffix;
-			_resultsCounts.text =
-				"Critical " + score.CriticalPerfect + "   Perfect " + score.Perfect +
-				"   Great " + score.Great + "   Good " + score.Good + "   Miss " + score.Miss;
-			_resultsTiming.text =
-				"FAST " + score.FastCount + "   LATE " + score.LateCount +
-				"   ·   Combo " + score.Combo + " / " + score.MaxCombo +
-				"   ·   Notes " + score.JudgedNotes + " / " + score.TotalNotes;
+			_resultsCounts.text = _labels.Format(UiText.Judgements,
+				score.CriticalPerfect, score.Perfect, score.Great, score.Good, score.Miss);
+			_resultsTiming.text = _labels.Format(UiText.Timing, score.FastCount, score.LateCount,
+				score.Combo, score.MaxCombo, score.JudgedNotes, score.TotalNotes);
 		}
 
-		static string DescribeClear(ClearStatus status) => status switch
+		string DescribeClear(ClearStatus status) => _labels.Get(status switch
 		{
-			ClearStatus.AllPerfectPlus => "ALL PERFECT+",
-			ClearStatus.AllPerfect     => "ALL PERFECT",
-			ClearStatus.FullComboPlus  => "FULL COMBO+",
-			ClearStatus.FullCombo      => "FULL COMBO",
-			ClearStatus.Clear          => "CLEAR",
-			_                          => "FAILED"
-		};
+			ClearStatus.AllPerfectPlus => UiText.AllPerfectPlus,
+			ClearStatus.AllPerfect     => UiText.AllPerfect,
+			ClearStatus.FullComboPlus  => UiText.FullComboPlus,
+			ClearStatus.FullCombo      => UiText.FullCombo,
+			ClearStatus.Clear          => UiText.Clear,
+			_                          => UiText.Failed
+		});
 
 		// ---------------------------------------------------------------- loading
 
 		RectTransform BuildLoading(out Text label)
 		{
-			var panel = BuildBase("LoadingPanel", "Loading chart");
+			var panel = BuildBase("LoadingPanel", UiText.Loading);
 			Arcade.Panel(panel, "MessageCard", Arcade.Paper, new Vector2(1300f, 408f), new Vector2(0f, 38f));
-			label = Arcade.Display(panel, "Label", "Loading…", 48, TextAnchor.MiddleCenter,
+			label = Arcade.Display(panel, "Label", _labels.Get(UiText.Loading), 48, TextAnchor.MiddleCenter,
 				new Vector2(1180f, 320f), new Vector2(0f, 38f), Arcade.Ink, 24);
 
-			Arcade.Button(panel, "Back", "Back", new Vector2(340f, 80f), new Vector2(0f, -348f), () => BackRequested?.Invoke());
+			Button(panel, "Back", UiText.Back, new Vector2(340f, 80f), new Vector2(0f, -348f), () => BackRequested?.Invoke());
 			return panel;
 		}
 
-		public void SetLoading(string text) => _loadingLabel.text = text;
+		public void SetLoading(string text)
+		{
+			_hasLoadingMessage = !string.IsNullOrEmpty(text);
+			_loadingLabel.text = _hasLoadingMessage ? text : _labels.Get(UiText.Loading);
+		}
 
 		/// <summary>Updates only the library status line (progress/import feedback).</summary>
-		public void SetLibraryStatus(string text) => _libraryStatus.text = text ?? string.Empty;
+		public void SetLibraryStatus(string text)
+		{
+			_libraryStatusOverride = text ?? string.Empty;
+			RefreshLibraryStatus();
+		}
+
+#if UNITY_ANDROID
+		public void SetOnlineCatalogStatus(string message, bool busy) => _onlineCatalogPanel.SetStatus(message, busy);
+#endif
+
+		public void SetLanguage(int language) => RefreshLanguage(language);
+
+		bool RefreshLanguage(int language)
+		{
+			if (!_labels.SetLanguage(Root, language))
+				return false;
+
+			RefreshLibraryStatus();
+			RefreshLibraryRows();
+			RefreshSelectedCard();
+			RefreshSkinRows();
+			RefreshSettingsValues();
+			if (_difficultySong != null)
+				SetSong(_difficultySong);
+			if (_lastScore is ScoreSnapshot score)
+				RefreshResults(in score, _lastAchievement);
+			if (!_hasLoadingMessage)
+				_loadingLabel.text = _labels.Get(UiText.Loading);
+#if UNITY_ANDROID
+			_onlineCatalogPanel.RefreshLanguage();
+#endif
+			return true;
+		}
 
 		// ---------------------------------------------------------------- panel switching
 
@@ -942,6 +1040,9 @@ namespace AstroDX.Runtime.Presentation
 			UiBuilder.SetActive(_pause.gameObject,      panel == UiPanel.Pause);
 			UiBuilder.SetActive(_results.gameObject,    panel == UiPanel.Results);
 			UiBuilder.SetActive(_loading.gameObject,    panel == UiPanel.Loading);
+#if UNITY_ANDROID
+			UiBuilder.SetActive(_onlineCatalog.gameObject, panel == UiPanel.OnlineCatalog);
+#endif
 		}
 
 		/// <summary>

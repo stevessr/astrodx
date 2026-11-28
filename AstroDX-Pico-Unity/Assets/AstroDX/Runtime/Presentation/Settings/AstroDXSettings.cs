@@ -21,6 +21,9 @@ namespace AstroDX.Runtime.Presentation
 		const string KeyMusicVolume    = "astrodx.musicVolume";
 		const string KeyHitSoundEnabled = "astrodx.hitSoundsEnabled";
 		const string KeyHitSoundVolume  = "astrodx.hitSoundVolume";
+		const string KeyButtonSoundVolume = "astrodx.buttonSoundVolume";
+		const string KeyLanguage = "astrodx.language";
+		const string KeyMirrorRightCabinet = "astrodx.mirrorRightCabinet";
 		const string KeyBoardRadius    = "astrodx.boardRadius";
 		const string KeyBoardDist      = "astrodx.boardDistance";
 		const string KeyBoardVert      = "astrodx.boardVertical";
@@ -54,6 +57,14 @@ namespace AstroDX.Runtime.Presentation
 
 		/// <summary>Hit sound playback volume 0..1.</summary>
 		public float HitSoundVolume = 0.85f;
+
+		/// <summary>Mechanical button feedback volume, independent of note judgement sounds.</summary>
+		public float ButtonSoundVolume = 0.85f;
+
+		/// <summary>Menu language (English, Simplified Chinese, Japanese).</summary>
+		public int Language;
+
+		public bool MirrorRightCabinet;
 
 		/// <summary>
 		///     Physical board playfield radius in metres (normalized BoardLayout radius of 1). The default
@@ -183,6 +194,16 @@ namespace AstroDX.Runtime.Presentation
 			MusicVolume           = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyMusicVolume, 1f));
 			HitSoundsEnabled      = PlayerPrefs.GetInt(KeyHitSoundEnabled, 1) != 0;
 			HitSoundVolume        = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyHitSoundVolume, 0.85f));
+			ButtonSoundVolume     = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyButtonSoundVolume,
+				HitSoundsEnabled ? HitSoundVolume : 0f));
+			int systemLanguage = Application.systemLanguage switch
+			{
+				SystemLanguage.Chinese or SystemLanguage.ChineseSimplified or SystemLanguage.ChineseTraditional => 1,
+				SystemLanguage.Japanese => 2,
+				_ => 0
+			};
+			Language              = Mathf.Clamp(PlayerPrefs.GetInt(KeyLanguage, systemLanguage), 0, 2);
+			MirrorRightCabinet    = PlayerPrefs.GetInt(KeyMirrorRightCabinet, 0) != 0;
 			BoardRadius           = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBoardRadius, 0.32f), 0.20f, 1.20f);
 			BoardDistance         = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBoardDist, 0.80f), 0.30f, 2.00f);
 			BoardVerticalOffset   = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBoardVert, -0.45f), -1.00f, 0.50f);
@@ -211,6 +232,9 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetFloat(KeyMusicVolume, MusicVolume);
 			PlayerPrefs.SetInt(KeyHitSoundEnabled, HitSoundsEnabled ? 1 : 0);
 			PlayerPrefs.SetFloat(KeyHitSoundVolume, HitSoundVolume);
+			PlayerPrefs.SetFloat(KeyButtonSoundVolume, ButtonSoundVolume);
+			PlayerPrefs.SetInt(KeyLanguage, Language);
+			PlayerPrefs.SetInt(KeyMirrorRightCabinet, MirrorRightCabinet ? 1 : 0);
 			PlayerPrefs.SetFloat(KeyBoardRadius, BoardRadius);
 			PlayerPrefs.SetFloat(KeyBoardDist, BoardDistance);
 			PlayerPrefs.SetFloat(KeyBoardVert, BoardVerticalOffset);

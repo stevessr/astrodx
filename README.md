@@ -20,14 +20,23 @@ We intended to open-source AstroDX after publishing to the iOS/Android app store
 
 # PICO Unity port status
 
+## Interface and cabinet controls on PICO
+
+AstroDX PICO 0.4.0 follows the headset language on first launch for English,
+Simplified Chinese, and Japanese. Change it from **Settings ▸ Language**.
+The eight outer buttons depress while held and return when released.
+**Button volume** adjusts their mechanical feedback separately from **Hit sounds**.
+Turn on **Mirror right cabinet** to show the same playfield on the right side.
+
 ## Online chart import on PICO
 
-Install [AstroDX PICO 0.2.0](https://github.com/stevessr/astrodx/releases/tag/pico-online-import-v0.2.0)
-on the headset. Open **Songs ▸ Online Import**, or visit the
-[PICO catalog](https://stevessr.github.io/astrodx/online-import/?platform=pico) in Chrome on the headset.
-Tap **导入 AstroDX** on a chart and allow Chrome to open the game. AstroDX downloads
-and checks the chart on the headset, then selects the song in the library.
-The catalog also accepts Majdata.Net song links.
+In AstroDX PICO 0.3.0 or later on the headset, open **Songs ▸ Online Import**, select a
+chart from the built-in Majdata.Net catalog, and press **Download & Import**.
+AstroDX downloads and checks the chart on the headset, then selects the song in
+Songs. Opening a chart already in the library skips the download.
+
+For other charts, the optional [PICO web catalog](https://stevessr.github.io/astrodx/online-import/?platform=pico)
+accepts Majdata.Net song links and can hand them off to the app.
 
 ## Online chart import on Linux
 

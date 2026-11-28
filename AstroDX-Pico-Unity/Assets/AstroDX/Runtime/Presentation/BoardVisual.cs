@@ -7,8 +7,7 @@ namespace AstroDX.Runtime.Presentation
 	/// <summary>
 	///     Sensor-rig visual: the physical ring, 8 lane separators, A/B/D/E area outlines, and the
 	///     center C button, all in normalized board coordinates (radius 1 = tap ring).
-	///     Built once from BoardLayout geometry; contact glow overlays are pooled meshes updated only
-	///     when the held-sensor mask changes.
+	///     Built from BoardLayout geometry; outer targets follow held tap lanes and contact glows fade on release.
 	/// </summary>
 	public sealed class BoardVisual
 	{
@@ -16,6 +15,9 @@ namespace AstroDX.Runtime.Presentation
 
 		const int RingSegments = 128;
 		const int LedArcSegments = 10;
+		const int TapTargetSegments = 24;
+		const int TapTargetVertexCount = TapTargetSegments * 2;
+		const float TapTargetTravel = CabinetButtonAnimation.PressDepthModelMetres / CabinetVisual.ModelButtonRingRadius;
 		const float LedFlashDuration = 0.24f;
 		const float GlowFadeOutSpeed = 7.5f;
 
@@ -24,6 +26,11 @@ namespace AstroDX.Runtime.Presentation
 		readonly ProceduralMesh      _screenBackdrop;
 		readonly ProceduralMesh      _tapRing;
 		readonly ProceduralMesh      _staticOverlay;
+		readonly ProceduralMesh      _tapTargets;
+		readonly ButtonTravel[]      _tapTargetTravel = new ButtonTravel[BoardLayout.TapCount];
+		readonly Vector2[]           _tapTargetCentres = new Vector2[BoardLayout.TapCount];
+		readonly Vector2[]           _tapTargetShape = new Vector2[TapTargetVertexCount];
+		readonly Vector3[]           _tapTargetVertices = new Vector3[BoardLayout.TapCount * TapTargetVertexCount];
 		readonly ProceduralMesh[]    _sensorGlows;
 		readonly float[]             _sensorIntensity = new float[BoardLayout.SensorCount];
 		readonly float[]             _ledFlashTimer   = new float[BoardLayout.TapCount];
@@ -62,6 +69,7 @@ namespace AstroDX.Runtime.Presentation
 
 			_staticOverlay  = CreateMesh("StaticOverlay", 0f, 0);
 			_tapRing        = CreateMesh("TapRing", 0.002f, 0);
+			_tapTargets     = CreateMesh("TapTargets", 0.001f, 0);
 
 			_sensorGlows = new ProceduralMesh[BoardLayout.SensorCount];
 			for (var i = 0; i < BoardLayout.SensorCount; i++)
@@ -71,6 +79,7 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			BuildStatic();
+			BuildTapTargets();
 			BuildCenterDisplay();
 			SetBackgroundDim(_backgroundDim);
 			SetGlows(0);
@@ -202,39 +211,6 @@ namespace AstroDX.Runtime.Presentation
 				AppendStaticLayer(staticVerts, staticUvs, staticColors, staticTris, verts, tris, 0.004f, new Color(0.75f, 0.90f, 1f, 0.07f));
 			}
 
-			{
-				// 8 outer judge target rings at each Tap button position.
-				const int seg = 24;
-				const float inner = 0.052f;
-				const float outer = 0.068f;
-				var verts = new Vector2[8 * seg * 2];
-				var tris  = new int[8 * seg * 6];
-				for (var lane = 0; lane < 8; lane++)
-				{
-					var pos   = BoardLayout.GetPosition(new BoardLocation(SensorGroup.Tap, lane));
-					var vBase = lane * seg * 2;
-					var tBase = lane * seg * 6;
-					for (var i = 0; i < seg; i++)
-					{
-						var a = (float)(Math.PI * 2.0 * i / seg);
-						var c = Mathf.Cos(a);
-						var s = Mathf.Sin(a);
-						verts[vBase + i * 2]     = pos + new Vector2(c * inner, s * inner);
-						verts[vBase + i * 2 + 1] = pos + new Vector2(c * outer, s * outer);
-
-						var next = (i + 1) % seg;
-						var i0 = vBase + i * 2;
-						var i1 = vBase + i * 2 + 1;
-						var i2 = vBase + next * 2;
-						var i3 = vBase + next * 2 + 1;
-
-						tris[tBase + i * 6]     = i0; tris[tBase + i * 6 + 1] = i1; tris[tBase + i * 6 + 2] = i2;
-						tris[tBase + i * 6 + 3] = i1; tris[tBase + i * 6 + 4] = i3; tris[tBase + i * 6 + 5] = i2;
-					}
-				}
-				AppendStaticLayer(staticVerts, staticUvs, staticColors, staticTris, verts, tris, 0.001f, new Color(1f, 1f, 1f, 0.45f));
-			}
-
 			var merged = _staticOverlay.Mesh;
 			merged.Clear();
 			merged.SetVertices(staticVerts);
@@ -243,6 +219,64 @@ namespace AstroDX.Runtime.Presentation
 			merged.SetTriangles(staticTris, 0);
 			_staticOverlay.Upload();
 			_staticOverlay.SetVisible(true);
+		}
+
+		void BuildTapTargets()
+		{
+			var targetTriangles = new int[TapTargetSegments * 6];
+			MeshShapes.Ring(_tapTargetShape, targetTriangles, Vector2.zero, 0.052f, 0.068f, TapTargetSegments);
+
+			var vertices = new Vector2[_tapTargetVertices.Length];
+			var triangles = new int[BoardLayout.TapCount * targetTriangles.Length];
+			for (int lane = 0; lane < BoardLayout.TapCount; lane++)
+			{
+				_tapTargetCentres[lane] = BoardLayout.GetPosition(new BoardLocation(SensorGroup.Tap, lane));
+				UpdateTapTargetVertices(lane);
+				int vertexStart = lane * TapTargetVertexCount;
+				for (int i = 0; i < TapTargetVertexCount; i++)
+					vertices[vertexStart + i] = _tapTargetVertices[vertexStart + i];
+
+				int triangleStart = lane * targetTriangles.Length;
+				for (int i = 0; i < targetTriangles.Length; i++)
+					triangles[triangleStart + i] = vertexStart + targetTriangles[i];
+			}
+
+			ApplyMesh(_tapTargets, vertices, triangles, new Color(1f, 1f, 1f, 0.45f));
+			Bounds bounds = _tapTargets.Mesh.bounds;
+			bounds.Encapsulate(bounds.max + Vector3.forward * TapTargetTravel);
+			_tapTargets.Mesh.bounds = bounds;
+		}
+
+		void TickTapTargets(float deltaTime)
+		{
+			bool verticesChanged = false;
+			for (int lane = 0; lane < BoardLayout.TapCount; lane++)
+			{
+				bool held = (_heldMask & (1UL << lane)) != 0;
+				if (_tapTargetTravel[lane].Advance(deltaTime, held))
+				{
+					UpdateTapTargetVertices(lane);
+					verticesChanged = true;
+				}
+			}
+
+			if (verticesChanged)
+				_tapTargets.Mesh.SetVertices(_tapTargetVertices, 0, _tapTargetVertices.Length,
+				                             UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds);
+		}
+
+		void UpdateTapTargetVertices(int lane)
+		{
+			float depth = _tapTargetTravel[lane].Depth;
+			float scale = Mathf.Lerp(1f, 0.82f, depth);
+			float z = TapTargetTravel * depth;
+			Vector2 centre = _tapTargetCentres[lane];
+			int start = lane * TapTargetVertexCount;
+			for (int i = 0; i < TapTargetVertexCount; i++)
+			{
+				Vector2 position = centre + _tapTargetShape[i] * scale;
+				_tapTargetVertices[start + i] = new Vector3(position.x, position.y, z);
+			}
 		}
 
 		static void AppendStaticLayer(
@@ -464,11 +498,13 @@ namespace AstroDX.Runtime.Presentation
 			}
 		}
 
-		/// <summary>Decays button LED flashes, sensor release trails, and center combo pop.</summary>
+		/// <summary>Updates held button travel, LED flashes, sensor release trails, and center combo pop.</summary>
 		public void Tick(float deltaTime)
 		{
 			if (deltaTime <= 0f)
 				return;
+
+			TickTapTargets(deltaTime);
 
 			for (var idx = 0; idx < BoardLayout.SensorCount; idx++)
 			{

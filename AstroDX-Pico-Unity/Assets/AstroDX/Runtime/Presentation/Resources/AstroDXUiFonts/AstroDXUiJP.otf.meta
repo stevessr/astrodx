@@ -1,0 +1,27 @@
+fileFormatVersion: 2
+guid: 6e4f708597ab460081730c0fb5024d4d
+TrueTypeFontImporter:
+  externalObjects: {}
+  serializedVersion: 4
+  fontSize: 16
+  forceTextureCase: -2
+  characterSpacing: 0
+  characterPadding: 1
+  includeFontData: 1
+  fontNames:
+  - AstroDX UI JP
+  - Noto Sans CJK JP
+  - Noto Sans JP
+  - Source Han Sans JP
+  - Yu Gothic
+  - Hiragino Sans
+  - sans-serif
+  fallbackFontReferences: []
+  customCharacters:
+  fontRenderingMode: 0
+  ascentCalculationMode: 1
+  useLegacyBoundsCalculation: 0
+  shouldRoundAdvanceValue: 1
+  userData:
+  assetBundleName:
+  assetBundleVariant:

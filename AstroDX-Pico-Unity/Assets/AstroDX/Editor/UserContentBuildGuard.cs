@@ -25,6 +25,7 @@ namespace AstroDX.Editor
             ".adx", ".zip", ".unitypackage", ".ogg", ".mp3", ".wav", ".flac", ".m4a", ".aac",
             ".fbx", ".obj", ".gltf", ".glb", ".bundle", ".unity3d", ".txt"
         };
+        private const string UiFontLicense = "Assets/AstroDX/Runtime/Presentation/Resources/AstroDXUiFonts/OFL.txt";
         private static readonly HashSet<string> ImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tga", ".psd"
@@ -127,6 +128,8 @@ namespace AstroDX.Editor
             foreach (string folder in ReviewedModelFolders)
                 if (path.Equals(folder, StringComparison.OrdinalIgnoreCase)
                     || path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase)) return false;
+            // Bundle the license alongside the project's localized UI fonts.
+            if (path.Equals(UiFontLicense, StringComparison.Ordinal)) return false;
             string name = Path.GetFileName(path);
             if (name.Equals("maidata.txt", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("skin.json", StringComparison.OrdinalIgnoreCase)) return true;

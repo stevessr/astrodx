@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Concurrent;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID
 using System.Collections.Generic;
 #endif
 using System.IO;
@@ -26,15 +26,15 @@ namespace AstroDX.Runtime
 	public sealed class AstroDXApp : MonoBehaviour
 	{
 		const string ContentFolderName = "AstroDX";
-		const string OnlineCatalogUrl = "https://stevessr.github.io/astrodx/online-import/";
 
 		enum ContentOperation { Scan, ImportInbox, ImportOnline }
 #if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 		float _nextOnlineInboxCheck;
 #endif
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID
 		readonly Queue<Guid> _pendingOnlineSongs = new();
 		Guid? _downloadingOnlineSong;
+		string _onlineCatalogStatus = "";
 #endif
 		const float ContactRadiusMetres = 0.020f;
 
@@ -163,6 +163,8 @@ namespace AstroDX.Runtime
 			_menu.SetCoverLoader(_coverLoader);
 			_hud  = new HudUi(uiParent, sceneCamera);
 			_hud.PauseRequested = PauseGame;
+			_menu.SetLanguage(_settings.Language);
+			_hud.SetLanguage(_settings.Language);
 			HookMenuCallbacks();
 
 			_menuTouch = new MenuTouchRouter(_eventSystem, sceneCamera,
@@ -182,6 +184,7 @@ namespace AstroDX.Runtime
 				_cabinet.ApplyLightIntensity(_settings.CabinetLightIntensity);
 				_cabinet.ApplyTheme((CabinetTheme2026)_settings.CabinetTheme);
 			}
+			_cabinet.SetRightMirror(_settings.MirrorRightCabinet, board);
 
 			// Audio.
 			var audioGo = new GameObject("AstroDXAudio");
@@ -225,7 +228,7 @@ namespace AstroDX.Runtime
 			_menu.ShowPanel(UiPanel.Library);
 			RefreshLibraryText(); // renders the actionable empty state incl. the real content root
 			_contentBusy = true;
-			SetContentStatus("Scanning content at " + _contentRoot + " …");
+			SetContentStatus(Text(UiText.Scanning, _contentRoot));
 #if UNITY_ANDROID && !UNITY_EDITOR
 			Application.deepLinkActivated += OnAndroidOnlineLink;
 			OnAndroidOnlineLink(Application.absoluteURL);
@@ -373,10 +376,11 @@ namespace AstroDX.Runtime
 			_menu.LibraryRequested    = OnLibraryRequested;
 			_menu.ImportRequested     = OnImportRequested;
 			_menu.RefreshRequested    = OnRefreshRequested;
-#if UNITY_ANDROID && !UNITY_EDITOR
-			_menu.OnlineImportRequested = () => Application.OpenURL(OnlineCatalogUrl + "?platform=pico");
-#else
-			_menu.OnlineImportRequested = () => Application.OpenURL(OnlineCatalogUrl);
+#if UNITY_ANDROID
+			_menu.OnlineImportRequested = OpenOnlineCatalog;
+			_menu.OnlineSongRequested = RequestCatalogSong;
+#elif UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+			_menu.OnlineImportRequested = () => Application.OpenURL("https://stevessr.github.io/astrodx/online-import/");
 #endif
 			_menu.SettingsRequested   = OnSettingsRequested;
 			_menu.SkinsRequested      = OnSkinsRequested;
@@ -394,6 +398,26 @@ namespace AstroDX.Runtime
 				_settings.HitSoundsEnabled = _settings.HitSoundVolume > 0.001f;
 				SettingsChanged();
 			};
+			_menu.LanguageCycle = delta =>
+			{
+				int languageCount = UiLocalization.LanguageCount;
+				_settings.Language = (_settings.Language + delta + languageCount) % languageCount;
+				_menu.SetLanguage(_settings.Language);
+				_hud.SetLanguage(_settings.Language);
+				if (!_contentBusy && _index != null)
+				{
+					_scanStatus = DescribeIndex(_index);
+					RefreshLibraryText();
+					RefreshSkinPanel();
+				}
+				SettingsChanged();
+			};
+			_menu.ButtonSoundVolumeDelta = delta =>
+			{
+				_settings.ButtonSoundVolume = Mathf.Clamp01(_settings.ButtonSoundVolume + delta);
+				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
+				SettingsChanged();
+			};
 			_menu.BackgroundDimDelta = delta => { _settings.BackgroundDim = Mathf.Clamp(_settings.BackgroundDim + delta, 0f, 0.95f); SettingsChanged(); };
 			_menu.BoardRadiusDelta   = delta => { _settings.BoardRadius = Mathf.Clamp(_settings.BoardRadius + delta, 0.20f, 1.20f); SettingsChanged(); };
 			_menu.BoardDistanceDelta = delta => { _settings.BoardDistance = Mathf.Clamp(_settings.BoardDistance + delta, 0.30f, 2.00f); SettingsChanged(); };
@@ -408,6 +432,12 @@ namespace AstroDX.Runtime
 			_menu.HapticsToggle       = () => { _settings.HapticsEnabled = !_settings.HapticsEnabled; SettingsChanged(); };
 			_menu.CenterDisplayToggle = () => { _settings.ShowCenterDisplay = !_settings.ShowCenterDisplay; SettingsChanged(); };
 			_menu.SnapTurnToggle      = () => { _settings.SnapTurnEnabled = !_settings.SnapTurnEnabled; SettingsChanged(); };
+			_menu.MirrorRightToggle = () =>
+			{
+				_settings.MirrorRightCabinet = !_settings.MirrorRightCabinet;
+				_cabinet?.SetRightMirror(_settings.MirrorRightCabinet, board);
+				SettingsChanged();
+			};
 			_menu.CabinetThemeCycle   = delta =>
 			{
 				_settings.CabinetTheme = (_settings.CabinetTheme + delta + 3) % 3;
@@ -460,7 +490,7 @@ namespace AstroDX.Runtime
 				return;
 
 			DrainMainThreadQueue();
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID
 			StartNextAndroidOnlineDownload();
 #endif
 #if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
@@ -516,12 +546,12 @@ namespace AstroDX.Runtime
 
 			PlaceAgainstBoardIfDirty();
 
-			_cabinet?.Tick(dt, inputHub != null ? inputHub.Frame.Held : 0UL, _phase.Current == AppPhase.Playing);
+			ulong heldMask = inputHub != null ? inputHub.Frame.Held : 0UL;
+			_cabinet?.Tick(dt, heldMask, _phase.Current == AppPhase.Playing);
 
 			if (_boardVisual != null)
 			{
-				if (inputHub != null)
-					_boardVisual.SetGlows(inputHub.Frame.Held);
+				_boardVisual.SetGlows(heldMask);
 				_boardVisual.Tick(dt);
 				_boardVisual.UpdateCenterDisplay(_session.Score, _phase.Current == AppPhase.Playing);
 			}
@@ -543,16 +573,15 @@ namespace AstroDX.Runtime
 			_judgedThisFrame = false;
 			_session.Tick(chartTime, frame);
 
-			if (!_judgedThisFrame && (frame.Pressed & 0xFFUL) != 0)
+			ulong buttonsPressed = frame.Pressed & 0xFFUL;
+			if (buttonsPressed != 0)
 			{
-				if (_settings.HitSoundsEnabled)
-					_hitSounds?.PlayButtonTick(_settings.HitSoundVolume);
-				if (_settings.HapticsEnabled && inputHub != null)
+				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
+				if (!_judgedThisFrame && _settings.HapticsEnabled && inputHub != null)
 				{
-					ulong btnMask = frame.Pressed & 0xFFUL;
 					for (int b = 0; b < 8; b++)
 					{
-						if ((btnMask & (1UL << b)) != 0)
+						if ((buttonsPressed & (1UL << b)) != 0)
 							XrHaptics.PulseForSensor(b, inputHub.LeftHeldSensors, inputHub.RightHeldSensors, 0.14f, 0.012f);
 					}
 				}
@@ -710,7 +739,7 @@ namespace AstroDX.Runtime
 				return;
 
 			_contentBusy = true;
-			SetContentStatus("Importing packages from " + _contentRoot + "/Inbox …");
+			SetContentStatus(Text(UiText.ImportingInbox, _contentRoot));
 			StartBackground(() => BackgroundScan(ContentOperation.ImportInbox));
 		}
 
@@ -720,7 +749,7 @@ namespace AstroDX.Runtime
 				return;
 
 			_contentBusy = true;
-			SetContentStatus("Rescanning " + _contentRoot + " …");
+			SetContentStatus(Text(UiText.Rescanning, _contentRoot));
 			StartBackground(() => BackgroundScan(ContentOperation.Scan));
 		}
 
@@ -812,7 +841,7 @@ namespace AstroDX.Runtime
 			if (_clock?.Source != null)
 				_clock.Source.volume = _settings.MusicVolume;
 
-			_menu.SetSettingsValues(_settings, InputStatusText() + "\nTiming offset applies on the next start/retry.");
+			_menu.SetSettingsValues(_settings, InputStatusText() + "\n" + Text(UiText.TimingOffsetNextStart));
 		}
 
 		// ------------------------------------------------------------------ session flow
@@ -824,12 +853,12 @@ namespace AstroDX.Runtime
 
 			if (string.IsNullOrEmpty(_song.AudioPath))
 			{
-				ShowLoadingError("This song has no usable audio file (track.ogg / .mp3 / .wav).");
+				ShowLoadingError(Text(UiText.MissingSongAudio));
 				return;
 			}
 
 			_sessionToken++;
-			_menu.SetLoading("Loading chart…");
+			_menu.SetLoading(Text(UiText.LoadingChart));
 			_menu.ShowPanel(UiPanel.Loading);
 			PlaceAgainstBoard();
 
@@ -844,11 +873,11 @@ namespace AstroDX.Runtime
 				{
 					chart = MaidataReader.ReadChart(song, difficulty);
 					if (chart == null || chart.Notes == null || chart.Notes.Length == 0)
-						error = "Chart contains no notes.";
+						error = Text(UiText.ChartHasNoNotes);
 				}
 				catch (Exception e)
 				{
-					error = "Chart parse failed: " + e.Message;
+					error = Text(UiText.ChartParseFailed, e.Message);
 				}
 
 				Post(() =>
@@ -867,7 +896,7 @@ namespace AstroDX.Runtime
 
 		void BeginChartSession()
 		{
-			_menu.SetLoading("Loading audio…");
+			_menu.SetLoading(Text(UiText.LoadingAudio));
 			_menu.ShowPanel(UiPanel.Loading);
 
 			PlaceAgainstBoard();
@@ -903,7 +932,7 @@ namespace AstroDX.Runtime
 
 			if (error != null || clip == null)
 			{
-				ShowLoadingError(error ?? "audio load failed");
+				ShowLoadingError(Text(UiText.AudioLoadFailed, error ?? _song.AudioPath));
 				yield break;
 			}
 
@@ -963,7 +992,8 @@ namespace AstroDX.Runtime
 			_hud.SetVisible(false);
 
 			var score = _session.Score;
-			var title = _chart != null ? _chart.Title + "  [" + _chart.Difficulty + " " + _chart.Level + "]" : string.Empty;
+			var title = _chart == null ? string.Empty
+				: $"{_chart.Title}  [{UiLocalization.DifficultyName(_settings.Language, _chart.Difficulty)} {_chart.Level}]";
 			_menu.SetResults(title, in score, score.Achievement);
 			_menu.ShowPanel(UiPanel.Results);
 			PlaceAgainstBoard();
@@ -996,7 +1026,7 @@ namespace AstroDX.Runtime
 			_hud.SetVisible(false);
 
 			_phase.Set(AppPhase.Library);
-			_menu.SetLoading(message + "\n\nBack to library and check the song folder contents.");
+			_menu.SetLoading(message + "\n\n" + Text(UiText.BackCheckSongFolder));
 			_menu.ShowPanel(UiPanel.Loading);
 			PlaceAgainstBoard();
 		}
@@ -1073,53 +1103,57 @@ namespace AstroDX.Runtime
 
 			if (url.Length != prefix.Length + 36 || !Guid.TryParseExact(url.Substring(prefix.Length), "D", out Guid id))
 			{
-				SetContentStatus("Invalid Majdata song link.");
+				SetContentStatus(Text(UiText.InvalidSongLink));
 				return;
 			}
+			EnqueueOnlineSong(id);
+		}
+#endif
+
+#if UNITY_ANDROID
+		void OpenOnlineCatalog()
+		{
+			if (_phase.Current != AppPhase.Library) return;
+			_menu.SetOnlineCatalogStatus(_onlineCatalogStatus, _downloadingOnlineSong.HasValue || _pendingOnlineSongs.Count != 0);
+			_menu.ShowPanel(UiPanel.OnlineCatalog);
+			PlaceAgainstBoard();
+		}
+
+		void RequestCatalogSong(Guid id)
+		{
+			if (_menu.Current == UiPanel.OnlineCatalog)
+				EnqueueOnlineSong(id);
+		}
+
+		void EnqueueOnlineSong(Guid id)
+		{
 			if (_downloadingOnlineSong == id || _pendingOnlineSongs.Contains(id)) return;
 			if (_pendingOnlineSongs.Count >= 8)
 			{
-				SetContentStatus("Online import queue is full. Try again shortly.");
+				SetOnlineCatalogStatus(Text(UiText.CatalogQueueFull));
 				return;
 			}
 			_pendingOnlineSongs.Enqueue(id);
+			SetOnlineCatalogStatus(Text(UiText.CatalogWaiting));
 			Debug.Log("[AstroDX] PICO online import requested: " + id);
 		}
 
 		void StartNextAndroidOnlineDownload()
 		{
-			if (_downloadingOnlineSong.HasValue || _pendingOnlineSongs.Count == 0 || _contentBusy) return;
+			if (_phase.Current != AppPhase.Library || _contentBusy || _pendingOnlineSongs.Count == 0) return;
 
 			Guid id = _pendingOnlineSongs.Dequeue();
 			_downloadingOnlineSong = id;
-			SetContentStatus("Downloading from Majdata.Net …");
-			StartBackground(() =>
-			{
-				string failure = null;
-				try
-				{
-					MajdataOnlineDownload.Queue(_content.OnlineInbox, id);
-				}
-				catch (Exception error)
-				{
-					failure = error.Message;
-				}
-				Post(() =>
-				{
-					_downloadingOnlineSong = null;
-					if (failure == null)
-					{
-						Debug.Log("[AstroDX] PICO online download queued: " + id);
-						SetContentStatus("Download ready · return to Songs to import");
-						_nextOnlineInboxCheck = 0f;
-					}
-					else
-					{
-						Debug.LogWarning("[AstroDX] Online download failed for " + id + ": " + failure);
-						SetContentStatus("Online download failed: " + failure);
-					}
-				});
-			});
+			_contentBusy = true;
+			SetOnlineCatalogStatus(Text(UiText.CatalogDownloading));
+			StartBackground(() => BackgroundScan(ContentOperation.ImportOnline, id));
+		}
+
+		void SetOnlineCatalogStatus(string status)
+		{
+			_onlineCatalogStatus = status;
+			_menu.SetOnlineCatalogStatus(status, _downloadingOnlineSong.HasValue || _pendingOnlineSongs.Count != 0);
+			SetContentStatus(status);
 		}
 #endif
 
@@ -1136,17 +1170,17 @@ namespace AstroDX.Runtime
 			}
 			catch (Exception error) when (error is IOException or UnauthorizedAccessException)
 			{
-				SetContentStatus("Online import: " + error.Message);
+				SetContentStatus(Text(UiText.OnlineImportError, error.Message));
 				return;
 			}
 
 			_contentBusy = true;
-			SetContentStatus("Importing online charts …");
+			SetContentStatus(Text(UiText.ImportingOnlineCharts));
 			StartBackground(() => BackgroundScan(ContentOperation.ImportOnline));
 		}
 #endif
 
-		void BackgroundScan(ContentOperation operation)
+		void BackgroundScan(ContentOperation operation, Guid? downloadId = null)
 		{
 			try
 			{
@@ -1154,7 +1188,9 @@ namespace AstroDX.Runtime
 				var report = operation switch
 				{
 					ContentOperation.ImportInbox => _content.ImportInbox(),
-					ContentOperation.ImportOnline => _content.ImportOnlineInbox(),
+					ContentOperation.ImportOnline => downloadId.HasValue
+						? _content.DownloadOnlineSong(downloadId.Value)
+						: _content.ImportOnlineInbox(),
 					_ => null
 				};
 				var index = _content.Scan();
@@ -1176,6 +1212,20 @@ namespace AstroDX.Runtime
 					if (!string.IsNullOrEmpty(_debugSeedWarning))
 						_scanStatus += " · " + _debugSeedWarning;
 #endif
+#if UNITY_ANDROID
+					if (downloadId.HasValue)
+					{
+						_downloadingOnlineSong = null;
+						if (report.Installed.Length > 0)
+						{
+							_onlineCatalogStatus = "";
+							_menu.SetOnlineCatalogStatus("", _pendingOnlineSongs.Count != 0);
+							if (_menu.Current == UiPanel.OnlineCatalog) OnLibraryRequested();
+						}
+						else
+							SetOnlineCatalogStatus(Text(UiText.CatalogImportFailed));
+					}
+#endif
 					RefreshLibraryText();
 					if (operation == ContentOperation.ImportOnline && report.Installed.Length > 0)
 					{
@@ -1196,7 +1246,16 @@ namespace AstroDX.Runtime
 				Post(() =>
 				{
 					_contentBusy = false;
-					SetContentStatus((operation == ContentOperation.Scan ? "Scan failed: " : "Import failed: ") + e.Message);
+#if UNITY_ANDROID
+					if (downloadId.HasValue)
+					{
+						_downloadingOnlineSong = null;
+						Debug.LogWarning("[AstroDX] PICO online import failed: " + e.Message);
+						SetOnlineCatalogStatus(Text(UiText.OnlineImportError, e.Message));
+						return;
+					}
+#endif
+					SetContentStatus(Text(operation == ContentOperation.Scan ? UiText.ScanFailed : UiText.ImportFailed, e.Message));
 				});
 			}
 		}
@@ -1230,8 +1289,8 @@ namespace AstroDX.Runtime
 		void RefreshSkinPanel()
 		{
 			var attribution = string.IsNullOrEmpty(_skin.SkinName)
-				? "Using original procedural art (no skin selected)."
-				: "Skin: " + _skin.SkinName;
+				? Text(UiText.UsingOriginalSkin)
+				: Text(UiText.SkinAttribution, _skin.SkinName);
 
 			var diagnostics = _skin.Diagnostics != null && _skin.Diagnostics.Length > 0
 				? string.Join("\n", _skin.Diagnostics)
@@ -1240,33 +1299,37 @@ namespace AstroDX.Runtime
 			_menu.SetSkins(_index, _settings.SelectedSkin, attribution, diagnostics);
 		}
 
-		static string DescribeIndex(ContentIndex index)
+		string DescribeIndex(ContentIndex index)
 		{
 			var diagnostics = index.Diagnostics.Length;
-			return diagnostics > 0 ? diagnostics + " library warning(s)" : "Ready";
+			return diagnostics > 0 ? Text(UiText.LibraryWarnings, diagnostics) : Text(UiText.Ready);
 		}
 
-		static string DescribeImport(ImportReport report)
+		string DescribeImport(ImportReport report)
 		{
 			var installed   = report?.Installed?.Length ?? 0;
 			var diagnostics = report?.Diagnostics?.Length ?? 0;
-			return "Imported " + installed + " item(s)" + (diagnostics > 0 ? " · " + diagnostics + " warning(s); see log" : "");
+			return Text(UiText.ImportedItems, installed) + (diagnostics > 0 ? Text(UiText.ImportWarnings, diagnostics) : "");
 		}
 
-		static string DescribeOnlineImport(ImportReport report)
+		string DescribeOnlineImport(ImportReport report)
 		{
 			int ready = report.Installed.Length;
 			int warnings = report.Diagnostics.Length;
-			return "Online import: " + ready + " song(s) ready"
-			       + (warnings > 0 ? " · " + warnings + " warning(s); see log" : "");
+			return Text(UiText.OnlineImportReady, ready)
+			       + (warnings > 0 ? Text(UiText.ImportWarnings, warnings) : "");
 		}
+
+		string Text(UiText key) => UiLocalization.Get(_settings.Language, key);
+
+		string Text(UiText key, params object[] args) => UiLocalization.Format(_settings.Language, key, args);
 
 		string InputStatusText()
 		{
 			if (inputHub == null)
-				return "Input: not configured";
+				return Text(UiText.InputNotConfigured);
 
-			return "Input: " + inputHub.Status + " · contacts " + inputHub.ContactCount;
+			return Text(UiText.InputStatus, inputHub.Status, inputHub.ContactCount);
 		}
 
 		// ------------------------------------------------------------------ placement

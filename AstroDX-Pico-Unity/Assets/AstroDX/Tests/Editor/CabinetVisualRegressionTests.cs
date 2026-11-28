@@ -1,3 +1,4 @@
+using System.Reflection;
 using AstroDX.Runtime.Presentation;
 using NUnit.Framework;
 using UnityEngine;
@@ -29,6 +30,86 @@ namespace AstroDX.EditModeTests
 		{
 			if (_root != null)
 				Object.DestroyImmediate(_root);
+		}
+
+		[Test]
+		public void RightPlayfieldCopiesTheLiveBoardAndCanBeDisabled()
+		{
+			_root = new GameObject("Cabinet mirror fixture");
+			var board = new GameObject("Board").transform;
+			board.SetParent(_root.transform, false);
+			board.SetPositionAndRotation(new Vector3(0.25f, 1f, 2f), Quaternion.Euler(20f, 35f, 0f));
+			board.localScale = Vector3.one * 0.32f;
+			var lane = new GameObject("Lane fixture").AddComponent<SpriteRenderer>();
+			lane.transform.SetParent(board, false);
+			lane.transform.localPosition = new Vector3(0.2f, 0.1f, -0.02f);
+			lane.gameObject.AddComponent<BoxCollider>();
+			lane.color = Color.cyan;
+			var cabinet = CabinetVisual.Create(_root.transform);
+			try
+			{
+				cabinet.Align(board, 0.32f);
+				cabinet.SetRightMirror(true, board);
+				Transform mirror = _root.transform.Find("CabinetRightPlayfield");
+				Assert.That(mirror, Is.Not.Null);
+				var rendererSync = mirror.GetComponent("CabinetRightMirror");
+				var update = rendererSync.GetType().GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic);
+				update.Invoke(rendererSync, null);
+				Vector3 offset = mirror.position - board.position;
+				Assert.That(Vector3.Dot(offset, board.right), Is.GreaterThan(0.6f));
+				var copy = mirror.Find("Lane fixture").GetComponent<SpriteRenderer>();
+				Assert.That(copy.color, Is.EqualTo(Color.cyan));
+				Assert.That(Vector3.Distance(copy.transform.position, lane.transform.position + offset), Is.LessThan(0.001f));
+				Assert.That(mirror.GetComponentsInChildren<Collider>(), Is.Empty);
+
+				lane.enabled = false;
+				update.Invoke(rendererSync, null);
+				Assert.That(copy.enabled, Is.False);
+				cabinet.SetRightMirror(false, board);
+				Assert.That(_root.transform.Find("CabinetRightPlayfield"), Is.Null);
+			}
+			finally
+			{
+				cabinet.Dispose();
+			}
+		}
+
+		[Test]
+		public void CabinetCapsPressIndependentlyAndReturnToRest()
+		{
+			CabinetVisual cabinet = CreateCabinet();
+			try
+			{
+				Transform instance = _root.transform.Find("AstroDXCabinet");
+				var animated = System.Array.Find(instance.GetComponentsInChildren<SkinnedMeshRenderer>(true),
+					renderer => renderer.name == "AnimatedButtons");
+				var importedMeshes = System.Array.ConvertAll(instance.GetComponentsInChildren<MeshFilter>(true),
+					mesh => $"{mesh.name} (readable {mesh.sharedMesh?.isReadable})");
+				Assert.That(animated, Is.Not.Null, "Animated caps are missing from " + string.Join(", ", importedMeshes));
+				Transform caps = animated.transform;
+				Assert.That(caps.childCount, Is.EqualTo(16));
+				for (int lane = 0; lane < 8; lane++)
+				{
+					cabinet.Tick(0.08f, 1UL << lane, playing: true);
+					Assert.That(caps.GetChild(lane).localPosition.sqrMagnitude, Is.GreaterThan(0f));
+					Assert.That(caps.GetChild((lane + 1) % 8).localPosition, Is.EqualTo(Vector3.zero));
+					Assert.That(caps.GetChild(lane + 8).localPosition, Is.EqualTo(Vector3.zero));
+					for (int frame = 0; frame < 35; frame++)
+						cabinet.Tick(0.016f, 0, playing: true);
+					Assert.That(caps.GetChild(lane).localPosition, Is.EqualTo(Vector3.zero));
+				}
+
+				var board = new GameObject("Board").transform;
+				board.SetParent(_root.transform, false);
+				cabinet.SetRightMirror(true, board);
+				cabinet.Tick(0.08f, 1UL << 2, playing: true);
+				Assert.That(caps.GetChild(10).localPosition, Is.EqualTo(caps.GetChild(2).localPosition));
+				Assert.That(caps.GetChild(10).localPosition.sqrMagnitude, Is.GreaterThan(0f));
+			}
+			finally
+			{
+				cabinet.Dispose();
+			}
 		}
 
 		[Test]

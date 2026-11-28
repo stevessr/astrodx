@@ -21,8 +21,11 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _combo;
 		readonly Text _comboMax;
 		readonly Text _status;
-		readonly Button _pauseButton;
+		readonly UiTextBindings _labels = new();
 		int _lastMaxCombo = -1;
+		string _songTitle;
+		string _difficulty;
+		string _level;
 
 		readonly HudModel _model = new();
 
@@ -45,6 +48,10 @@ namespace AstroDX.Runtime.Presentation
 
 			_title = UiBuilder.CreateLabel(Root, "Title", "", 44, TextAnchor.MiddleCenter,
 				new Vector2(1400f, 60f), new Vector2(0f, 400f), UiTheme.TextPrimary);
+			_title.supportRichText = false;
+			_title.resizeTextForBestFit = true;
+			_title.resizeTextMinSize = 26;
+			_title.resizeTextMaxSize = 44;
 
 			_rank = UiBuilder.CreateLabel(Root, "Rank", "D", 62, TextAnchor.MiddleRight,
 				new Vector2(210f, 76f), new Vector2(260f, 320f), UiTheme.Accent);
@@ -64,13 +71,15 @@ namespace AstroDX.Runtime.Presentation
 			_status = UiBuilder.CreateLabel(Root, "Status", "", 30, TextAnchor.MiddleCenter,
 				new Vector2(1500f, 50f), new Vector2(0f, -420f), UiTheme.TextSecondary);
 
-			_pauseButton = UiBuilder.CreateButton(Root, "PauseButton", "❚❚ Pause", new Vector2(240f, 72f),
-				new Vector2(640f, -420f), () => PauseRequested?.Invoke(), 34);
+			var pauseButton = UiBuilder.CreateButton(Root, "PauseButton", string.Empty, new Vector2(240f, 72f),
+				new Vector2(640f, -413f), () => PauseRequested?.Invoke(), 34);
+			_labels.Bind(pauseButton.transform.Find("Label").GetComponent<Text>(), UiText.Pause);
 
 			_model.AchievementChanged += OnAchievementChanged;
 			_model.DxChanged          += () => _dx.text          = _model.DxText.ToString();
 			_model.ComboChanged       += OnComboChanged;
 
+			_labels.ApplyFont(Root);
 			SetVisible(false);
 		}
 
@@ -91,7 +100,7 @@ namespace AstroDX.Runtime.Presentation
 			if (max != _lastMaxCombo)
 			{
 				_lastMaxCombo = max;
-				_comboMax.text = "max " + max;
+				_comboMax.text = _labels.Format(UiText.MaxCombo, max);
 			}
 
 			// Combo emphasis: brighten as it grows (deterministic, no allocation).
@@ -103,8 +112,24 @@ namespace AstroDX.Runtime.Presentation
 		public void Reset(string title, string difficulty, string level)
 		{
 			_lastMaxCombo = -1;
-			_model.Reset(title, difficulty, level);
+			_songTitle = title;
+			_difficulty = difficulty;
+			_level = level;
+			_model.Reset(title, LocalizedDifficulty(), level);
 			_title.text = _model.ScoreTitleText.ToString();
+		}
+
+		string LocalizedDifficulty() => UiLocalization.DifficultyName(_labels.Language, _difficulty);
+
+		public void SetLanguage(int language)
+		{
+			if (!_labels.SetLanguage(Root, language))
+				return;
+
+			string difficulty = LocalizedDifficulty();
+			_title.text = string.IsNullOrEmpty(difficulty) ? _songTitle : $"{_songTitle}  [{difficulty} {_level}]";
+			if (_lastMaxCombo >= 0)
+				_comboMax.text = _labels.Format(UiText.MaxCombo, _lastMaxCombo);
 		}
 
 		public void ApplyScore(in ScoreSnapshot snapshot) => _model.Apply(in snapshot);

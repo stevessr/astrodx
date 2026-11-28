@@ -40,7 +40,7 @@ namespace AstroDX.Runtime.Content
         public string SongsDirectory { get; }
         public string SkinsDirectory { get; }
         public string InboxDirectory { get; }
-        internal string OnlineInbox => Path.Combine(InboxDirectory, "Online");
+        private string OnlineInbox => Path.Combine(InboxDirectory, "Online");
 
         /// <summary>Creates the content layout on demand (idempotent).</summary>
         public void EnsureDirectories()
@@ -229,15 +229,31 @@ namespace AstroDX.Runtime.Content
             return false;
         }
 
-        /// <summary>Processes complete packages published by the browser URI handler.</summary>
+        internal ImportReport DownloadOnlineSong(Guid id)
+        {
+            EnsureDirectories();
+            string existing = FindOnlineSong(OnlineSongSource(id));
+            if (existing != null)
+                return new ImportReport { Installed = new[] { existing } };
+
+            MajdataOnlineDownload.Queue(OnlineInbox, id);
+            return ImportOnlinePackages(new[] { Path.Combine(OnlineInbox, $"majdata-{id:D}.adx") });
+        }
+
+        /// <summary>Processes complete packages published by a local online import handler.</summary>
         public ImportReport ImportOnlineInbox()
         {
             EnsureDirectories();
+            return Directory.Exists(OnlineInbox)
+                ? ImportOnlinePackages(Directory.GetFiles(OnlineInbox, "majdata-*.adx"))
+                : new ImportReport();
+        }
+
+        private ImportReport ImportOnlinePackages(IEnumerable<string> packages)
+        {
             var available = new List<string>();
             var diagnostics = new List<string>();
-            if (!Directory.Exists(OnlineInbox)) return new ImportReport();
-
-            foreach (var package in Directory.GetFiles(OnlineInbox, "majdata-*.adx"))
+            foreach (var package in packages)
             {
                 string source = OnlineSongSource(package);
                 if (source == null) continue;
@@ -270,8 +286,10 @@ namespace AstroDX.Runtime.Content
             const string prefix = "majdata-";
             if (!file.StartsWith(prefix, StringComparison.Ordinal)
                 || !Guid.TryParseExact(file.Substring(prefix.Length), "D", out Guid id)) return null;
-            return "https://majdata.net/song?id=" + id.ToString("D");
+            return OnlineSongSource(id);
         }
+
+        private static string OnlineSongSource(Guid id) => $"https://majdata.net/song?id={id:D}";
 
         private string FindOnlineSong(string source)
         {

@@ -225,6 +225,57 @@ namespace AstroDX.Tests
 			Assert.That(started, Is.EqualTo((0, 1)));
 		}
 
+#if UNITY_ANDROID
+		[Test]
+		public void OnlineCatalogOpensInTheGameAndImportsTheSelectedSong()
+		{
+			var menu = new MenuUi(root.transform, camera);
+			menu.OnlineImportRequested = () => menu.ShowPanel(UiPanel.OnlineCatalog);
+			menu.BackRequested = () => menu.ShowPanel(UiPanel.Library);
+			System.Guid requested = System.Guid.Empty;
+			menu.OnlineSongRequested = id => requested = id;
+			menu.ShowPanel(UiPanel.Library);
+			var panel = menu.Root.Find("OnlineCatalogPanel");
+			UnityEngine.UI.Button Button(Transform parent, string name) => parent.Find(name).GetComponent<UnityEngine.UI.Button>();
+			var events = new GameObject("Online menu input", typeof(EventSystem)).GetComponent<EventSystem>();
+			events.transform.SetParent(root.transform);
+			menu.Root.position = new Vector3(0f, 1.4f, 2f);
+			menu.Root.localScale = Vector3.one * 0.001f;
+			using var router = new MenuTouchRouter(events, camera, new[] { menu.Canvas }, null);
+			void Touch(Transform control)
+			{
+				Canvas.ForceUpdateCanvases();
+				camera.Render();
+				router.Process(1, Vector3.down * 3f, true);
+				router.Process(1, control.position - Vector3.forward * 0.005f, true);
+				router.Process(1, control.position - Vector3.forward * 0.12f, true);
+			}
+
+			Assert.That(panel.gameObject.activeSelf, Is.False);
+			Touch(menu.Root.Find("LibraryPanel/OpenOnlineCatalog"));
+			Assert.That(menu.Current, Is.EqualTo(UiPanel.OnlineCatalog));
+			Assert.That(panel.gameObject.activeInHierarchy, Is.True);
+			Assert.That(menu.Root.Find("LibraryPanel").gameObject.activeSelf, Is.False);
+
+			Transform card = panel.Find("TrackCard");
+			var title = card.Find("TrackTitle").GetComponent<UnityEngine.UI.Text>();
+			var import = Button(card, "DownloadAndImport");
+			Assert.That(title.text, Is.EqualTo("Transcend My Love"));
+			Touch(import.transform);
+			Assert.That(requested, Is.EqualTo(System.Guid.Parse("3c6c9eff-2bc1-491a-a63f-eee8b72ef714")));
+
+			Button(panel, "NextPage").onClick.Invoke();
+			Assert.That(title.text, Is.Not.EqualTo("Transcend My Love"));
+			menu.SetOnlineCatalogStatus("Downloading…", true);
+			Assert.That(import.interactable, Is.False);
+			Assert.That(Button(panel, "Back").interactable, Is.True);
+			menu.SetOnlineCatalogStatus("Failed. Try again.", false);
+			Assert.That(import.interactable, Is.True);
+			Button(panel, "Back").onClick.Invoke();
+			Assert.That(menu.Current, Is.EqualTo(UiPanel.Library));
+		}
+#endif
+
 		[Test]
 		public void ArcadeMenuKeepsDifficultyButtonsSeparateAndDisplaysResultValues()
 		{
@@ -456,6 +507,45 @@ namespace AstroDX.Tests
 
 			Transform cover = menu.Root.Find("LibraryPanel/TrackCard/CoverFrame/TrackCover");
 			Assert.That(cover, Is.Not.Null);
+		}
+
+		[Test]
+		public void LanguageChangesTheActiveMenuAndKeepsSeparateButtonSoundAndMirrorControls()
+		{
+			var menu = new MenuUi(root.transform, camera);
+			menu.ShowPanel(UiPanel.Settings);
+			var settingsPanel = menu.Root.Find("SettingsPanel");
+			var songsTab = settingsPanel.Find("TopTabs/TabSongs/Label").GetComponent<UnityEngine.UI.Text>();
+			string english = songsTab.text;
+			menu.SetLanguage(1);
+			Assert.That(songsTab.text, Is.Not.Empty.And.Not.EqualTo(english));
+			string chinese = songsTab.text;
+			foreach (char character in chinese)
+				Assert.That(songsTab.font.HasCharacter(character), Is.True, $"Chinese glyph {character}");
+			menu.SetLanguage(2);
+			Assert.That(songsTab.text, Is.Not.Empty.And.Not.EqualTo(english).And.Not.EqualTo(chinese));
+			foreach (char character in songsTab.text)
+				Assert.That(songsTab.font.HasCharacter(character), Is.True, $"Japanese glyph {character}");
+			Assert.That(menu.Current, Is.EqualTo(UiPanel.Settings));
+			menu.SetLanguage(0);
+			Assert.That(songsTab.text, Is.EqualTo(english));
+
+			int languageDelta = 0;
+			int mirrorToggles = 0;
+			float keyVolumeDelta = 0f;
+			float judgementVolumeDelta = 0f;
+			menu.LanguageCycle = change => languageDelta += change;
+			menu.MirrorRightToggle = () => mirrorToggles++;
+			menu.ButtonSoundVolumeDelta = change => keyVolumeDelta += change;
+			menu.HitSoundVolumeDelta = change => judgementVolumeDelta += change;
+			void Click(string name) => settingsPanel.Find(name).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Click("LanguagePlus");
+			Click("Button volumeMinus");
+			Click("Mirror right cabinetPlus");
+			Assert.That(languageDelta, Is.EqualTo(1));
+			Assert.That(mirrorToggles, Is.EqualTo(1));
+			Assert.That(keyVolumeDelta, Is.LessThan(0f));
+			Assert.That(judgementVolumeDelta, Is.Zero);
 		}
 
 		[Test]
