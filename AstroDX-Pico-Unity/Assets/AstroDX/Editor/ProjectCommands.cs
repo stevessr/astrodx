@@ -126,6 +126,42 @@ namespace AstroDX.Editor
             }
         }
 
+        [MenuItem("AstroDX/Build Linux Development Player")]
+        public static void BuildLinux()
+        {
+            RequireEditMode();
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneLinux64)
+                throw new BuildFailedException("Open this project with Linux x86_64 as the active build target first.");
+            UserContentBuildGuard.ValidateProjectAssets();
+            CreateOrOpenGameScene();
+            string projectRoot = Directory.GetParent(Application.dataPath).FullName;
+            string output = Path.Combine(projectRoot, "Builds", "Linux", "AstroDX.x86_64");
+            Directory.CreateDirectory(Path.GetDirectoryName(output));
+            var target = NamedBuildTarget.Standalone;
+            var backend = PlayerSettings.GetScriptingBackend(target);
+            using (new DebugContentStage(projectRoot))
+            {
+                try
+                {
+                    PlayerSettings.SetScriptingBackend(target, ScriptingImplementation.Mono2x);
+                    var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                    {
+                        scenes = new[] { ScenePath },
+                        locationPathName = output,
+                        target = BuildTarget.StandaloneLinux64,
+                        options = BuildOptions.Development
+                    });
+                    if (report.summary.result != BuildResult.Succeeded)
+                        throw new BuildFailedException("AstroDX Linux build failed: " + report.summary.result);
+                }
+                finally
+                {
+                    PlayerSettings.SetScriptingBackend(target, backend);
+                }
+            }
+            Debug.Log("AstroDX: Linux development player built at " + output);
+        }
+
         [MenuItem("AstroDX/Validate Debug Bundle Staging")]
         public static void ValidateDebugBundleStaging()
         {

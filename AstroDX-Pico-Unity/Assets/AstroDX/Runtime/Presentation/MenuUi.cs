@@ -112,6 +112,7 @@ namespace AstroDX.Runtime.Presentation
 		public Action LibraryRequested;
 		public Action ImportRequested;
 		public Action RefreshRequested;
+		public Action OnlineImportRequested;
 		public Action SettingsRequested;
 		public Action SkinsRequested;
 		public Action BackRequested;
@@ -266,10 +267,19 @@ namespace AstroDX.Runtime.Presentation
 				() => ChangeSongPage(-1), 40);
 			nextSongPage = Arcade.Button(panel, "NextPage", "›", new Vector2(86f, 50f), new Vector2(-198f, -231f),
 				() => ChangeSongPage(1), 40);
+#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+			Arcade.Paint(Arcade.Button(panel, "OpenOnlineCatalog", "Online Import", new Vector2(198f, 57f),
+				new Vector2(-630f, -306f), () => OnlineImportRequested?.Invoke(), 28), Arcade.Cyan, Arcade.Ink);
+			Arcade.Paint(Arcade.Button(panel, "Import", "Import Files", new Vector2(192f, 57f),
+				new Vector2(-425f, -306f), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
+			Arcade.Button(panel, "Refresh", "Rescan", new Vector2(184f, 57f), new Vector2(-231f, -306f),
+				() => RefreshRequested?.Invoke(), 28);
+#else
 			Arcade.Paint(Arcade.Button(panel, "Import", "Import & Refresh", new Vector2(290f, 57f),
 				new Vector2(-576f, -306f), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
 			Arcade.Button(panel, "Refresh", "Rescan", new Vector2(280f, 57f), new Vector2(-283f, -306f),
 				() => RefreshRequested?.Invoke(), 28);
+#endif
 
 			var card = Arcade.Panel(panel, "TrackCard", Arcade.Paper, new Vector2(808f, 648f), new Vector2(344f, -33f)).rectTransform;
 			Arcade.Panel(card, "TrackHeader", Arcade.Lilac, new Vector2(780f, 285f), new Vector2(0f, 169f));

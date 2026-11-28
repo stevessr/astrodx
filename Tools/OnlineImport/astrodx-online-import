@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Queue a public Majdata chart for the AstroDX Linux player."""
+
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import http.client
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zipfile import ZIP_DEFLATED, ZipFile
+
+
+IMPORT_URL = re.compile(
+    r"astrodx-import://majdata/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+)
+MAJDATA = "https://majdata.net"
+DOWNLOAD_HOSTS = {"majdata.net", "cdn.majdata.net"}
+REDIRECT_CODES = {301, 302, 303, 307, 308}
+MAX_REDIRECTS = 4
+READ_SIZE = 64 * 1024
+MIB = 1024 * 1024
+SOCKET_TIMEOUT = 10
+DOWNLOAD_TIMEOUT = 25
+
+
+class ImportFailure(Exception):
+    pass
+
+
+class ManualRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, status, reason, headers, new_url):
+        return None
+
+
+def download_timeout(signum, frame):
+    raise ImportFailure("download timed out")
+
+
+def download(opener, url, destination, limit):
+    signal.setitimer(signal.ITIMER_REAL, DOWNLOAD_TIMEOUT)
+    try:
+        for redirect in range(MAX_REDIRECTS + 1):
+            parts = urlsplit(url)
+            if parts.scheme != "https" or parts.netloc not in DOWNLOAD_HOSTS:
+                raise ImportFailure("Majdata redirected the download to an unexpected host or scheme")
+            request = Request(url, headers={"User-Agent": "AstroDX-OnlineImport/1.0", "Accept": "*/*"})
+            try:
+                response = opener.open(request, timeout=SOCKET_TIMEOUT)
+            except HTTPError as error:
+                with error:
+                    if error.code not in REDIRECT_CODES:
+                        raise ImportFailure(f"HTTP {error.code}") from error
+                    location = error.headers.get("Location")
+                    if not location or redirect == MAX_REDIRECTS:
+                        raise ImportFailure("invalid Majdata redirect chain") from error
+                    url = urljoin(url, location)
+                    continue
+            with response:
+                if response.status != 200:
+                    raise ImportFailure(f"unexpected HTTP {response.status}")
+                if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                    raise ImportFailure("unexpected HTTP content encoding")
+                length = response.headers.get("Content-Length")
+                expected = int(length) if length is not None else None
+                if expected is not None and not 0 < expected <= limit:
+                    raise ImportFailure(f"invalid download size (maximum {limit // MIB} MiB)")
+                size = 0
+                with destination.open("wb") as target:
+                    while chunk := response.read(min(READ_SIZE, limit - size + 1)):
+                        size += len(chunk)
+                        if size > limit:
+                            raise ImportFailure(f"download exceeds {limit // MIB} MiB")
+                        target.write(chunk)
+                if size == 0 or (expected is not None and size != expected):
+                    raise ImportFailure("download is empty or incomplete")
+            return
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise ImportFailure(str(error)) from error
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def track_name(track):
+    with track.open("rb") as audio:
+        header = audio.read(12)
+    if header.startswith(b"OggS"):
+        return "track.ogg"
+    if header.startswith(b"RIFF") and header[8:12] == b"WAVE":
+        return "track.wav"
+    if header.startswith(b"ID3") or (
+        len(header) >= 4 and header[0] == 0xff and header[1] & 0xe6 == 0xe2
+        and header[1] & 0x18 != 0x08 and header[2] >> 4 != 15 and header[2] & 0x0c != 0x0c
+    ):
+        return "track.mp3"
+    raise ImportFailure("downloaded track is not a supported audio file")
+
+
+def cover_name(cover):
+    with cover.open("rb") as image:
+        header = image.read(8)
+    if header.startswith(b"\xff\xd8\xff"):
+        return "bg.jpg"
+    if header == b"\x89PNG\r\n\x1a\n":
+        return "bg.png"
+    raise ImportFailure("downloaded cover is not JPEG or PNG")
+
+
+def queue_chart(chart_id, inbox):
+    inbox.mkdir(parents=True, exist_ok=True)
+    package = inbox / f"majdata-{chart_id}.adx"
+    if package.is_file():
+        return package
+
+    api = f"{MAJDATA}/api3/api/maichart/{chart_id}"
+    opener = build_opener(ManualRedirect())
+    with tempfile.TemporaryDirectory(prefix=".majdata-", dir=inbox) as directory:
+        scratch = Path(directory)
+        chart = scratch / "chart"
+        audio = scratch / "audio"
+        cover = scratch / "cover"
+        archive_path = scratch / "package.adx"
+        try:
+            download(opener, f"{api}/chart?intent=download", chart, 4 * MIB)
+            chart_bytes = chart.read_bytes().removeprefix(b"\xef\xbb\xbf")
+            if not re.search(rb"(?im)^[ \t]*&inote_[1-7][ \t]*=", chart_bytes):
+                raise ImportFailure("downloaded chart has no maidata difficulty sections")
+        except ImportFailure as error:
+            raise ImportFailure(f"chart: {error}") from error
+        try:
+            download(opener, f"{api}/track", audio, 64 * MIB)
+            audio_name = track_name(audio)
+        except ImportFailure as error:
+            raise ImportFailure(f"track: {error}") from error
+        try:
+            download(opener, f"{api}/image?fullImage=true", cover, 16 * MIB)
+            image_name = cover_name(cover)
+        except ImportFailure as error:
+            image_name = None
+            print(f"AstroDX Online Import: cover skipped ({error})", file=sys.stderr)
+
+        with ZipFile(archive_path, "w", ZIP_DEFLATED) as archive:
+            archive.write(chart, "maidata.txt")
+            archive.write(audio, audio_name)
+            if image_name:
+                archive.write(cover, image_name)
+            archive.writestr("SOURCE.txt", f"{MAJDATA}/song?id={chart_id}\n")
+        # The archive is closed and on the inbox filesystem before its final name appears.
+        try:
+            os.link(archive_path, package)
+        except FileExistsError:
+            if not package.is_file():
+                raise
+    return package
+
+
+def default_inbox():
+    config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not config.is_absolute():
+        config = Path.home() / ".config"
+    return config / "unity3d" / "AstroDX" / "AstroDX PICO" / "AstroDX" / "Inbox" / "Online"
+
+
+def launch_player(player, inbox):
+    with (inbox / ".player-launch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for process in Path("/proc").iterdir():
+            if not process.name.isdecimal():
+                continue
+            try:
+                if (process / "exe").samefile(player):
+                    return
+            except OSError:
+                continue
+        subprocess.Popen([player], cwd=player.parent, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def report_error(message, desktop):
+    text = " ".join(message.split()).strip()[:500]
+    print(f"AstroDX Online Import: {text}", file=sys.stderr)
+    if not desktop:
+        return
+
+    cache = Path(os.environ.get("XDG_CACHE_HOME", ""))
+    if not cache.is_absolute():
+        cache = Path.home() / ".cache"
+    log = cache / "astrodx-online-import" / "errors.log"
+    try:
+        log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with log.open("ab") as history:
+            fcntl.flock(history, fcntl.LOCK_EX)
+            history.seek(0, os.SEEK_END)
+            entry = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {text}\n".encode("utf-8", "replace")
+            if history.tell() + len(entry) > 16 * 1024:
+                history.truncate(0)
+            history.write(entry)
+    except OSError:
+        pass
+
+    try:
+        subprocess.run(["notify-send", "--app-name=AstroDX Online Import", "--", "AstroDX Online Import", text],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--dest", type=Path, default=default_inbox(), help="override the Online inbox directory")
+    parser.add_argument("--player", type=Path, help="launch this Linux player if it is not running")
+    parser.add_argument("url")
+    args = parser.parse_args()
+    match = IMPORT_URL.fullmatch(args.url)
+    if not match:
+        message = "Expected astrodx-import://majdata/<lowercase-uuid>"
+        if args.desktop:
+            report_error(message, True)
+            return 2
+        parser.error(message.lower())
+
+    signal.signal(signal.SIGALRM, download_timeout)
+    try:
+        package = queue_chart(match[1], args.dest)
+    except (ImportFailure, OSError) as error:
+        report_error(f"Failed to import Majdata chart {match[1]} ({error})", args.desktop)
+        return 1
+    print(f"Queued {package}")
+    if args.player:
+        try:
+            launch_player(args.player.resolve(strict=True), args.dest)
+        except OSError as error:
+            report_error(f"Chart queued, but AstroDX could not launch ({error})", args.desktop)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

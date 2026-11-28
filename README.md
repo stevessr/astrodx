@@ -20,6 +20,25 @@ We intended to open-source AstroDX after publishing to the iOS/Android app store
 
 # PICO Unity port status
 
+## Online chart import on Linux
+
+Open [AstroDX Online Import](https://stevessr.github.io/astrodx/online-import/)
+from the Songs menu or in a browser. Choose a community chart, or paste a
+Majdata.Net song link, and click **Import to AstroDX**. The game checks the
+chart and selects it in Songs. If a chart is playing, the import waits until
+you return to the library.
+
+To set up another Linux x86_64 machine, open the project with Linux x86_64 as
+the active Unity build target. Run **AstroDX ▸ Build Linux Development Player**,
+then register the browser link using the installer:
+
+```sh
+./Tools/OnlineImport/install.sh "$PWD/AstroDX-Pico-Unity/Builds/Linux/AstroDX.x86_64"
+```
+
+The importer fetches the chart and media from Majdata.Net when requested.
+The browser may ask before opening the local AstroDX handler the first time.
+
 ## PICO preview downloads
 
 The [PICO menu preview](https://github.com/stevessr/astrodx/releases/tag/pico-menu-preview-v0.1.0)

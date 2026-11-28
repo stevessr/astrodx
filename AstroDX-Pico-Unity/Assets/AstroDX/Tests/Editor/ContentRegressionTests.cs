@@ -83,6 +83,56 @@ namespace AstroDX.Tests
         }
 
         [Test]
+        public void OnlineInboxInstallsOneSongSelectivelyAndDeduplicatesBySource()
+        {
+            const string id = "d5a374a9-2dc0-49a0-ade8-8dbe03972e64";
+            string archive = Archive("majdata-" + id + ".adx", zip =>
+            {
+                AddSong(zip, "", "Online Trial");
+                Add(zip, "SOURCE.txt", Encoding.UTF8.GetBytes("https://majdata.net/song?id=" + id + "\n"));
+            });
+            string online = Path.Combine(storage.InboxDirectory, "Online");
+            Directory.CreateDirectory(online);
+            string queued = Path.Combine(online, Path.GetFileName(archive));
+            File.Copy(archive, queued + ".part");
+            Assert.That(storage.HasOnlinePackages(), Is.False);
+            File.Copy(archive, Path.Combine(storage.InboxDirectory, "manual.adx"));
+            File.Copy(archive, queued);
+            Assert.That(storage.HasOnlinePackages(), Is.True);
+            string installed = Path.Combine("Songs", "Online Trial");
+            ImportReport first = storage.ImportOnlineInbox();
+            Assert.That(first.Installed, Is.EqualTo(new[] { installed }));
+            Assert.That(first.Diagnostics, Is.Empty);
+            Assert.That(File.Exists(queued), Is.False);
+            File.Copy(archive, queued);
+            Assert.That(storage.ImportOnlineInbox().Installed, Is.EqualTo(new[] { installed }));
+            Assert.That(storage.Scan().Songs, Has.Length.EqualTo(1));
+            Assert.That(storage.HasOnlinePackages(), Is.False);
+            Assert.That(File.Exists(Path.Combine(storage.InboxDirectory, "manual.adx")), Is.True);
+        }
+
+        [Test]
+        public void OnlineInboxKeepsAnInvalidChartOutsideTheLibrary()
+        {
+            const string id = "a91283df-ad6c-4a30-8b88-29fdc96a85c8";
+            string archive = Archive("majdata-" + id + ".adx", zip =>
+            {
+                Add(zip, "maidata.txt", Encoding.UTF8.GetBytes("&title=Invalid\n&lv_5=9\n&inote_5=(120){4}[unclosed\nE\n"));
+                Add(zip, "track.wav", wave);
+                Add(zip, "SOURCE.txt", Encoding.UTF8.GetBytes("https://majdata.net/song?id=" + id + "\n"));
+            });
+            string online = Path.Combine(storage.InboxDirectory, "Online");
+            Directory.CreateDirectory(online);
+            File.Copy(archive, Path.Combine(online, Path.GetFileName(archive)));
+            ImportReport report = storage.ImportOnlineInbox();
+            Assert.That(report.Installed, Is.Empty);
+            Assert.That(report.Diagnostics, Has.Length.EqualTo(1));
+            Assert.That(storage.HasOnlinePackages(), Is.False);
+            Assert.That(Directory.GetFiles(Path.Combine(online, "Rejected")), Has.Length.EqualTo(1));
+            Assert.That(storage.Scan().Songs, Is.Empty);
+        }
+
+        [Test]
         public void WrappedCollectionsImportValidSiblingsAndIgnoreArchiveMetadata()
         {
             string package = Archive("Collection.adx.zip", zip =>

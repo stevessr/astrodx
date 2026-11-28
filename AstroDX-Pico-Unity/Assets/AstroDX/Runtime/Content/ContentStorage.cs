@@ -40,6 +40,7 @@ namespace AstroDX.Runtime.Content
         public string SongsDirectory { get; }
         public string SkinsDirectory { get; }
         public string InboxDirectory { get; }
+        private string OnlineInbox => Path.Combine(InboxDirectory, "Online");
 
         /// <summary>Creates the content layout on demand (idempotent).</summary>
         public void EnsureDirectories()
@@ -218,6 +219,105 @@ namespace AstroDX.Runtime.Content
                 Installed = installed.ToArray(),
                 Diagnostics = diagnostics.ToArray()
             };
+        }
+
+        public bool HasOnlinePackages()
+        {
+            if (!Directory.Exists(OnlineInbox)) return false;
+            foreach (var package in Directory.EnumerateFiles(OnlineInbox, "majdata-*.adx"))
+                if (OnlineSongSource(package) != null) return true;
+            return false;
+        }
+
+        /// <summary>Processes complete packages published by the browser URI handler.</summary>
+        public ImportReport ImportOnlineInbox()
+        {
+            EnsureDirectories();
+            var available = new List<string>();
+            var diagnostics = new List<string>();
+            if (!Directory.Exists(OnlineInbox)) return new ImportReport();
+
+            foreach (var package in Directory.GetFiles(OnlineInbox, "majdata-*.adx"))
+            {
+                string source = OnlineSongSource(package);
+                if (source == null) continue;
+                try
+                {
+                    string existing = FindOnlineSong(source);
+                    if (existing != null)
+                        available.Add(existing);
+                    else
+                    {
+                        using var plan = AdxArchive.OpenForInstall(package, Root, SongsDirectory, SkinsDirectory);
+                        var report = plan.Install(Array.Empty<string>(), staged => ValidateOnlineSong(staged, source));
+                        available.AddRange(report.Installed);
+                        diagnostics.AddRange(report.Diagnostics);
+                    }
+                    TryDeletePackage(package, diagnostics);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+                {
+                    diagnostics.Add($"Online package {Path.GetFileName(package)}: {error.Message}");
+                    KeepRejectedOnlinePackage(package, diagnostics);
+                }
+            }
+            return new ImportReport { Installed = available.ToArray(), Diagnostics = diagnostics.ToArray() };
+        }
+
+        private static string OnlineSongSource(string package)
+        {
+            string file = Path.GetFileNameWithoutExtension(package);
+            const string prefix = "majdata-";
+            if (!file.StartsWith(prefix, StringComparison.Ordinal)
+                || !Guid.TryParseExact(file.Substring(prefix.Length), "D", out Guid id)) return null;
+            return "https://majdata.net/song?id=" + id.ToString("D");
+        }
+
+        private string FindOnlineSong(string source)
+        {
+            foreach (var directory in Directory.EnumerateDirectories(SongsDirectory))
+            {
+                if (HasOnlineSource(directory, source))
+                    return Path.Combine("Songs", Path.GetFileName(directory));
+            }
+            return null;
+        }
+
+        private static bool HasOnlineSource(string directory, string source)
+        {
+            var file = new FileInfo(Path.Combine(directory, "SOURCE.txt"));
+            if (!file.Exists || file.Length > 4096) return false;
+            using var lines = file.OpenText();
+            return string.Equals(lines.ReadLine(), source, StringComparison.Ordinal);
+        }
+
+        private static void ValidateOnlineSong(string directory, string source)
+        {
+            if (!HasOnlineSource(directory, source))
+                throw new InvalidDataException("Online song source does not match the download request.");
+            var song = MaidataReader.ReadSong(directory);
+            if (string.IsNullOrEmpty(song.AudioPath) || song.Difficulties.Length == 0)
+                throw new InvalidDataException("Song audio or chart is missing.");
+            foreach (var difficulty in song.Difficulties)
+            {
+                if (MaidataReader.ReadChart(song, difficulty).Notes.Length == 0)
+                    throw new InvalidDataException(difficulty.Name + " has no playable notes.");
+            }
+        }
+
+        private void KeepRejectedOnlinePackage(string package, List<string> diagnostics)
+        {
+            try
+            {
+                string rejected = Path.Combine(OnlineInbox, "Rejected");
+                Directory.CreateDirectory(rejected);
+                string name = Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(package);
+                File.Move(package, Path.Combine(rejected, name));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                diagnostics.Add("Could not keep the rejected online package: " + error.Message);
+            }
         }
 
         private static void TryDeletePackage(string package, List<string> diagnostics)

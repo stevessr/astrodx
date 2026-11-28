@@ -23,6 +23,12 @@ namespace AstroDX.Runtime
 	public sealed class AstroDXApp : MonoBehaviour
 	{
 		const string ContentFolderName = "AstroDX";
+		const string OnlineCatalogUrl = "https://stevessr.github.io/astrodx/online-import/";
+
+		enum ContentOperation { Scan, ImportInbox, ImportOnline }
+#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+		float _nextOnlineInboxCheck;
+#endif
 		const float ContactRadiusMetres = 0.020f;
 
 		[Header("Scene references (assigned by the scene builder; serialized so the saved scene survives)")]
@@ -118,6 +124,9 @@ namespace AstroDX.Runtime
 
 			_settings.Load();
 			QualitySettings.vSyncCount = 0;
+#if UNITY_STANDALONE_LINUX
+			Application.runInBackground = true;
+#endif
 
 			_contentRoot = Path.Combine(Application.persistentDataPath, ContentFolderName);
 			_content     = new ContentStorage(_contentRoot);
@@ -214,7 +223,7 @@ namespace AstroDX.Runtime
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 			StartCoroutine(SeedDebugThenScan());
 #else
-			StartBackground(() => BackgroundScan(import: false));
+			StartBackground(() => BackgroundScan(ContentOperation.Scan));
 #endif
 		}
 
@@ -271,7 +280,7 @@ namespace AstroDX.Runtime
 				}
 			}
 
-			StartBackground(() => BackgroundScan(import: false));
+			StartBackground(() => BackgroundScan(ContentOperation.Scan));
 		}
 
 		/// <summary>
@@ -353,6 +362,7 @@ namespace AstroDX.Runtime
 			_menu.LibraryRequested    = OnLibraryRequested;
 			_menu.ImportRequested     = OnImportRequested;
 			_menu.RefreshRequested    = OnRefreshRequested;
+			_menu.OnlineImportRequested = () => Application.OpenURL(OnlineCatalogUrl);
 			_menu.SettingsRequested   = OnSettingsRequested;
 			_menu.SkinsRequested      = OnSkinsRequested;
 			_menu.BackRequested       = OnBackRequested;
@@ -435,6 +445,9 @@ namespace AstroDX.Runtime
 				return;
 
 			DrainMainThreadQueue();
+#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+			CheckOnlineInbox();
+#endif
 
 			float dt = Mathf.Min(Time.deltaTime, 0.05f);
 			var activeTrackingRoot = sceneCamera.transform.parent != null ? sceneCamera.transform.parent : trackingRoot;
@@ -677,7 +690,7 @@ namespace AstroDX.Runtime
 
 			_contentBusy = true;
 			SetContentStatus("Importing packages from " + _contentRoot + "/Inbox …");
-			StartBackground(() => BackgroundScan(import: true));
+			StartBackground(() => BackgroundScan(ContentOperation.ImportInbox));
 		}
 
 		void OnRefreshRequested()
@@ -687,7 +700,7 @@ namespace AstroDX.Runtime
 
 			_contentBusy = true;
 			SetContentStatus("Rescanning " + _contentRoot + " …");
-			StartBackground(() => BackgroundScan(import: false));
+			StartBackground(() => BackgroundScan(ContentOperation.Scan));
 		}
 
 		void SetContentStatus(string status)
@@ -1031,18 +1044,51 @@ namespace AstroDX.Runtime
 
 		// ------------------------------------------------------------------ content
 
-		void BackgroundScan(bool import)
+#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+		void CheckOnlineInbox()
+		{
+			if (_contentBusy || _phase.Current != AppPhase.Library || Time.unscaledTime < _nextOnlineInboxCheck)
+				return;
+
+			_nextOnlineInboxCheck = Time.unscaledTime + 2f;
+			try
+			{
+				if (!_content.HasOnlinePackages()) return;
+			}
+			catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+			{
+				SetContentStatus("Online import: " + error.Message);
+				return;
+			}
+
+			_contentBusy = true;
+			SetContentStatus("Importing online charts …");
+			StartBackground(() => BackgroundScan(ContentOperation.ImportOnline));
+		}
+#endif
+
+		void BackgroundScan(ContentOperation operation)
 		{
 			try
 			{
 				_content.EnsureDirectories();
-				var report = import ? _content.ImportInbox() : null;
+				var report = operation switch
+				{
+					ContentOperation.ImportInbox => _content.ImportInbox(),
+					ContentOperation.ImportOnline => _content.ImportOnlineInbox(),
+					_ => null
+				};
 				var index = _content.Scan();
 				Post(() =>
 				{
 					_contentBusy = false;
 					_index = index;
-					_scanStatus = import ? DescribeImport(report) : DescribeIndex(index);
+					_scanStatus = operation switch
+					{
+						ContentOperation.ImportInbox => DescribeImport(report),
+						ContentOperation.ImportOnline => DescribeOnlineImport(report),
+						_ => DescribeIndex(index)
+					};
 					foreach (var diagnostic in report?.Diagnostics ?? Array.Empty<string>())
 						Debug.LogWarning("[AstroDX] " + diagnostic);
 					foreach (var diagnostic in index.Diagnostics)
@@ -1052,6 +1098,12 @@ namespace AstroDX.Runtime
 						_scanStatus += " · " + _debugSeedWarning;
 #endif
 					RefreshLibraryText();
+					if (operation == ContentOperation.ImportOnline && report.Installed.Length > 0)
+					{
+						string importedDirectory = Path.Combine(_contentRoot, report.Installed[report.Installed.Length - 1]);
+						int selected = Array.FindIndex(index.Songs, song => song.Directory == importedDirectory);
+						if (selected >= 0) _menu.SelectSong(selected);
+					}
 					RefreshSkinPanel();
 					ApplySavedSkin();
 				});
@@ -1061,7 +1113,7 @@ namespace AstroDX.Runtime
 				Post(() =>
 				{
 					_contentBusy = false;
-					SetContentStatus((import ? "Import failed: " : "Scan failed: ") + e.Message);
+					SetContentStatus((operation == ContentOperation.Scan ? "Scan failed: " : "Import failed: ") + e.Message);
 				});
 			}
 		}
@@ -1116,6 +1168,14 @@ namespace AstroDX.Runtime
 			var installed   = report?.Installed?.Length ?? 0;
 			var diagnostics = report?.Diagnostics?.Length ?? 0;
 			return "Imported " + installed + " item(s)" + (diagnostics > 0 ? " · " + diagnostics + " warning(s); see log" : "");
+		}
+
+		static string DescribeOnlineImport(ImportReport report)
+		{
+			int ready = report.Installed.Length;
+			int warnings = report.Diagnostics.Length;
+			return "Online import: " + ready + " song(s) ready"
+			       + (warnings > 0 ? " · " + warnings + " warning(s); see log" : "");
 		}
 
 		string InputStatusText()

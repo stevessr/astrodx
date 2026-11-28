@@ -98,7 +98,7 @@ namespace AstroDX.Runtime.Content
             }
         }
 
-        public ImportReport Install(IReadOnlyCollection<string> excludedTopLevelSongs)
+        public ImportReport Install(IReadOnlyCollection<string> excludedTopLevelSongs, Action<string> validateOnlineSong = null)
         {
             // Validate the whole archive before deciding which entries to stage.
             var entries = ValidateEntries();
@@ -109,6 +109,13 @@ namespace AstroDX.Runtime.Content
             try
             {
                 var staged = StageAll(layout, entries, excludedTopLevelSongs, diagnostics);
+                if (validateOnlineSong != null)
+                {
+                    if (staged.Count != 1 || staged[0].Kind != StagedKind.Song)
+                        throw new InvalidDataException("An online package must contain one song.");
+                    validateOnlineSong(staged[0].StagedPath);
+                }
+
                 foreach (var item in staged)
                 {
                     var destination = UniqueDestination(item.Kind == StagedKind.Song

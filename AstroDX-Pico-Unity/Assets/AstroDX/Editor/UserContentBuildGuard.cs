@@ -43,10 +43,10 @@ namespace AstroDX.Editor
 
         public void OnPreprocessBuild(BuildReport report)
         {
-            if (report.summary.platform != BuildTarget.Android)
-                throw new BuildFailedException("AstroDX PICO player builds must target Android.");
+            if (report.summary.platform is not (BuildTarget.Android or BuildTarget.StandaloneLinux64))
+                throw new BuildFailedException("AstroDX player builds must target Android or Linux x86_64.");
             ValidateProjectAssets((report.summary.options & BuildOptions.Development) != 0);
-            RequireHandTracking();
+            if (report.summary.platform == BuildTarget.Android) RequireHandTracking();
         }
 
         public void OnPostprocessBuild(BuildReport report)

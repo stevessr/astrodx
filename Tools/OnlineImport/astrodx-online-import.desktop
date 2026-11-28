@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AstroDX Online Import
+Exec=astrodx-online-import --desktop -- %u
+MimeType=x-scheme-handler/astrodx-import;
+NoDisplay=true
+Terminal=false
