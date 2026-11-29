@@ -295,7 +295,9 @@ namespace AstroDX.Pico
 			{
 				try
 				{
-					await PXR_MixedReality.StopSenseDataProvider(PxrSenseDataProviderType.PlaneDetection);
+					// StopSenseDataProvider is synchronous in this SDK (unlike Start), so it is
+					// called for its side effect rather than awaited.
+					PXR_MixedReality.StopSenseDataProvider(PxrSenseDataProviderType.PlaneDetection);
 				}
 				catch (Exception)
 				{
