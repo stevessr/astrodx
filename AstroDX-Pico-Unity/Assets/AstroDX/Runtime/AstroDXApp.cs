@@ -184,6 +184,7 @@ namespace AstroDX.Runtime
 			// UI.
 			var uiParent = new GameObject("AstroDXUiRoot").transform;
 			_menu = new MenuUi(uiParent, sceneCamera);
+			_menu.SetRecords(_records);
 			_menu.SetCoverLoader(_coverLoader);
 			_hud  = new HudUi(uiParent, sceneCamera);
 			_hud.PauseRequested = PauseGame;

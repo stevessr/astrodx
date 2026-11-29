@@ -1163,6 +1163,53 @@ namespace AstroDX.Tests
 		}
 
 
+		[Test]
+		public void SelectedCardShowsTheStoredPersonalBestForThatDifficulty()
+		{
+			string dir = Path.Combine(Path.GetTempPath(), "astrodx-best-" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(dir);
+			try
+			{
+				var diffs = new[] { new DifficultyRecord { Index = 5, Name = "Master", Level = "13" } };
+				var song = new SongRecord { Id = "best", Directory = "/tmp/best-song", Title = "Best song", Artist = "A", Difficulties = diffs };
+
+				var menu = new MenuUi(root.transform, camera);
+				menu.SetLibrary(new ContentIndex { Songs = new[] { song } }, "/tmp", "Ready");
+				menu.ShowPanel(UiPanel.Library);
+				Transform summary = menu.Root.Find("LibraryPanel/TrackCard/SelectedChart");
+				Assert.That(summary, Is.Not.Null);
+				// Nothing stored yet: the card must not invent a record.
+				Assert.That(summary.GetComponent<UnityEngine.UI.Text>().text, Does.Not.Contain("BEST"));
+
+				// Store one for exactly this song directory and difficulty name, then reload it.
+				var scores = new ScoreRecords();
+				scores.Load(dir);
+				var run = new ScoreSnapshot { DxScore = 1000, MaxDxScore = 1000, MaxCombo = 100, TotalNotes = 100 };
+				Assert.That(scores.Submit(song.Directory, diffs[0].Name, in run, 98.75, true, false), Is.True);
+
+				var reloaded = new ScoreRecords();
+				reloaded.Load(dir);
+				menu.SetRecords(reloaded);
+				Assert.That(summary.GetComponent<UnityEngine.UI.Text>().text, Does.Contain("BEST 98.75%"));
+
+				// A record on another chart must not leak into this one.
+				var other = new MenuUi(root.transform, camera);
+				other.SetLibrary(new ContentIndex { Songs = new[] { song } }, "/tmp", "Ready");
+				other.ShowPanel(UiPanel.Library);
+				var empty = new ScoreRecords();
+				empty.Load(Path.Combine(dir, "empty"));
+				other.SetRecords(empty);
+				Assert.That(other.Root.Find("LibraryPanel/TrackCard/SelectedChart").GetComponent<UnityEngine.UI.Text>().text,
+					Does.Not.Contain("BEST"));
+			}
+			finally
+			{
+				if (Directory.Exists(dir))
+					Directory.Delete(dir, recursive: true);
+			}
+		}
+
+
 		static int CountActiveArrows(Transform noteFieldRoot)
 		{
 			int count = 0;

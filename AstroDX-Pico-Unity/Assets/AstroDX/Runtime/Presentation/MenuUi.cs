@@ -78,6 +78,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button _startButton;
 		readonly Text _startSummary;
 		CoverArtLoader _coverLoader;
+		ScoreRecords  _records;
 
 		readonly Text _difficultyTitle;
 		readonly Button[] _difficultyRows = new Button[ListRows];
@@ -262,6 +263,13 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 		public void SetCoverLoader(CoverArtLoader loader) => _coverLoader = loader;
+
+		/// <summary>Personal bests, so the selected chart can show the record standing on it.</summary>
+		public void SetRecords(ScoreRecords records)
+		{
+			_records = records;
+			RefreshSelectedCard();
+		}
 
 		RectTransform BuildLibrary(
 			out Text status,
@@ -626,6 +634,10 @@ namespace AstroDX.Runtime.Presentation
 					? _labels.Format(UiText.ChartName, DifficultyDisplayName(active))
 					: _labels.Format(UiText.ChartAuthor, active.Designer);
 				_startSummary.text = _labels.Format(UiText.SelectedChart, DifficultyDisplayName(active), active.Level);
+				// The chart's stored best, so a player can see the wall to beat before starting it.
+				ScoreRecords.Record best = _records == null ? default : _records.Best(song.Directory, active.Name);
+				if (best.Exists)
+					_startSummary.text += "   ·   BEST " + best.Achievement.ToString("F2") + "%";
 			}
 			else
 			{
