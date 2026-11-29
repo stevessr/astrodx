@@ -9,10 +9,10 @@ using Object = UnityEngine.Object;
 namespace AstroDX.Tests
 {
 	/// <summary>
-	///     The centre coin mechanism, the 360° backdrop and the touch-loader sensitivity are
+	///     The centre coin mechanism, the 360° backdrop and the touch double-tap sensitivity are
 	///     user-visible behaviour: the middle of the cabinet must draw a coin slot, a custom
-	///     background must appear and disappear cleanly, and higher sensitivity must shorten the
-	///     loader revolution.
+	///     background must appear and disappear cleanly, and higher sensitivity must tighten the
+	///     window between the two taps.
 	/// </summary>
 	public sealed class BackgroundAndCoinRegressionTests
 	{
@@ -92,20 +92,21 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
-		public void HigherMenuSensitivityShortensTheLoaderRevolution()
+		public void HigherMenuSensitivityTightensTheDoubleTapWindow()
 		{
 			var settings = new AstroDXSettings { MenuSensitivity = 1f };
-			float normal = settings.MenuSpinSeconds;
+			Assert.That(settings.MenuDoubleTapSeconds, Is.EqualTo(0.50f).Within(0.0001f));
 			settings.MenuSensitivity = 2f;
-			Assert.That(settings.MenuSpinSeconds, Is.LessThan(normal));
+			Assert.That(settings.MenuDoubleTapSeconds, Is.LessThan(0.50f));
 
+			// Lower sensitivity never stretches the gesture past the documented 0.5 s window.
 			settings.MenuSensitivity = 0.5f;
-			Assert.That(settings.MenuSpinSeconds, Is.GreaterThan(normal));
+			Assert.That(settings.MenuDoubleTapSeconds, Is.EqualTo(0.50f).Within(0.0001f));
 
-			// Clamped to the documented range.
+			// Clamped to the documented range: the fastest setting is a 0.2 s window.
 			settings.MenuSensitivity = 99f;
 			Assert.That(settings.MenuSensitivity, Is.EqualTo(99f));
-			Assert.That(settings.MenuSpinSeconds, Is.EqualTo(0.80f / 2.5f).Within(0.0001f));
+			Assert.That(settings.MenuDoubleTapSeconds, Is.EqualTo(0.20f).Within(0.0001f));
 		}
 
 		[Test]

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using AstroDX.Runtime;
 using AstroDX.Runtime.Content;
@@ -477,9 +478,11 @@ namespace AstroDX.Tests
 				Canvas.ForceUpdateCanvases();
 				camera.Render();
 				router.Process(1, Vector3.down * 3f, true);
-				router.Process(1, control.position - Vector3.forward * 0.005f, true);
-				router.Tick(router.SpinSeconds + 0.02f); // one full loader revolution confirms
-				router.Process(1, control.position - Vector3.forward * 0.12f, true);
+				router.Process(1, control.position - Vector3.forward * 0.005f, true); // first tap
+				router.Process(1, control.position - Vector3.forward * 0.12f, true);  // lift
+				router.Tick(0.05f);
+				router.Process(1, control.position - Vector3.forward * 0.005f, true); // second tap confirms
+				router.Process(1, control.position - Vector3.forward * 0.12f, true);  // lift
 			}
 
 			Assert.That(panel.gameObject.activeSelf, Is.False);
@@ -487,6 +490,25 @@ namespace AstroDX.Tests
 			Assert.That(menu.Current, Is.EqualTo(UiPanel.OnlineCatalog));
 			Assert.That(panel.gameObject.activeInHierarchy, Is.True);
 			Assert.That(menu.Root.Find("LibraryPanel").gameObject.activeSelf, Is.False);
+
+			// The search field must sit in its own row: it used to be drawn over the title and the
+			// source tabs, hiding both and swallowing their touches.
+			Rect LocalRect(RectTransform rect)
+			{
+				var corners = new Vector3[4];
+				rect.GetWorldCorners(corners);
+				Vector3 a = panel.InverseTransformPoint(corners[0]);
+				Vector3 b = panel.InverseTransformPoint(corners[2]);
+				return Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
+			}
+			Rect searchBounds = LocalRect((RectTransform)panel.Find("SearchBox"));
+			Rect titleBounds = LocalRect((RectTransform)panel.Find("Title"));
+			Rect sourceBounds = LocalRect((RectTransform)panel.Find("ChartSources"));
+			Rect listBounds = LocalRect((RectTransform)panel.Find("SongListSurface"));
+			Assert.That(searchBounds.Overlaps(titleBounds), Is.False, "the search field covers the page title");
+			Assert.That(searchBounds.Overlaps(sourceBounds), Is.False, "the search field covers the source tabs");
+			Assert.That(searchBounds.Overlaps(listBounds), Is.False, "the search field covers the chart list");
+			Assert.That(searchBounds.yMax, Is.LessThanOrEqualTo(sourceBounds.yMin), "the search field belongs under the source tabs");
 
 			Transform card = panel.Find("TrackCard");
 			var title = card.Find("TrackTitle").GetComponent<UnityEngine.UI.Text>();
@@ -550,15 +572,46 @@ namespace AstroDX.Tests
 			// chunk), so the chunk body carries backslash-escaped quotes. The extractor decodes
 			// the chunk back to plain JSON before cutting the entries object out with a brace scan.
 			string inotePage = FlightChunk("2d:", InoteCatalogBody());
-			
 
-
-			var inote = CommunityChartCatalog.ParseInotePage(inotePage);
+			// Parse with an empty spec table first: a chart without a verified file pair keeps the
+			// browser fallback instead of claiming a download plan it cannot honour.
+			var noSpecs = new Dictionary<string, CommunityChartCatalog.InoteSpec>();
+			var inote = CommunityChartCatalog.ParseInotePage(inotePage, noSpecs);
 			Assert.That(inote.Count, Is.EqualTo(2));
 			Assert.That(inote[0].Title, Is.EqualTo("LOVE & JOY"));
 			Assert.That(inote[0].Artist, Is.EqualTo("Yoko"));
 			Assert.That(inote[0].BrowserUrl, Is.EqualTo("https://adxdls.saop.cc/en/charts/10"));
 			Assert.That(inote[1].BrowserUrl, Is.EqualTo("https://adxdls.saop.cc/en/charts/12061"));
+			Assert.That(inote[0].Plan, Is.EqualTo(AstroDX.Runtime.Content.OnlineCatalog.DownloadPlan.None));
+
+			// specs.json mixes numeric-slug keys with full-id keys. Both shapes must produce a native
+			// INOTE download; otherwise half of the shop silently falls back to the browser.
+			var specs = new Dictionary<string, CommunityChartCatalog.InoteSpec>
+			{
+				["10-love-joy"] = new()
+				{
+					files = new[]
+					{
+						new CommunityChartCatalog.InoteSpecFile { name = "maidata.txt", url = "/adxcs/10-love-joy/maidata.txt" },
+						new CommunityChartCatalog.InoteSpecFile { name = "track.mp3", url = "https://astrodx-charts.saop.cc/0/10-love-joy/track.mp3" }
+					}
+				},
+				["12061"] = new()
+				{
+					files = new[]
+					{
+						new CommunityChartCatalog.InoteSpecFile { name = "maidata.txt", url = "/adxcs/12061/maidata.txt" },
+						new CommunityChartCatalog.InoteSpecFile { name = "track.mp3", url = "https://astrodx-charts.saop.cc/1/12061/track.mp3" }
+					}
+				}
+			};
+			var nativeInote = CommunityChartCatalog.ParseInotePage(inotePage, specs);
+			Assert.That(nativeInote[0].Plan, Is.EqualTo(AstroDX.Runtime.Content.OnlineCatalog.DownloadPlan.MaidataTrack));
+			Assert.That(nativeInote[0].Key, Is.EqualTo("inote:10"));
+			Assert.That(nativeInote[0].DownloadUrl, Is.EqualTo(
+				"https://adxdls.saop.cc/adxcs/10-love-joy/maidata.txt|https://astrodx-charts.saop.cc/0/10-love-joy/track.mp3"));
+			Assert.That(nativeInote[1].Plan, Is.EqualTo(AstroDX.Runtime.Content.OnlineCatalog.DownloadPlan.MaidataTrack));
+			Assert.That(nativeInote[1].Key, Is.EqualTo("inote:12061"));
 
 			const string taloJson = "[{\"title\":\"True Love Song\",\"type\":\"SD\",\"_chartFile\":\"True Love Song\","
 				+ "\"basic_info\":{\"artist\":\"Kai\"}},{\"title\":\"Dup\",\"type\":\"DX\",\"_chartFile\":\"True Love Song\",\"basic_info\":{\"artist\":\"Kai\"}}]";
@@ -639,9 +692,11 @@ namespace AstroDX.Tests
 			{
 				Vector3 center = card.Find(name).position;
 				router.Process(1, Vector3.down * 3f, true);
-				router.Process(1, center - Vector3.forward * 0.005f, true);
-				router.Tick(router.SpinSeconds + 0.02f); // one full loader revolution confirms
-				router.Process(1, center - Vector3.forward * 0.12f, true);
+				router.Process(1, center - Vector3.forward * 0.005f, true); // first tap
+				router.Process(1, center - Vector3.forward * 0.12f, true);  // lift
+				router.Tick(0.05f);
+				router.Process(1, center - Vector3.forward * 0.005f, true); // second tap confirms
+				router.Process(1, center - Vector3.forward * 0.12f, true);  // lift
 			}
 			TouchButton("InlineDiff1");
 			TouchButton("InsertCoin");

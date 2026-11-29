@@ -9,11 +9,13 @@ namespace AstroDX.Runtime.Presentation
 	///     Worldspace UGUI interaction for both direct-touch points (fingertips) and controller aim rays
 	///     with focus indicators.
 	///     <para>
-	///     Direct touch (<see cref="Process"/>): a tracked fingertip presses a control when it comes
-	///     within <see cref="PressDepthMetres"/> of a canvas plane inside the plane's rect, and releases
+	///     Direct touch (<see cref="Process"/>): a tracked fingertip touches a control when it comes
+	///     within <see cref="PressDepthMetres"/> of a canvas plane inside the plane's rect, and lifts
 	///     when it moves further than <see cref="ReleaseDepthMetres"/> away or its owner stops being
-	///     tracked. Confirmation uses the spin loader (<see cref="SpinToClick"/>) except for controls
-	///     marked <see cref="MenuInstantClick"/>.
+	///     tracked. A touch click is confirmed by two contacts on the same control inside
+	///     <see cref="DoubleTapSeconds"/> - the same finger twice, or two fingers once each - so a
+	///     fingertip can never fire a button by merely resting on it. Controls marked
+	///     <see cref="MenuInstantClick"/> (pause) act on the first contact.
 	///     </para>
 	///     <para>
 	///     Controller ray (<see cref="ProcessRay"/>): a tracked controller ray intersects the nearest
@@ -25,21 +27,36 @@ namespace AstroDX.Runtime.Presentation
 	/// </summary>
 	public sealed class MenuTouchRouter : IDisposable
 	{
-		public const int TouchPointCount = 24;
+		/// <summary>Twelve hand joints per hand (0..23) plus the two controller bodies (24/25).</summary>
+		public const int TouchPointCount = 26;
 		public const int RayPointCount = 2;
 
-		/// <summary>Time for the touch loader to complete one revolution at sensitivity 1.</summary>
-		public const float DefaultSpinSeconds = 0.80f;
+		/// <summary>Default time between the two contact events that confirm a touch click.</summary>
+		public const float DefaultDoubleTapSeconds = 0.50f;
 
 		/// <summary>
-		///     Touch confirmation is a rotating loader: holding a fingertip on a control completes one
-		///     revolution and then clicks it. Controls marked <see cref="MenuInstantClick"/> (pause)
-		///     act on contact instead.
+		///     Touch confirmation is a double tap: two fingertip contacts on the same control within
+		///     <see cref="DoubleTapSeconds"/>.
+		///     <para>
+		///     Both contacts may come from one finger (touch, lift, touch again) or from two fingers
+		///     touching the control at nearly the same time. A single held fingertip never clicks, so a
+		///     hand resting on the panel cannot fire a control. Controls marked
+		///     <see cref="MenuInstantClick"/> (pause) act on contact instead.
+		///     </para>
 		/// </summary>
-		public bool SpinToClick { get; set; } = true;
+		public bool DoubleTapToClick { get; set; } = true;
 
-		/// <summary>Seconds for one full loader revolution; lower is more sensitive.</summary>
-		public float SpinSeconds { get; set; } = DefaultSpinSeconds;
+		float _doubleTapSeconds = DefaultDoubleTapSeconds;
+
+		/// <summary>
+		///     Maximum seconds between the first and the second contact. The default 0.5 s matches the
+		///     gesture players are told to use; values below 0.05 s are ignored.
+		/// </summary>
+		public float DoubleTapSeconds
+		{
+			get => _doubleTapSeconds;
+			set => _doubleTapSeconds = Mathf.Max(0.05f, value);
+		}
 
 		/// <summary>Optional feedback hook: (pointId, isInstant).</summary>
 		public Action<int, bool> TouchClickFeedback;
@@ -61,13 +78,20 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Extra in-plane slack (metres) so edge controls are not harder to touch.</summary>
 		const float EdgeMarginMetres = 0.02f;
 
+		const int TapPulseCount = TouchPointCount;
+		const float ConfirmPulseSeconds = 0.16f;
+
 		readonly Camera camera;
 		readonly EventSystem eventSystem;
 		readonly Canvas[] canvases;
 		readonly TouchState[] points = new TouchState[TouchPointCount];
 		readonly RayState[] rays = new RayState[RayPointCount];
+		readonly TapPulse[] pulses = new TapPulse[TapPulseCount];
 		readonly Material rayMaterial;
 		Transform playBoard;
+		Transform tapFeedbackRoot;
+		int nextPulse;
+		float now;
 
 		/// <summary>Optional UI feedback hook: (rayId, isClick).</summary>
 		public Action<int, bool> RayFeedback;
@@ -96,13 +120,36 @@ namespace AstroDX.Runtime.Presentation
 			/// <summary>True while a press past the drag threshold is streaming drag events.</summary>
 			public bool Dragging;
 
-			// Spin-to-confirm state (direct touch only).
-			public GameObject ChargeTarget;
-			public float Charge;
+			/// <summary>True while this point is in the panel's press band (direct touch only).</summary>
+			public bool Contact;
+
+			/// <summary>Control the first tap of an unfinished double tap landed on.</summary>
+			public GameObject TapTarget;
+
+			/// <summary>Router time (<see cref="now"/>) of that first tap.</summary>
+			public float TapAt;
+
+			/// <summary>The amber ring shown while this point waits for its second tap.</summary>
+			public TapPulse PendingPulse;
+
+			/// <summary>Set after this contact has already clicked, so it can never click twice.</summary>
 			public bool Latched;
+
 			public Vector3 LastPoint;
 			public bool HasLastPoint;
-			public SpriteRenderer SpinRing;
+		}
+
+		/// <summary>A short-lived ring drawn at the fingertip to confirm a double-tap contact.</summary>
+		sealed class TapPulse
+		{
+			public GameObject Go;
+			public SpriteRenderer Renderer;
+			public float Started;
+			public float Duration;
+			public float StartScale;
+			public float EndScale;
+			public Color Color;
+			public bool Active;
 		}
 
 		sealed class TouchState : PointerState
@@ -130,7 +177,10 @@ namespace AstroDX.Runtime.Presentation
 			HookBeforeRender();
 
 			if (visualParent != null)
+			{
 				rayMaterial = CreateRayMaterial();
+				BuildTapFeedback(visualParent);
+			}
 
 			for (int i = 0; i < points.Length; i++)
 			{
@@ -184,18 +234,48 @@ namespace AstroDX.Runtime.Presentation
 			state.Dot.sortingOrder = 1001;
 			state.Dot.transform.localScale = Vector3.one * 0.014f;
 
-			var spinGo = new GameObject("SpinLoader");
-			spinGo.transform.SetParent(state.Visual.transform, false);
-			state.SpinRing = spinGo.AddComponent<SpriteRenderer>();
-			state.SpinRing.sprite = ProceduralArt.Get(ProceduralArt.Shape.SpinArc);
-			if (rayMaterial != null)
-				state.SpinRing.sharedMaterial = rayMaterial;
-			state.SpinRing.sortingOrder = 1003;
-			state.SpinRing.transform.localScale = Vector3.one * 0.040f;
-			state.SpinRing.enabled = false;
-
 			state.Visual.SetActive(false);
 		}
+
+		/// <summary>
+		///     Builds the pooled fingertip rings shown by a double-tap gesture. The pool is shared by every
+		///     touch point, so two fingertips and fast repeats never allocate a GameObject at runtime.
+		/// </summary>
+		void BuildTapFeedback(Transform visualParent)
+		{
+			var root = new GameObject("MenuTapFeedback");
+			root.transform.SetParent(visualParent, false);
+			tapFeedbackRoot = root.transform;
+
+			for (int i = 0; i < pulses.Length; i++)
+			{
+				var pulseGo = new GameObject("Pulse" + i);
+				pulseGo.transform.SetParent(tapFeedbackRoot, false);
+				var renderer = pulseGo.AddComponent<SpriteRenderer>();
+				renderer.sprite = ProceduralArt.Get(ProceduralArt.Shape.RingThin);
+				if (rayMaterial != null)
+					renderer.sharedMaterial = rayMaterial;
+				renderer.sortingOrder = 1004;
+				renderer.enabled = false;
+				pulseGo.SetActive(false);
+				pulses[i] = new TapPulse { Go = pulseGo, Renderer = renderer };
+			}
+		}
+
+		/// <summary>Test hook: number of currently visible tap-confirmation rings.</summary>
+		internal int ActiveTapPulseCount
+		{
+			get
+			{
+				int count = 0;
+				for (int i = 0; i < pulses.Length; i++)
+					if (pulses[i] != null && pulses[i].Active) count++;
+				return count;
+			}
+		}
+
+		/// <summary>Test hook: confirmation roots created under the visual parent.</summary>
+		internal Transform TapFeedbackRoot => tapFeedbackRoot;
 
 		void BuildRayVisual(RayState state, Transform visualParent, int index)
 		{
@@ -287,6 +367,12 @@ namespace AstroDX.Runtime.Presentation
 			bool dragging = state.Dragging;
 			if (dragging) contact = inPlane && depth <= ReleaseDepthMetres;
 
+			// A double tap counts contacts, not held time: the first touch arms the control and only a
+			// second touch that starts after the finger lifted can confirm it. A resting finger therefore
+			// never clicks, however long it stays in the band.
+			bool pressed = contact && !state.Contact;
+			state.Contact = contact;
+
 			GameObject clickTarget = target != null ? ExecuteEvents.GetEventHandler<IPointerClickHandler>(target) : null;
 			// Drag-only controls (the pause layout editor) have no click handler on the page; treat
 			// the drag handler as the interaction target so presses and drags reach them.
@@ -296,7 +382,7 @@ namespace AstroDX.Runtime.Presentation
 
 			if (!contact)
 			{
-				ResetSpin(state);
+				state.Latched = false;
 				// Pushing completely past the back of the panel cancels without clicking and disarms
 				// until the finger returns to the front side or leaves the panel rect.
 				if (!inPlane || playerSide)
@@ -312,11 +398,9 @@ namespace AstroDX.Runtime.Presentation
 			}
 			else if (selectable && MenuInstantClick.IsInstant(clickTarget) && !Draggable(clickTarget))
 			{
-				// Pause-style controls answer on contact: no loader, no release requirement. The latch
-				// keeps one touch to one click; it clears when the finger leaves the control. A draggable
-				// control (the layout editor's pause preview) is dragged instead and pauses on release.
-				state.ChargeTarget = null;
-				state.Charge = 0f;
+				// Pause-style controls answer on contact: no double tap, no release requirement. The
+				// latch keeps one touch to one click; it clears when the finger leaves the control. A
+				// draggable control (the layout editor's pause preview) is dragged instead.
 				if (!state.Latched)
 				{
 					state.Latched = true;
@@ -324,27 +408,42 @@ namespace AstroDX.Runtime.Presentation
 					TouchClickFeedback?.Invoke(pointId, true);
 				}
 			}
-			else if (selectable && SpinToClick)
+			else if (selectable && Draggable(touchTarget))
 			{
+				// Drag-capable controls (the pause layout editor, the search field) press like desktop
+				// pointers so contact-dragging and keyboard focus work without waiting for a second tap.
 				state.Armed = true;
-				if (state.ChargeTarget != clickTarget)
-				{
-					state.ChargeTarget = clickTarget;
-					state.Charge = 0f;
-					state.Latched = false;
-				}
-				// Drag-capable controls press like desktop pointers so contact-dragging works; the spin
-				// loader still completes a click for a resting finger.
-				if (Draggable(touchTarget) && !state.Held && playerSide)
+				if (!state.Held && playerSide)
 					BeginPress(state, target, touchTarget, in result);
 			}
-			else if (!state.Held && state.Armed && playerSide && selectable)
+			else if (selectable && DoubleTapToClick)
 			{
-				BeginPress(state, target, clickTarget, in result);
+				state.Armed = true;
+				if (pressed)
+				{
+					Vector3 point = FeedbackPoint(worldPoint, hit, in result);
+					if (TryConfirmDoubleTap(state, pointId, clickTarget, point))
+						TouchClickFeedback?.Invoke(pointId, false);
+					else
+					{
+						state.TapTarget = clickTarget;
+						state.TapAt = now;
+						state.PendingPulse = ShowTapPulse(point, confirm: false);
+					}
+				}
+			}
+			else if (selectable && !DoubleTapToClick)
+			{
+				// A single-tap menu (desktop-style release click) still works when the double tap is off.
+				state.Armed = true;
+				if (!state.Held && playerSide)
+					BeginPress(state, target, clickTarget, in result);
 			}
 			else
 			{
-				ResetSpin(state);
+				// Contact without a selectable control (a gap, a disabled button or a hidden panel)
+				// must not fire later; the latch stays until the finger actually lifts.
+				state.Armed = false;
 			}
 
 			UpdateDrag(state);
@@ -490,7 +589,7 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>
 		///     Streams drag events to the pressed control once the pointer moves past the drag threshold
 		///     while held. Touch points only get here for controls that implement IDragHandler, so
-		///     spin-to-confirm buttons are untouched; controller rays press everything, as before.
+		///     double-tap buttons are untouched; controller rays press everything, as before.
 		/// </summary>
 		void UpdateDrag(PointerState state)
 		{
@@ -780,44 +879,184 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 		/// <summary>
-		///     Advances the spin-to-confirm loaders. Called once per frame by the application with the
-		///     frame delta; a fingertip that stays on a control completes one revolution and clicks it.
+		///     Advances router time, which drives the double-tap window and the fingertip pulse rings.
+		///     Called once per frame by the application with the frame delta.
 		/// </summary>
 		public void Tick(float deltaTime)
 		{
-			if (deltaTime <= 0f)
-				return;
+			if (deltaTime > 0f)
+				now += deltaTime;
 
-			float step = deltaTime / Mathf.Max(0.08f, SpinSeconds);
+			ExpireTapCandidates();
+			UpdateTapPulses();
+		}
+
+		void ExpireTapCandidates()
+		{
 			for (int i = 0; i < points.Length; i++)
 			{
 				TouchState state = points[i];
-				if (state.ChargeTarget != null && !state.Latched)
+				if (state.TapTarget != null && now - state.TapAt > DoubleTapSeconds)
 				{
-					state.Charge += step;
-					if (state.Charge >= 1f)
-					{
-						GameObject target = state.ChargeTarget;
-						state.Charge = 0f;
-						state.ChargeTarget = null;
-						state.Latched = true;
-						ClickNow(state, target);
-						TouchClickFeedback?.Invoke(i, false);
-					}
+					state.TapTarget = null;
+					state.TapAt = 0f;
+					HideTapPulse(state.PendingPulse);
+					state.PendingPulse = null;
 				}
-
-				UpdateSpinVisual(state);
 			}
 		}
 
-		static void ResetSpin(PointerState state)
+		/// <summary>
+		///     Confirms a double tap when a new contact lands on <paramref name="clickTarget"/> and an
+		///     earlier contact on that same control is still inside the window. The earlier contact can
+		///     belong to this same finger (its first tap lifted) or to another fingertip (two fingers
+		///     poking the same control). Returns false when this contact is the first tap.
+		/// </summary>
+		bool TryConfirmDoubleTap(TouchState state, int pointId, GameObject clickTarget, Vector3 point)
 		{
-			state.ChargeTarget = null;
-			state.Charge = 0f;
-			state.Latched = false;
+			if (!DoubleTapToClick || clickTarget == null)
+				return false;
+
+			for (int i = 0; i < points.Length; i++)
+			{
+				TouchState candidate = points[i];
+				if (candidate.TapTarget != clickTarget)
+					continue;
+				float age = now - candidate.TapAt;
+				if (age < 0f || age > DoubleTapSeconds)
+					continue;
+
+				// Two different points may confirm each other only when both are deliberate touch
+				// points (fingertips or controller bodies). The broad hand-contact source also emits
+				// palm, wrist and finger-root joints; letting those pair with a fingertip would turn a
+				// single palm touch into an instant double tap.
+				if (i != pointId && (!IsTapCapablePoint(i) || !IsTapCapablePoint(pointId)))
+					continue;
+
+				ClearTapCandidates(clickTarget);
+				state.Latched = true;
+				ClickNow(state, clickTarget);
+				ShowTapPulse(point, confirm: true);
+				return true;
+			}
+
+			return false;
 		}
 
-		/// <summary>Fires a click without the press/release pair (spin completion and instant controls).</summary>
+		/// <summary>
+		///     Menu ids that represent an intentional touch point: the five fingertips of each hand
+		///     (0..4 and 12..16) and the two controller bodies (24/25).
+		/// </summary>
+		static bool IsTapCapablePoint(int pointId) =>
+			pointId < 5 || (pointId >= 12 && pointId < 17) || pointId == 24 || pointId == 25;
+
+		void ClearTapCandidates(GameObject clickTarget)
+		{
+			for (int i = 0; i < points.Length; i++)
+			{
+				TouchState state = points[i];
+				if (state.TapTarget != clickTarget)
+					continue;
+				state.TapTarget = null;
+				state.TapAt = 0f;
+				HideTapPulse(state.PendingPulse);
+				state.PendingPulse = null;
+			}
+		}
+
+		Vector3 FeedbackPoint(Vector3 worldPoint, bool hit, in RaycastResult result)
+		{
+			Vector3 point = hit && Finite(result.worldPosition) ? result.worldPosition : worldPoint;
+			return point - camera.transform.forward * 0.006f;
+		}
+
+		/// <summary>
+		///     Shows one pooled fingertip ring: a thin amber ring while the first tap waits for its
+		///     partner, and a brighter cyan burst when the second tap confirms. Reusing the pool keeps the
+		///     gesture free of per-frame allocations.
+		/// </summary>
+		TapPulse ShowTapPulse(Vector3 position, bool confirm)
+		{
+			if (tapFeedbackRoot == null)
+				return null;
+
+			TapPulse pulse = null;
+			for (int i = 0; i < pulses.Length; i++)
+			{
+				if (pulses[i].Active)
+					continue;
+				pulse = pulses[i];
+				break;
+			}
+
+			if (pulse == null)
+			{
+				pulse = pulses[nextPulse];
+				nextPulse = (nextPulse + 1) % pulses.Length;
+				// The recycled slot may still be the pending ring of another fingertip; drop that
+				// owner so it cannot hide the slot once it is reused for a different tap.
+				for (int i = 0; i < points.Length; i++)
+					if (points[i].PendingPulse == pulse)
+						points[i].PendingPulse = null;
+			}
+
+			pulse.Active = true;
+			pulse.Go.SetActive(true);
+			pulse.Renderer.enabled = true;
+			pulse.Renderer.sprite = ProceduralArt.Get(confirm ? ProceduralArt.Shape.Ring : ProceduralArt.Shape.RingThin);
+			pulse.Renderer.sortingOrder = confirm ? 1006 : 1004;
+			pulse.Started = now;
+			pulse.Duration = confirm ? ConfirmPulseSeconds : Mathf.Max(0.12f, DoubleTapSeconds);
+			pulse.StartScale = confirm ? 0.014f : 0.010f;
+			pulse.EndScale = confirm ? 0.050f : 0.038f;
+			pulse.Color = confirm ? new Color(0.35f, 0.95f, 1f, 1f) : new Color(1f, 0.82f, 0.28f, 1f);
+			pulse.Go.transform.SetPositionAndRotation(position, camera.transform.rotation);
+			ApplyTapPulse(pulse, 0f);
+			return pulse;
+		}
+
+		void HideTapPulse(TapPulse pulse)
+		{
+			if (pulse == null)
+				return;
+			pulse.Active = false;
+			pulse.Renderer.enabled = false;
+			pulse.Go.SetActive(false);
+		}
+
+		void UpdateTapPulses()
+		{
+			for (int i = 0; i < pulses.Length; i++)
+			{
+				TapPulse pulse = pulses[i];
+				if (pulse == null || !pulse.Active)
+					continue;
+
+				float t = pulse.Duration > 0f ? (now - pulse.Started) / pulse.Duration : 1f;
+				if (t >= 1f)
+				{
+					pulse.Active = false;
+					pulse.Renderer.enabled = false;
+					pulse.Go.SetActive(false);
+					continue;
+				}
+
+				ApplyTapPulse(pulse, t);
+			}
+		}
+
+		void ApplyTapPulse(TapPulse pulse, float t)
+		{
+			t = Mathf.Clamp01(t);
+			float ease = 1f - Mathf.Pow(1f - t, 3f);
+			float scale = Mathf.Lerp(pulse.StartScale, pulse.EndScale, ease);
+			float alpha = Mathf.Pow(1f - t, 1.6f) * 0.95f;
+			pulse.Renderer.color = new Color(pulse.Color.r, pulse.Color.g, pulse.Color.b, alpha);
+			pulse.Go.transform.localScale = Vector3.one * scale;
+			pulse.Go.transform.rotation = camera.transform.rotation;
+		}
+
+		/// <summary>Fires a click without the press/release pair (instant controls and double taps).</summary>
 		static void ClickNow(PointerState state, GameObject target)
 		{
 			if (target == null || !CanSelect(target))
@@ -827,21 +1066,6 @@ namespace AstroDX.Runtime.Presentation
 			data.eligibleForClick = true;
 			ExecuteEvents.Execute(target, data, ExecuteEvents.pointerClickHandler);
 			data.eligibleForClick = false;
-		}
-
-		static void UpdateSpinVisual(PointerState state)
-		{
-			if (state.SpinRing == null)
-				return;
-
-			bool charging = state.ChargeTarget != null && state.Charge > 0.0001f;
-			state.SpinRing.enabled = charging;
-			if (!charging)
-				return;
-
-			state.SpinRing.transform.position = state.LastPoint;
-			state.SpinRing.transform.rotation = Quaternion.Euler(0f, 0f, -state.Charge * 360f);
-			state.SpinRing.color = new Color(1f, 0.88f, 0.35f, 0.95f);
 		}
 
 		void DrawTouch(TouchState state, Vector3 worldPoint, bool inPlane, bool hit, RaycastResult result, float depth,
@@ -862,15 +1086,16 @@ namespace AstroDX.Runtime.Presentation
 			if (!visible)
 				return;
 
-			Color color = state.ChargeTarget != null
-				? new Color(1f, 0.88f, 0.35f, 1f)
+			bool waitingForSecondTap = state.Contact && state.TapTarget != null &&
+				now - state.TapAt <= DoubleTapSeconds;
+			Color color = waitingForSecondTap
+				? new Color(1f, 0.82f, 0.28f, 1f)
 				: state.Held ? new Color(1f, 0.8f, 0.25f, 1f)
 				: selectable ? new Color(0.35f, 0.95f, 1f, 0.95f) : new Color(0.8f, 0.85f, 1f, 0.6f);
 			state.Dot.color = color;
 			state.Dot.enabled = hit || inPlane;
 			state.Dot.transform.position = state.LastPoint;
 			state.Dot.transform.rotation = camera.transform.rotation;
-			UpdateSpinVisual(state);
 		}
 
 		static void DrawRay(
@@ -946,17 +1171,22 @@ namespace AstroDX.Runtime.Presentation
 			}
 		}
 
-		static void Cancel(PointerState state)
+		void Cancel(PointerState state)
 		{
 			ReleaseWithoutClick(state);
-			ResetSpin(state);
+			// Tracking loss or a hidden panel ends the gesture: a half-finished double tap must not be
+			// completed by a hand that reappears later. A normal lift keeps the candidate alive.
+			state.Contact = false;
+			state.TapTarget = null;
+			state.TapAt = 0f;
+			state.Latched = false;
+			HideTapPulse(state.PendingPulse);
+			state.PendingPulse = null;
 			// Tracking loss or panel disable ends a drag without events: the marker keeps the last
 			// dragged position, and the next press starts a fresh one.
 			state.Dragging = false;
 			state.Event.dragging = false;
 			state.Event.pointerDrag = null;
-			if (state.SpinRing != null)
-				state.SpinRing.enabled = false;
 			if (state.Hover != null)
 				ExecuteEvents.ExecuteHierarchy(state.Hover, state.Event, ExecuteEvents.pointerExitHandler);
 			state.Hover = null;
@@ -1017,6 +1247,8 @@ namespace AstroDX.Runtime.Presentation
 			for (int i = 0; i < rays.Length; i++)
 				if (rays[i].Visual != null)
 					DestroyObject(rays[i].Visual);
+			if (tapFeedbackRoot != null)
+				DestroyObject(tapFeedbackRoot.gameObject);
 			if (rayMaterial != null)
 				DestroyObject(rayMaterial);
 		}

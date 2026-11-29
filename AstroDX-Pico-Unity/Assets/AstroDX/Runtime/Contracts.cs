@@ -187,7 +187,8 @@ namespace AstroDX.Runtime
     /// </summary>
     public struct MenuTouchSample
     {
-        public int Id; // left fingertips 0..4, right fingertips 5..9, left/right controller 10/11.
+        // Hand joints: 0..11 left, 12..23 right. Controller bodies: 24 left, 25 right.
+        public int Id;
         public Vector3 WorldPoint;
         public bool Tracked;
     }

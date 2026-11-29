@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using AstroDX.Runtime;
 using UnityEngine;
 
@@ -286,16 +287,42 @@ namespace AstroDX.Runtime.Content
             return new ImportReport { Installed = available.ToArray(), Diagnostics = diagnostics.ToArray() };
         }
 
-        private static string OnlineSongSource(string package)
+        internal static string OnlineSongSource(string package)
         {
             string file = Path.GetFileNameWithoutExtension(package);
             const string prefix = "majdata-";
             if (file.StartsWith(prefix, StringComparison.Ordinal) &&
                 Guid.TryParseExact(file.Substring(prefix.Length), "D", out Guid id))
                 return OnlineSongSource(id);
-            // Community packages carry their key in the archive's SOURCE.txt; the validator compares
-            // that marker against the requested entry, so the package name alone is not enough here.
-            return file.StartsWith("community-", StringComparison.Ordinal) ? CommunitySourcePrefix + file["community-".Length..] : null;
+            if (!file.StartsWith("community-", StringComparison.Ordinal))
+                return null;
+
+            // Community packages carry their key in the archive's SOURCE.txt. The package name is a
+            // filesystem-safe form (':' becomes '_'), so rebuilding the key from it would fail the
+            // validator and reject every native shop import; read the marker the downloader wrote.
+            try
+            {
+                using var archive = ZipFile.OpenRead(package);
+                var marker = archive.GetEntry("SOURCE.txt");
+                if (marker != null)
+                {
+                    using var reader = new StreamReader(marker.Open());
+                    var buffer = new char[512];
+                    int read = reader.Read(buffer, 0, buffer.Length);
+                    string line = new string(buffer, 0, read).Split('\n')[0].TrimEnd('\r');
+                    if (line.StartsWith(CommunitySourcePrefix, StringComparison.Ordinal) &&
+                        line.Length > CommunitySourcePrefix.Length)
+                        return line;
+                }
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException
+                                              or UnauthorizedAccessException)
+            {
+                // An unreadable archive still gets its filename-derived key so the importer reports
+                // the real archive error instead of silently skipping the file forever.
+            }
+
+            return CommunitySourcePrefix + file["community-".Length..];
         }
 
         /// <summary>Source marker prefix used by CommunityChartDownload packages.</summary>

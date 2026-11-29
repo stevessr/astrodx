@@ -3,8 +3,8 @@ using UnityEngine;
 namespace AstroDX.Runtime.Presentation
 {
 	/// <summary>
-	///     Marks a world-space menu control that answers on contact instead of the spin-to-confirm
-	///     loader. Used by the gameplay pause button so a fingertip touching it pauses immediately.
+	///     Marks a world-space menu control that answers on contact instead of the double-tap
+	///     confirmation. Used by the gameplay pause button so a fingertip touching it pauses immediately.
 	/// </summary>
 	public sealed class MenuInstantClick : MonoBehaviour
 	{

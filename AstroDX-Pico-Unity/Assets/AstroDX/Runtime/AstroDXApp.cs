@@ -70,7 +70,6 @@ namespace AstroDX.Runtime
 		MenuTouchRouter    _menuTouch;
 		XrJoystickLocomotion _locomotion;
 		CabinetGrabController _cabinetGrab;
-		CabinetHandleRig _handleRig;
 		XrControllerTouchSource _controllerSource;
 		CabinetVisual      _cabinet;
 		EventSystem        _eventSystem;
@@ -207,10 +206,10 @@ namespace AstroDX.Runtime
 				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
 				if (!_settings.HapticsEnabled)
 					return;
-				if (pointId >= 5 && pointId <= 9)
-					XrHaptics.Pulse(XRNode.RightHand, isInstant ? 0.20f : 0.30f, isInstant ? 0.010f : 0.018f);
-				else
-					XrHaptics.Pulse(XRNode.LeftHand, isInstant ? 0.20f : 0.30f, isInstant ? 0.010f : 0.018f);
+				// Menu ids: 0..11 left hand, 12..23 right hand, 24 left controller, 25 right controller.
+				bool right = (pointId >= 12 && pointId <= 23) || pointId == 25;
+				XrHaptics.Pulse(right ? XRNode.RightHand : XRNode.LeftHand,
+					isInstant ? 0.20f : 0.30f, isInstant ? 0.010f : 0.018f);
 			};
 			ApplyMenuSensitivity();
 			_locomotion = new XrJoystickLocomotion { SnapTurnEnabled = _settings.SnapTurnEnabled };
@@ -229,10 +228,6 @@ namespace AstroDX.Runtime
 				_cabinet.ApplyTheme((CabinetTheme2026)_settings.CabinetTheme);
 			}
 			_cabinet.SetRightMirror(_settings.MirrorRightCabinet, board);
-
-			// Physical move handles on the cabinet's front and four sides; hidden while a song plays
-			// so a grabbed handle can never interfere with gameplay input.
-			_handleRig = new CabinetHandleRig(transform, materials.Solid);
 			_cabinet.SetCredits(_menu.Credits, _menu.CreditCost);
 
 			// Audio.
@@ -634,7 +629,7 @@ namespace AstroDX.Runtime
 		{
 			if (_menuTouch == null)
 				return;
-			_menuTouch.SpinSeconds = _settings.MenuSpinSeconds;
+			_menuTouch.DoubleTapSeconds = _settings.MenuDoubleTapSeconds;
 		}
 
 		void ApplyGraphicsQuality()
@@ -661,15 +656,13 @@ namespace AstroDX.Runtime
 			float dt = Mathf.Min(Time.deltaTime, 0.05f);
 			var activeTrackingRoot = sceneCamera.transform.parent != null ? sceneCamera.transform.parent : trackingRoot;
 			bool controllerActive = _controllerSource == null || _controllerSource.RaysEnabled;
-			// Grabbing the cabinet is allowed in every phase EXCEPT active song playback: the
-			// handles must never steal a hand mid-chart ("握手移动失效" while playing).
+			// Grabbing the cabinet is allowed in every phase EXCEPT active song playback: a grip
+			// must never steal a hand mid-chart ("握手移动失效" while playing).
 			bool grabAllowed = _phase.Current != AppPhase.Playing && controllerActive;
 			bool grabbingCabinet = _cabinetGrab != null &&
 				_cabinetGrab.Tick(board, activeTrackingRoot, dt, grabAllowed);
-			bool turningCabinet = _cabinetGrab != null &&
-				_cabinetGrab.TickTurnHandle(board, activeTrackingRoot, dt, grabAllowed && !grabbingCabinet);
 			_locomotion?.Tick(activeTrackingRoot, sceneCamera, dt,
-				controllerActive && !grabbingCabinet && !turningCabinet);
+				controllerActive && !grabbingCabinet);
 
 			if (_controllerSource != null)
 				_controllerSource.GameplayRaySweepEnabled = _phase.Current == AppPhase.Playing;
@@ -1355,7 +1348,6 @@ namespace AstroDX.Runtime
 			_hud.SetVisible(true);
 			_menu.ShowPanel(UiPanel.None);
 			_phase.Set(AppPhase.Playing);
-			_handleRig?.Follow(board, visible: false);
 		}
 
 		void ReleaseClip()
@@ -1884,7 +1876,6 @@ namespace AstroDX.Runtime
 			var radius = Mathf.Max(0.2f, _settings.BoardRadius);
 
 			_cabinet?.Align(board, radius);
-			_handleRig?.Follow(board, _phase.Current != AppPhase.Playing);
 
 			if (_hud != null)
 			{

@@ -100,16 +100,17 @@ namespace AstroDX.Runtime.Presentation
 			_sourceTabs[3] = SourceButton(sources, "WebSources", 375f, () => SelectSource(3));
 			BindButton(_sourceTabs[3], UiText.MoreSources);
 
-			// Search box, directly under the source tabs: the shops list thousands of charts, so the left column
-			// filters on this text. Clicking the field focuses it, and the headset opens its system keyboard for the
-			// focused text control (PICO: system keyboard).
-			_search = CreateSearchField(panel, 397f);
+			// Search box, in its own row under the header: the shops list thousands of charts, so the left
+			// column filters on this text. Clicking the field focuses it, and the headset opens its system
+			// keyboard for the focused text control (PICO: system keyboard). It used to sit at y=397, where
+			// it covered the title and the lower half of the source tabs and swallowed their touches.
+			_search = CreateSearchField(panel, 296f);
 			_labels.Bind(_search.placeholder as Text ?? _search.transform.Find("Placeholder").GetComponent<Text>(), UiText.SearchCharts);
 			_search.onValueChanged.AddListener(ApplySearch);
 			var sync = _search.gameObject.AddComponent<SearchSync>();
 			sync.Owner = this;
 			sync.Field = _search;
-			_searchClear = Arcade.Button(panel, "SearchClear", "", new Vector2(54f, 46f), new Vector2(-748f, 397f),
+			_searchClear = Arcade.Button(panel, "SearchClear", "", new Vector2(54f, 46f), new Vector2(-748f, 296f),
 				ClearSearch, 26);
 			BindButton(_searchClear, UiText.SearchClear);
 
@@ -196,13 +197,26 @@ namespace AstroDX.Runtime.Presentation
 		static Button SourceButton(Transform parent, string name, float x, Action action) =>
 			Arcade.Button(parent, name, name, new Vector2(179f, 60f), new Vector2(x, 0f), action, 27);
 
+		static bool HasNativePlan(IReadOnlyList<OnlineCatalog.Entry> entries)
+		{
+			foreach (var entry in entries)
+				if (entry.Plan != OnlineCatalog.DownloadPlan.None)
+					return true;
+			return false;
+		}
+
 		async void SelectSource(int source)
 		{
-			if (_busy || (_source == source && !_sourceFailed)) return;
+			if (_busy || _sourceLoading) return;
+			// Re-selecting a shop that loaded only browser fallbacks retries its catalog instead of
+			// leaving the tab stuck on the browser flow for the rest of the session.
+			if (_source == source && !_sourceFailed && (source == 0 || source == 3 || HasNativePlan(_entries)))
+				return;
 			int request = ++_sourceRequest;
 			_source = source;
 			_page = _selectedRow = 0;
 			_sourceLoading = _sourceFailed = false;
+			_message = string.Empty;
 			if (_search != null && _search.text.Length != 0)
 				_search.SetTextWithoutNotify(string.Empty);
 			_searchText = string.Empty;
@@ -211,7 +225,7 @@ namespace AstroDX.Runtime.Presentation
 				_entries = OnlineCatalog.Entries;
 			else if (source == 3)
 				_entries = WebSources;
-			else if (_sourceItems.TryGetValue(source, out var cached))
+			else if (_sourceItems.TryGetValue(source, out var cached) && HasNativePlan(cached))
 				_entries = cached;
 			else
 			{
@@ -227,17 +241,19 @@ namespace AstroDX.Runtime.Presentation
 						4 => CommunityChartCatalog.LoadTalo(),
 						_ => Array.Empty<OnlineCatalog.Entry>(),
 					});
-					_sourceItems[source] = entries;
+					// A slower request must not overwrite the source the player has since picked.
 					if (request != _sourceRequest || _status == null) return;
+					_sourceItems[source] = entries;
+					_sourceLoading = false;
 					_entries = entries;
 				}
 				catch (Exception error)
 				{
 					if (request != _sourceRequest || _status == null) return;
+					_sourceLoading = false;
 					_sourceFailed = true;
 					Debug.LogWarning("[AstroDX] Community catalog: " + error.Message);
 				}
-				_sourceLoading = false;
 			}
 			RefreshPage();
 		}
@@ -289,9 +305,17 @@ namespace AstroDX.Runtime.Presentation
 			_status.text = string.IsNullOrWhiteSpace(_message)
 				? (_busy ? _labels.Get(UiText.DownloadingAndImporting) : string.Empty)
 				: _message;
+			// Source-loading text must not erase the import progress/result of another shop once its
+			// catalog is in: a download from INOTE, AWMC or TaloBot reports through this same rail.
 			if (_source != 0)
-				_status.text = _sourceLoading ? _labels.Get(UiText.SourceLoading) :
-					_sourceFailed ? _labels.Get(UiText.SourceFailed) : string.Empty;
+			{
+				if (_sourceLoading)
+					_status.text = _labels.Get(UiText.SourceLoading);
+				else if (_sourceFailed)
+					_status.text = _labels.Get(UiText.SourceFailed);
+				else if (!_busy && string.IsNullOrWhiteSpace(_message))
+					_status.text = string.Empty;
+			}
 			bool progressVisible = _source != 3 && _busy && _stage >= 0;
 			bool determinate = progressVisible && (_stage == 0 || _stage == 1) && _total > 0;
 			if (progressVisible)

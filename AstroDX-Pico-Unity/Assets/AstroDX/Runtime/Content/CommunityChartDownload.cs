@@ -19,8 +19,8 @@ namespace AstroDX.Runtime.Content
     {
         internal const string UserAgent = "AstroDX-OnlineImport/1.0";
         const int MaxRedirects = 4;
-        const int SocketTimeoutMilliseconds = 30000; // large single-song archives over slow links
-        const int FileTimeoutMilliseconds = 300000; // hard cap: large single-song archives on slow links
+        const int SocketTimeoutMilliseconds = 60000; // large single-song archives over slow links
+        const int FileTimeoutMilliseconds = 600000; // hard cap: large single-song archives on slow links
         const long FileLimit = 128L * 1024 * 1024;
         const long PackageLimit = 256L * 1024 * 1024;
 
@@ -112,12 +112,43 @@ namespace AstroDX.Runtime.Content
         /// <summary>Appends the community key marker to an already-built archive.</summary>
         static void AppendSourceMarker(string archive, string key)
         {
+            string markerText = ContentStorage.CommunitySourcePrefix + key + "\n";
             using var zip = ZipFile.Open(archive, ZipArchiveMode.Update);
+
             var existing = zip.GetEntry("SOURCE.txt");
             existing?.Delete();
-            using var marker = zip.CreateEntry("SOURCE.txt").Open();
-            byte[] text = Encoding.UTF8.GetBytes(ContentStorage.CommunitySourcePrefix + key + "\n");
-            marker.Write(text, 0, text.Length);
+            WriteMarker(zip, "SOURCE.txt", markerText);
+
+            // TaloBot wraps the song in a top-level folder ("True Love Song/maidata.txt"), and
+            // the installer treats that folder as the song root. A marker only at the archive root
+            // is therefore discarded, so the validator cannot match the requested shop key.
+            var songFolders = new List<string>(2);
+            foreach (var entry in zip.Entries)
+            {
+                int slash = entry.FullName.IndexOf('/');
+                if (slash <= 0)
+                    continue;
+                string folder = entry.FullName.Substring(0, slash);
+                if (folder.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase) || songFolders.Contains(folder))
+                    continue;
+                if (zip.GetEntry(folder + "/maidata.txt") != null)
+                    songFolders.Add(folder);
+            }
+
+            foreach (string folder in songFolders)
+            {
+                string path = folder + "/SOURCE.txt";
+                var nested = zip.GetEntry(path);
+                nested?.Delete();
+                WriteMarker(zip, path, markerText);
+            }
+        }
+
+        static void WriteMarker(ZipArchive zip, string path, string text)
+        {
+            using var stream = zip.CreateEntry(path).Open();
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            stream.Write(bytes, 0, bytes.Length);
         }
 
         /// <summary>Writes the community key marker that installed-song tracking reads back.</summary>

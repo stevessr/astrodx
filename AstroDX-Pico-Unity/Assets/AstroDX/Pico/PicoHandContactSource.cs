@@ -28,7 +28,7 @@ namespace AstroDX.Pico
     /// <see cref="InputHub"/>, not here.
     /// </para>
     /// <para>
-    /// The same ten fingertip world positions are exposed through <see cref="CollectMenuTouches"/> as
+    /// The same twelve hand-surface world positions are exposed through <see cref="CollectMenuTouches"/> as
     /// direct screen touch points (stable ids 0..11 left, 12..23 right): the player presses panel controls
     /// by physically touching them, exactly like a touchscreen — there is no aim ray and no pinch edge.
     /// Contact resolution (distance to the panel plane, press/release bands, cancel-on-loss) belongs to
@@ -179,10 +179,10 @@ namespace AstroDX.Pico
         }
 
         /// <summary>
-        /// Emits the ten fingertip touch points (ids 0..4 left, 5..9 right) from the cache filled by
+        /// Emits the hand-surface touch points (ids 0..11 left, 12..23 right) from the cache filled by
         /// <see cref="Collect"/>. A point is tracked only when the source is available and that joint
         /// passed the validity gate; everything else reports <c>Tracked = false</c>, so the router never
-        /// sees a stale position. Always writes all ten slots when capacity allows.
+        /// sees a stale position. Always writes all twelve slots per hand when capacity allows.
         /// </summary>
         public int CollectMenuTouches(MenuTouchSample[] destination, int offset)
         {
@@ -213,7 +213,9 @@ namespace AstroDX.Pico
                 bool tracked = available && _rightFingertipValid[finger];
                 destination[offset + count] = new MenuTouchSample
                 {
-                    Id = RightHandBaseId + finger,
+                    // Menu ids must not collide with the left hand's 0..11. The gameplay contact ids
+                    // still use RightHandBaseId (5..9); only the menu namespace moves to 12..23.
+                    Id = LeftHandBaseId + FingertipCount + finger,
                     WorldPoint = tracked ? _rightFingertips[finger] : default,
                     Tracked = tracked,
                 };

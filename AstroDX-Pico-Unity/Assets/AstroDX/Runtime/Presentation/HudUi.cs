@@ -75,7 +75,7 @@ namespace AstroDX.Runtime.Presentation
 			var pauseButton = UiBuilder.CreateButton(Root, "PauseButton", string.Empty, PausePlacement.ButtonSize,
 				PausePlacement.Default, () => PauseRequested?.Invoke(), 34);
 			_pauseRect = (RectTransform)pauseButton.transform;
-			// Touching the pause button pauses at once; it never waits for the spin loader.
+			// Touching the pause button pauses at once; it never waits for the second tap.
 			pauseButton.gameObject.AddComponent<MenuInstantClick>();
 			_labels.Bind(pauseButton.transform.Find("Label").GetComponent<Text>(), UiText.Pause);
 

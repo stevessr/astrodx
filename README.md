@@ -148,10 +148,12 @@ and debug songs. The virtual playfield works without the optional imported cabin
   pressing − or + zooms the whole cabinet in the room without ever pulling the notes off the panel.
   Model provenance and local edits:
   [`AstroDX-Pico-Unity/Assets/AstroDX/Art/Cabinet/SOURCE.md`](AstroDX-Pico-Unity/Assets/AstroDX/Art/Cabinet/SOURCE.md).
-- **Direct touch, no rays:** a fingertip (all ten joints) or a controller body ("hand ball") presses a
-  panel control when it comes within 2.2 cm of the panel plane while inside a control's rect, and
-  releases when it moves past 5.5 cm or leaves the control. A click fires only when a press is released
-  over the same control. Hand tracking must be active on the headset for hands to work.
+- **Direct touch, no rays:** a fingertip or a controller body ("hand ball") touches a
+  panel control when it comes within 2.2 cm of the panel plane while inside a control's rect, and lifts
+  when it moves past 5.5 cm or leaves the control. A control fires after a double tap: two fingertip
+  contacts on it within 0.5 s (one finger twice, or two fingers once each). A held finger never fires;
+  pause answers on the first contact, and drag-capable controls (the pause layout editor and the search
+  field) press immediately. Hand tracking must be active on the headset for hands to work.
 - **Desktop:** mouse clicks the world-space canvas through the Input System UI module.
 - **Grip** (either controller, while no chart is running) re-seats the cabinet on the surface the
   player faces -- see *Snapping the cabinet to a real surface* above.

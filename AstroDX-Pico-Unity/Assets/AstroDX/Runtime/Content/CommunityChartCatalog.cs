@@ -42,8 +42,8 @@ namespace AstroDX.Runtime.Content
 		// that builds the browsing URLs (/en/...): asking /en/api/download/... answers 404.
 		const string WmcApi = "https://download.wmc.pub/";
 		const int Limit = 32 * 1024 * 1024;
-		const int TotalTimeoutMilliseconds = 45000;
-		const int SocketTimeoutMilliseconds = 12000;
+		const int TotalTimeoutMilliseconds = 60000;
+		const int SocketTimeoutMilliseconds = 20000;
 		const int MaxRedirects = 4;
 
 		static readonly TimeSpan ParseTimeout = TimeSpan.FromSeconds(2);
@@ -74,7 +74,7 @@ namespace AstroDX.Runtime.Content
 
 		/// <summary>Reads INOTE's listing, which embeds the whole catalog in its page JSON data.</summary>
 		internal static IReadOnlyList<OnlineCatalog.Entry> LoadInote() =>
-			RequireSongs(BindInote(JsonUtility.FromJson<InotePayload>(ExtractInoteCatalog(Fetch(Inote)))));
+			RequireSongs(BindInote(JsonUtility.FromJson<InotePayload>(ExtractInoteCatalog(Fetch(Inote))), InoteSpecs));
 
 		/// <summary>
 		///     Pulls the catalog object out of the page's flight chunk, the script the server fills with the whole
@@ -146,7 +146,10 @@ namespace AstroDX.Runtime.Content
 		static readonly string InoteKey = new string(new[] { '{', Quote, 'e', 'n', 't', 'r', 'i', 'e', 's', Quote, ':', '[' });
 		static readonly string InoteKeyRaw = new string(new[] { '{', Backslash, Quote, 'e', 'n', 't', 'r', 'i', 'e', 's', Backslash, Quote, ':', '[' });
 
-		static readonly Regex InoteId = new(@"\A[0-9]{1,12}\z", RegexOptions.CultureInvariant, ParseTimeout);
+		static readonly Regex InoteSlug = new(@"\A[0-9]{1,12}\z", RegexOptions.CultureInvariant, ParseTimeout);
+		// specs.json keys are either the numeric slug or the full chart id ("100017-future"); both
+		// shapes must survive the top-level scan or every newer chart stays browser-only.
+		static readonly Regex InoteSpecKey = new(@"\A[0-9]{1,12}(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant, ParseTimeout);
 
 		[Serializable]
 		sealed class InotePayload { public InoteEntry[] entries; }
@@ -260,7 +263,12 @@ namespace AstroDX.Runtime.Content
 
 		/// <summary>Test hook: parse one INOTE page's embedded catalog payload.</summary>
 		internal static IReadOnlyList<OnlineCatalog.Entry> ParseInotePage(string page) =>
-			BindInote(JsonUtility.FromJson<InotePayload>(ExtractInoteCatalog(page)));
+			ParseInotePage(page, InoteSpecs);
+
+		/// <summary>Test hook: parse a page against a caller-supplied spec table instead of the live one.</summary>
+		internal static IReadOnlyList<OnlineCatalog.Entry> ParseInotePage(string page,
+			IReadOnlyDictionary<string, InoteSpec> specs) =>
+			BindInote(JsonUtility.FromJson<InotePayload>(ExtractInoteCatalog(page)), specs);
 
 		/// <summary>Test hook: parse TaloBot's index JSON (a bare array).</summary>
 		internal static IReadOnlyList<OnlineCatalog.Entry> ParseTalo(string json) =>
@@ -271,18 +279,21 @@ namespace AstroDX.Runtime.Content
 			BindWmc(JsonUtility.FromJson<WmcFeed>("{\"entries\":" + json + "}"));
 
 		static Dictionary<string, InoteSpec> _inoteSpecs;
+		static readonly Dictionary<string, InoteSpec> EmptyInoteSpecs = new(StringComparer.Ordinal);
 
 		/// <summary>
 		///     INOTE's per-chart file table: maidata.txt on this host plus track/bg/pv on the per-group
-		///     CDN, keyed by chart slug. JsonUtility cannot map a dictionary, so the top-level keys are
-		///     found with a targeted scan (every key is a numeric slug followed by a spec object).
+		///     CDN, keyed by chart slug or full id. JsonUtility cannot map a dictionary, so the top-level
+		///     keys are found with a targeted scan. A failed fetch is not cached, so selecting the shop
+		///     again retries instead of leaving every chart on the browser fallback for the session.
 		/// </summary>
-		static Dictionary<string, InoteSpec> InoteSpecs
+		static IReadOnlyDictionary<string, InoteSpec> InoteSpecs
 		{
 			get
 			{
 				if (_inoteSpecs != null) return _inoteSpecs;
-				_inoteSpecs = new Dictionary<string, InoteSpec>(StringComparer.Ordinal);
+
+				var parsed = new Dictionary<string, InoteSpec>(StringComparer.Ordinal);
 				try
 				{
 					string json = Fetch(InoteHost + "/charts/specs.json");
@@ -292,7 +303,7 @@ namespace AstroDX.Runtime.Content
 						int close = json.IndexOf(Quote, i + 1);
 						if (close < 0) break;
 						string slug = json.Substring(i + 1, close - i - 1);
-						if (slug.Length > 0 && InoteId.IsMatch(slug) &&
+						if (slug.Length > 0 && InoteSpecKey.IsMatch(slug) &&
 						    close + 1 < json.Length && json[close + 1] == ':')
 						{
 							int open = json.IndexOf('{', close + 1);
@@ -306,7 +317,7 @@ namespace AstroDX.Runtime.Content
 							}
 							if (end < 0) break;
 							var spec = JsonUtility.FromJson<InoteSpec>(json.Substring(open, end - open + 1));
-							if (spec?.files != null) _inoteSpecs[slug] = spec;
+							if (spec?.files != null) parsed[slug] = spec;
 							i = end + 1;
 						}
 						else
@@ -315,39 +326,50 @@ namespace AstroDX.Runtime.Content
 						}
 					}
 				}
-				catch (Exception error) when (error is IOException or WebException or InvalidDataException)
+				catch (Exception error) when (error is IOException or WebException or InvalidDataException or ArgumentException)
 				{
-					// The table only enables direct downloads; without it every entry stays browser-only.
+					// The table only enables direct downloads; without it every entry stays browser-only
+					// for this attempt. Returning the empty table without caching lets the next shop visit retry.
+					return EmptyInoteSpecs;
 				}
+
+				if (parsed.Count == 0)
+					return EmptyInoteSpecs;
+				_inoteSpecs = parsed;
 				return _inoteSpecs;
 			}
 		}
 
 		[Serializable]
-		sealed class InoteSpec
+		internal sealed class InoteSpec
 		{
 			public string dir, groupDir, genreDir;
 			public InoteSpecFile[] files;
 		}
 		[Serializable]
-		sealed class InoteSpecFile
+		internal sealed class InoteSpecFile
 		{
 			public string name, url;
 			public long bytes;
 		}
 
-		static IReadOnlyList<OnlineCatalog.Entry> BindInote(InotePayload payload)
+		static IReadOnlyList<OnlineCatalog.Entry> BindInote(InotePayload payload,
+			IReadOnlyDictionary<string, InoteSpec> specs)
 		{
-			var specs = InoteSpecs;
 			var songs = new List<OnlineCatalog.Entry>();
 			var seen = new HashSet<string>(StringComparer.Ordinal);
 			foreach (var entry in payload?.entries ?? Array.Empty<InoteEntry>())
 			{
-				if (entry?.slug == null || !InoteId.IsMatch(entry.slug) || !seen.Add(entry.slug)) continue;
+				if (entry?.slug == null || !InoteSlug.IsMatch(entry.slug) || !seen.Add(entry.slug)) continue;
 				string title = First(entry.title);
 				if (title == null) continue;
 				string artist = First(entry.artist) ?? "";
+				// specs.json mixes both key shapes: older charts use the numeric slug, newer ones
+				// the full entry id (for example "100017-future"). Looking up only the slug left half
+				// of the shop browser-only, so try the id as well before falling back.
 				specs.TryGetValue(entry.slug, out var spec);
+				if (spec == null && !string.IsNullOrEmpty(entry.id))
+					specs.TryGetValue(entry.id, out spec);
 				string maidata = spec == null ? null : FileUrl(spec, "maidata.txt");
 				string track = spec == null ? null : FileUrl(spec, "track.mp3");
 				if (maidata == null || track == null)

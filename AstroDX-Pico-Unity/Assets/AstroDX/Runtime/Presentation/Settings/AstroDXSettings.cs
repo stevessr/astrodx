@@ -125,13 +125,22 @@ namespace AstroDX.Runtime.Presentation
 		public int CabinetTheme = 0;
 
 		/// <summary>
-		///     Finger-touch menu sensitivity (0.4..2.5). The spin loader completes one revolution in
-		///     <see cref="MenuSpinSeconds"/>; higher sensitivity means a shorter revolution.
+		///     Finger-touch menu sensitivity (0.4..2.5). A menu control confirms after two fingertip
+		///     contacts within <see cref="MenuDoubleTapSeconds"/>; higher sensitivity means a shorter
+		///     confirmation window.
 		/// </summary>
 		public float MenuSensitivity = 1.0f;
 
-		/// <summary>Seconds for one full touch-loader revolution derived from <see cref="MenuSensitivity"/>.</summary>
-		public float MenuSpinSeconds => 0.80f / Mathf.Clamp(MenuSensitivity, 0.4f, 2.5f);
+		/// <summary>
+		///     Default touch-confirmation window: two fingertip contacts on the same control within
+		///     0.5 s confirm it. Higher sensitivity tightens the window to as little as 0.2 s; lower
+		///     sensitivity never stretches it past 0.5 s.
+		/// </summary>
+		public const float DefaultDoubleTapSeconds = 0.50f;
+
+		/// <summary>Maximum seconds between the two fingertip contacts of a menu double tap.</summary>
+		public float MenuDoubleTapSeconds =>
+			DefaultDoubleTapSeconds / Mathf.Clamp(MenuSensitivity, 1f, 2.5f);
 
 		/// <summary>Highest <see cref="WideWindow"/> step: 8x the standard judgement window.</summary>
 		public const int WideWindowSteps = 3;

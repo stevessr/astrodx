@@ -33,8 +33,8 @@ namespace AstroDX.Runtime
 	{
 		public const float AutoPhysicalProximityMetres = 0.22f;
 
-		private const int LeftControllerTouchId = 10;
-		private const int RightControllerTouchId = 11;
+		private const int LeftControllerTouchId = 24;
+		private const int RightControllerTouchId = 25;
 		private const int LeftControllerRayId = 0;
 		private const int RightControllerRayId = 1;
 

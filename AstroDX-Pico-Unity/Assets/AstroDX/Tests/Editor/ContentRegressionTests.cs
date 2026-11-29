@@ -356,6 +356,30 @@ namespace AstroDX.Tests
             Assert.That(Directory.GetDirectories(storage.SkinsDirectory), Is.Empty);
         }
 
+        [Test]
+        public void NativeShopPackageKeepsItsMarkerKeyThroughImport()
+        {
+            // CommunityChartDownload names the package with a filesystem-safe form of the key
+            // ('talobot:True Love Song' becomes 'talobot_True Love Song'). The SOURCE.txt marker
+            // inside the archive is authoritative, so the validator must read it rather than
+            // reconstruct the key from the filename, or every native shop import is rejected.
+            string online = Path.Combine(storage.InboxDirectory, "Online");
+            Directory.CreateDirectory(online);
+            string package = Path.Combine(online, "community-talobot_True Love Song.adx");
+            using (var zip = new ZipArchive(File.Create(package), ZipArchiveMode.Create))
+            {
+                Add(zip, "SOURCE.txt", Encoding.UTF8.GetBytes("astrodx:talobot:True Love Song\nhttps://adx.talobot.top/?q=True%20Love%20Song\n"));
+                AddSong(zip, string.Empty, "True Love Song");
+            }
+
+            Assert.That(ContentStorage.OnlineSongSource(package), Is.EqualTo("astrodx:talobot:True Love Song"));
+            var report = storage.ImportOnlineInbox();
+            Assert.That(report.Diagnostics, Is.Empty);
+            Assert.That(report.Installed.Length, Is.EqualTo(1));
+            Assert.That(ContentStorage.InstalledCommunitySongs(storage.Scan()), Does.Contain("talobot:True Love Song"));
+            Assert.That(Directory.GetFiles(online, "*.adx"), Is.Empty, "an installed package is removed from the online Inbox");
+        }
+
         private void WriteSong(string directory, string title)
         {
             Directory.CreateDirectory(directory);

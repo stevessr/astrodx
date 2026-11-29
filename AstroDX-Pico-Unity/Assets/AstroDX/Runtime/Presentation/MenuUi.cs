@@ -1206,7 +1206,7 @@ namespace AstroDX.Runtime.Presentation
 			Value(UiText.CenterHud, Toggle(settings.ShowCenterDisplay));
 			Value(UiText.TurnMode, _labels.Get(settings.SnapTurnEnabled ? UiText.SnapTurn : UiText.SmoothTurn));
 			Value(UiText.MenuSensitivity, settings.MenuSensitivity.ToString("F1") + "×  " +
-				settings.MenuSpinSeconds.ToString("F2") + " s");
+				settings.MenuDoubleTapSeconds.ToString("F2") + " s");
 			Value(UiText.WideWindow, settings.WideWindow <= 0
 				? _labels.Get(UiText.WideWindowOff)
 				: "×" + settings.WideWindowScale.ToString("0") + "  " +

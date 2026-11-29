@@ -7,16 +7,18 @@ using UnityEngine.UI;
 namespace AstroDX.Tests
 {
 	/// <summary>
-	///     Direct-touch router regressions. A fingertip resting on a control shows the rotating loader
-	///     and clicks once a full revolution completes; controls marked <see cref="MenuInstantClick"/>
-	///     (the pause button) act on contact. Tracking loss, panel disable and missing sources never
-	///     phantom-click.
+	///     Direct-touch router regressions. A control confirms on a double tap: two fingertip contacts
+	///     on it inside <see cref="MenuTouchRouter.DoubleTapSeconds"/> (the same finger twice, or two
+	///     fingers once each). A resting finger never clicks; controls marked <see cref="MenuInstantClick"/>
+	///     (pause) act on the first contact. Tracking loss, hidden panels and missing sources cancel the
+	///     pending first tap without a click.
 	/// </summary>
 	public sealed class MenuTouchRegressionTests
 	{
 		GameObject root;
 		Camera camera;
 		Canvas canvas;
+		Transform visualParent;
 		MenuTouchRouter router;
 		Button first;
 		Button second;
@@ -47,9 +49,11 @@ namespace AstroDX.Tests
 			second = UiBuilder.CreateButton(canvas.transform, "Second", "Second", new Vector2(200, 80), new Vector2(180, -100), () => secondClicks++);
 			instant = UiBuilder.CreateButton(canvas.transform, "PauseButton", "Pause", new Vector2(200, 80), new Vector2(0, 0), () => instantClicks++);
 			instant.gameObject.AddComponent<MenuInstantClick>();
+			visualParent = new GameObject("Touch visuals").transform;
+			visualParent.SetParent(root.transform, false);
 			Canvas.ForceUpdateCanvases();
 			camera.Render();
-			router = new MenuTouchRouter(eventSystem, camera, new[] { canvas }, null);
+			router = new MenuTouchRouter(eventSystem, camera, new[] { canvas }, visualParent);
 		}
 
 		[TearDown]
@@ -70,43 +74,152 @@ namespace AstroDX.Tests
 
 		void Touch(int id, Vector3 point) => router.Process(id, point, true);
 
-		/// <summary>Rest a fingertip on a control long enough for one loader revolution.</summary>
-		void Spin(int id, Button button)
+		/// <summary>One complete tap: touch a control and lift off it again.</summary>
+		void Tap(int id, Button button)
+		{
+			Touch(id, At(button, 0.005f));
+			Touch(id, Lift(button));
+		}
+
+		/// <summary>Two taps in quick succession, the gesture a menu control now requires.</summary>
+		void DoubleTap(int id, Button button)
 		{
 			Touch(id, Away());
+			Tap(id, button);
+			router.Tick(router.DoubleTapSeconds * 0.25f);
 			Touch(id, At(button, 0.005f));
-			router.Tick(router.SpinSeconds + 0.02f);
+			Touch(id, Lift(button));
 		}
 
 		[Test]
-		public void RestingAFingerForOneRevolutionClicksOnce()
+		public void OneTapDoesNotClick()
 		{
-			Spin(2, first);
-			Assert.That(firstClicks, Is.EqualTo(1));
+			Touch(2, Away());
+			Tap(2, first);
+			router.Tick(router.DoubleTapSeconds + 0.1f);
+
+			Assert.That(firstClicks, Is.Zero, "a single fingertip contact is only the first half of a double tap");
 			Assert.That(secondClicks, Is.Zero);
 			Assert.That(instantClicks, Is.Zero);
 		}
 
 		[Test]
-		public void AShortTouchShowsTheLoaderButDoesNotClick()
+		public void TwoTapsWithinTheWindowClickOnce()
 		{
 			Touch(2, Away());
+			Tap(2, first);
+			router.Tick(0.1f);
+			Touch(2, At(first, 0.005f)); // second contact confirms
+
+			Assert.That(firstClicks, Is.EqualTo(1));
+			Assert.That(secondClicks, Is.Zero);
+
+			// Keeping the second contact down must not repeat the click.
+			router.Tick(1f);
 			Touch(2, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.5f);
-			Assert.That(firstClicks, Is.Zero, "half a revolution must not confirm");
-			router.Tick(router.SpinSeconds * 0.6f);
-			Assert.That(firstClicks, Is.EqualTo(1), "the second half completes the revolution");
+			Assert.That(firstClicks, Is.EqualTo(1));
+
+			// A later single tap starts a fresh pair instead of reusing the old one.
+			Touch(2, Lift(first));
+			router.Tick(1f);
+			Tap(2, first);
+			Assert.That(firstClicks, Is.EqualTo(1));
 		}
 
 		[Test]
-		public void PauseStyleControlsActOnContactWithoutTheLoader()
+		public void SecondTapAfterTheWindowDoesNotClick()
+		{
+			Touch(2, Away());
+			Tap(2, first);
+			router.Tick(router.DoubleTapSeconds + 0.05f);
+			Touch(2, At(first, 0.005f));
+
+			Assert.That(firstClicks, Is.Zero, "the first tap expired before the second one landed");
+		}
+
+		[Test]
+		public void TwoFingersTouchingTheSameButtonClickOnce()
+		{
+			Touch(0, Away());
+			Touch(1, Away());
+			Touch(0, At(first, 0.005f));
+			Touch(1, At(first, 0.005f));
+
+			Assert.That(firstClicks, Is.EqualTo(1), "two fingertips poking the same control are a double tap");
+
+			// Holding both contacts must not repeat it.
+			router.Tick(1f);
+			Touch(0, At(first, 0.005f));
+			Touch(1, At(first, 0.005f));
+			Assert.That(firstClicks, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void TwoFingertipsFromDifferentHandsClickOnce()
+		{
+			Touch(1, Away());
+			Touch(13, Away());
+			Touch(1, At(first, 0.005f));
+			Touch(13, At(first, 0.005f));
+			Assert.That(firstClicks, Is.EqualTo(1), "two fingertips on the same control are a double tap");
+		}
+
+		[Test]
+		public void ExtraHandJointsCannotPairIntoATap()
+		{
+			// Palm/wrist/finger-root joints share the panel contact but are not deliberate touch
+			// points; two of them must not turn a single palm touch into a double tap.
+			Touch(5, Away());
+			Touch(6, Away());
+			Touch(5, At(first, 0.005f));
+			Touch(6, At(first, 0.005f));
+			Assert.That(firstClicks, Is.Zero);
+		}
+
+		[Test]
+		public void TwoFingersOnDifferentButtonsEachNeedTheirSecondTouch()
+		{
+			Touch(0, Away());
+			Touch(1, Away());
+			Touch(0, At(first, 0.005f));
+			Touch(1, At(second, 0.005f));
+			Assert.That(firstClicks, Is.Zero);
+			Assert.That(secondClicks, Is.Zero);
+
+			Touch(0, Lift(first));
+			Touch(1, Lift(second));
+			router.Tick(0.05f);
+			Touch(0, At(first, 0.005f));
+			Assert.That(firstClicks, Is.EqualTo(1));
+			Assert.That(secondClicks, Is.Zero);
+			Touch(1, At(second, 0.005f));
+			Assert.That(secondClicks, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void RestingAFingerOnAControlNeverClicks()
+		{
+			Touch(2, Away());
+			Touch(2, At(first, 0.005f));
+			for (int i = 0; i < 20; i++)
+				router.Tick(router.DoubleTapSeconds * 0.3f);
+			Assert.That(firstClicks, Is.Zero, "a held fingertip must never turn into a click");
+
+			Touch(2, Lift(first));
+			router.Tick(router.DoubleTapSeconds + 0.05f);
+			Touch(2, At(first, 0.005f));
+			Assert.That(firstClicks, Is.Zero);
+		}
+
+		[Test]
+		public void PauseStyleControlsActOnContactWithoutTheDoubleTap()
 		{
 			Touch(4, Away());
 			Touch(4, At(instant, 0.005f));
-			Assert.That(instantClicks, Is.EqualTo(1), "pause must fire on touch, not after a revolution");
+			Assert.That(instantClicks, Is.EqualTo(1), "pause must fire on touch, not after a second tap");
 
 			// Keeping the finger down must not repeat the click.
-			router.Tick(router.SpinSeconds * 3f);
+			router.Tick(1f);
 			Touch(4, At(instant, 0.005f));
 			Assert.That(instantClicks, Is.EqualTo(1));
 
@@ -117,73 +230,58 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
-		public void TheLoaderDoesNotRepeatWhileTheFingerStaysDown()
-		{
-			Touch(2, Away());
-			Touch(2, At(first, 0.005f));
-			for (int i = 0; i < 20; i++)
-				router.Tick(router.SpinSeconds * 0.3f);
-			Assert.That(firstClicks, Is.EqualTo(1));
-		}
-
-		[Test]
 		public void TouchingThePanelOutsideAnyControlDoesNothing()
 		{
 			Touch(2, Away());
 			Touch(2, At(first, 0.02f) + new Vector3(2f, 0f, 0f)); // near the plane but far outside the panel
 			Touch(2, new Vector3(0f, 0f, 1.995f));                // on the panel between the buttons
-			router.Tick(router.SpinSeconds * 2f);
+			router.Tick(router.DoubleTapSeconds * 2f);
 			Touch(2, Away());
 			Assert.That(firstClicks, Is.Zero);
 			Assert.That(secondClicks, Is.Zero);
 		}
 
 		[Test]
-		public void SlidingOffTheButtonResetsTheLoader()
+		public void SlidingOntoAControlDoesNotCountAsATap()
 		{
 			Touch(0, Away());
+			Touch(0, new Vector3(0f, 0f, 1.995f)); // land on the panel between the buttons
+			Touch(0, At(first, 0.005f));           // slide onto the control without lifting
+			router.Tick(router.DoubleTapSeconds * 0.25f);
 			Touch(0, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.8f);
-			Touch(0, new Vector3(0f, 0f, 1.995f)); // slid onto the panel between the buttons
-			router.Tick(router.SpinSeconds * 2f);
-			Assert.That(firstClicks, Is.Zero);
-			Assert.That(secondClicks, Is.Zero);
+			Assert.That(firstClicks, Is.Zero, "a slide is not a touch-down on the control");
 		}
 
 		[Test]
-		public void FingerBeyondThePressBandNeverCharges()
+		public void FingerBeyondThePressBandNeverCounts()
 		{
 			Touch(1, Away());
 			Touch(1, At(first, 0.10f));
-			router.Tick(router.SpinSeconds * 2f);
+			router.Tick(router.DoubleTapSeconds * 2f);
 			Touch(1, Away());
 			Assert.That(firstClicks, Is.Zero);
 		}
 
 		[Test]
-		public void TrackingLossResetsTheLoader()
+		public void TrackingLossCancelsThePendingFirstTap()
 		{
 			Touch(0, Away());
+			Tap(0, first);
+			router.Process(0, default, false); // tracking lost between the taps
+			router.Tick(0.05f);
 			Touch(0, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.7f);
-			router.Process(0, default, false);
-			Touch(0, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.7f);
-			Assert.That(firstClicks, Is.Zero, "the interrupted revolution must start over");
-
-			router.Tick(router.SpinSeconds * 0.5f);
-			Assert.That(firstClicks, Is.EqualTo(1));
+			Assert.That(firstClicks, Is.Zero, "a half-finished double tap must not survive tracking loss");
 		}
 
 		[Test]
-		public void MissingSourceCancelsTheCharge()
+		public void MissingSourceCancelsThePendingFirstTap()
 		{
 			Touch(3, Away());
-			Touch(3, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.9f);
+			Tap(3, first);
 			router.BeginFrame();
-			router.EndFrame();
-			router.Tick(router.SpinSeconds * 2f);
+			router.EndFrame(); // the source reported no point this frame
+			router.Tick(0.05f);
+			Touch(3, At(first, 0.005f));
 			Assert.That(firstClicks, Is.Zero);
 		}
 
@@ -191,11 +289,10 @@ namespace AstroDX.Tests
 		public void DisablingPanelDuringTouchPreventsClickAfterItReturns()
 		{
 			Touch(1, Away());
-			Touch(1, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.9f);
+			Tap(1, first);
 			canvas.gameObject.SetActive(false);
 			Touch(1, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 2f);
+			router.Tick(router.DoubleTapSeconds * 2f);
 			canvas.gameObject.SetActive(true);
 			Canvas.ForceUpdateCanvases();
 			Touch(1, Away());
@@ -206,69 +303,69 @@ namespace AstroDX.Tests
 		public void DisabledButtonAndCanvasGroupCannotBeSelected()
 		{
 			first.interactable = false;
-			Spin(2, first);
+			DoubleTap(2, first);
 			Assert.That(firstClicks, Is.Zero);
 
 			first.interactable = true;
 			var group = canvas.gameObject.AddComponent<CanvasGroup>();
 			group.blocksRaycasts = false;
-			Spin(2, first);
+			DoubleTap(2, first);
 			Assert.That(firstClicks, Is.Zero);
 
 			group.blocksRaycasts = true;
 			group.interactable = false;
-			Spin(2, first);
+			DoubleTap(2, first);
 			Assert.That(firstClicks, Is.Zero);
 		}
 
 		[Test]
-		public void IndependentFingersChargeIndependentButtons()
+		public void IndependentFingersDoubleTapIndependentButtons()
 		{
 			Touch(0, Away());
 			Touch(3, Away());
+			Tap(0, first);
+			Tap(3, second);
+			router.Tick(0.05f);
 			Touch(0, At(first, 0.005f));
 			Touch(3, At(second, 0.005f));
-			router.Tick(router.SpinSeconds * 0.6f);
-			Assert.That(firstClicks, Is.Zero);
-			Assert.That(secondClicks, Is.Zero);
-			router.Tick(router.SpinSeconds * 0.5f);
 			Assert.That(firstClicks, Is.EqualTo(1));
 			Assert.That(secondClicks, Is.EqualTo(1));
 		}
 
 		[Test]
-		public void SensitivityChangesTheRevolutionTime()
+		public void SensitivityTightensTheDoubleTapWindow()
 		{
-			router.SpinSeconds = router.SpinSeconds * 2f;
+			router.DoubleTapSeconds = 0.20f;
+			Touch(2, Away());
+			Tap(2, first);
+			router.Tick(0.25f);
+			Touch(2, At(first, 0.005f));
+			Assert.That(firstClicks, Is.Zero, "the first tap is already outside the tightened window");
+		}
+
+		[Test]
+		public void TapPulsesShowTheFirstContactAndTheConfirmation()
+		{
 			Touch(2, Away());
 			Touch(2, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.75f);
-			Assert.That(firstClicks, Is.Zero, "a slower loader needs the whole revolution");
-			router.Tick(router.SpinSeconds * 0.3f);
+			Assert.That(router.ActiveTapPulseCount, Is.EqualTo(1), "the first tap shows the waiting ring");
+			Touch(2, Lift(first));
+			router.Tick(0.05f);
+			Touch(2, At(first, 0.005f));
 			Assert.That(firstClicks, Is.EqualTo(1));
+			Assert.That(router.ActiveTapPulseCount, Is.EqualTo(1), "the confirmation replaces the waiting ring");
+			router.Tick(0.25f);
+			Assert.That(router.ActiveTapPulseCount, Is.Zero, "the confirmation ring expires");
 		}
 
 		[Test]
-		public void PushingSlightlyPastTheVirtualPanelKeepsCharging()
+		public void PushingSlightlyPastTheVirtualPanelStillCounts()
 		{
 			Touch(0, Away());
-			Touch(0, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.5f);
-			Touch(0, At(first, -0.025f)); // finger naturally overshoots 2.5cm behind the panel
-			router.Tick(router.SpinSeconds * 0.6f);
+			Tap(0, first);
+			router.Tick(0.05f);
+			Touch(0, At(first, -0.025f)); // the fingertip naturally overshoots behind the panel
 			Assert.That(firstClicks, Is.EqualTo(1));
-		}
-
-		[Test]
-		public void PushingFarBehindThePanelCancelsTheCharge()
-		{
-			Touch(0, Away());
-			Touch(0, At(first, 0.005f));
-			router.Tick(router.SpinSeconds * 0.8f);
-			Touch(0, At(first, -0.10f)); // pushed 10cm behind the panel
-			router.Tick(router.SpinSeconds * 2f);
-			Touch(0, At(first, -0.01f));
-			Assert.That(firstClicks, Is.Zero);
 		}
 	}
 }
