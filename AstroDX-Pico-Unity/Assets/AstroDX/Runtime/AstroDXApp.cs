@@ -1377,6 +1377,9 @@ namespace AstroDX.Runtime
 			// On the screen plane the chart gets the cabinet's ready tone as it takes over.
 			if (_settings.DisplayMode == 1)
 				_hitSounds?.PlayScreenChime(_settings.ButtonSoundVolume);
+			if (_settings.DisplayMode == 1)
+				_boardVisual?.PlayScreenBanner(_chart.Title, _chart.Difficulty + " " + _chart.Level,
+					new Color(0.20f, 0.45f, 0.85f, 1f));
 
 			_boardVisual?.SetCoverArt(_coverLoader?.Load(_song?.CoverPath));
 			_hud.ApplyScore(_session.Score);
@@ -1496,6 +1499,10 @@ namespace AstroDX.Runtime
 				Color gradeColor = GradePalette.Get(judgement.Flags, judgement.Grade);
 				_boardVisual?.TriggerButtonLed(sensorId, gradeColor);
 				_cabinet?.TriggerButtonLed(sensorId, gradeColor);
+				// Screen mode answers every judged note with a rim pulse in its grade colour, so the
+				// display reads as a cabinet screen and not just a bigger table.
+				if (_settings.DisplayMode == 1)
+					_boardVisual?.FlashScreenEdge(gradeColor, 1f);
 			}
 
 			if ((judgement.Flags & NoteFlags.Break) != 0 && judgement.Grade != JudgeGrade.Miss)
@@ -1503,6 +1510,8 @@ namespace AstroDX.Runtime
 				_cabinet?.TriggerCabinetPulse(GradePalette.Get(judgement.Flags, judgement.Grade), 1.0f);
 				_cabinet?.TriggerRingJudgementWave(sensorId >= 0 ? sensorId % BoardLayout.TapCount : 0,
 					GradePalette.Get(judgement.Flags, judgement.Grade));
+				if (_settings.DisplayMode == 1)
+					_boardVisual?.SweepScreen(Color.white); // break ticks the whole screen
 			}
 
 			if (_settings.HapticsEnabled && sensorId >= 0 && inputHub != null)
@@ -1903,6 +1912,7 @@ namespace AstroDX.Runtime
 				return;
 
 			_menu?.SetScreenMode(_settings.DisplayMode == 1);
+			_boardVisual?.SetScreenMode(_settings.DisplayMode == 1);
 			_displayFromPos = board.position;
 			_displayFromRot = board.rotation;
 

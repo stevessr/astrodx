@@ -1310,6 +1310,56 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void ScreenModeDressesThePlayfieldAsADisplayAndAnimatesTheDeck()
+		{
+			var materials = new VisualMaterialCache();
+			var visual = new BoardVisual(board, materials);
+
+			Transform overlay = visual.Root.Find("ScreenOverlay");
+			Assert.That(overlay, Is.Not.Null, "the playfield owns the screen furniture");
+			Assert.That(overlay.gameObject.activeSelf, Is.False, "panel mode shows no display rim or banner");
+
+			visual.SetScreenMode(true);
+			Assert.That(overlay.gameObject.activeSelf, Is.True);
+			Assert.That(overlay.Find("ScreenRim"), Is.Not.Null, "a display has a rim");
+			Assert.That(overlay.Find("ScreenFlash"), Is.Not.Null, "judgements wash the face");
+			Assert.That(overlay.Find("ScreenSweep"), Is.Not.Null, "breaks sweep a scan band");
+			Assert.That(overlay.Find("ScreenBannerBack"), Is.Not.Null, "a track banner needs a plate");
+			Assert.That(overlay.Find("ScreenBanner"), Is.Not.Null);
+
+			// Boot: the scan band starts below the field and travels up it.
+			Transform sweep = overlay.Find("ScreenSweep");
+			visual.Tick(0.01f);
+			float startY = sweep.localPosition.y;
+			Assert.That(startY, Is.LessThan(-1f), "the boot sweep starts under the field");
+			visual.Tick(0.20f);
+			Assert.That(sweep.localPosition.y, Is.GreaterThan(startY), "and climbs");
+			visual.Tick(0.30f);
+			Assert.That(sweep.GetComponent<MeshRenderer>().enabled, Is.False, "then parks off-screen");
+
+			// A judgement flashes the rim; the flash must land and then clear.
+			var rim = (MeshRenderer)overlay.Find("ScreenRim").GetComponent<MeshRenderer>();
+			visual.FlashScreenEdge(new Color(1f, 0.85f, 0.25f, 1f));
+			visual.Tick(0.01f);
+			Assert.That(rim.enabled, Is.True, "the rim answers the judgement");
+			visual.Tick(1.0f);
+			Assert.That(rim.enabled, Is.True, "and keeps its idle breath instead of vanishing");
+
+			// The track banner names what just took the screen, then leaves.
+			var banner = (MeshRenderer)overlay.Find("ScreenBanner").GetComponent<MeshRenderer>();
+			visual.PlayScreenBanner("True Love Song", "Master 13+", new Color(0.2f, 0.45f, 0.85f, 1f));
+			Assert.That(overlay.Find("ScreenBanner").GetComponent<TextMesh>().text,
+				Is.EqualTo("True Love Song\nMaster 13+"));
+			visual.Tick(0.05f);
+			Assert.That(banner.enabled, Is.True);
+			visual.Tick(1.80f);
+			Assert.That(banner.enabled, Is.False, "the banner clears itself");
+
+			visual.SetScreenMode(false);
+			Assert.That(overlay.gameObject.activeSelf, Is.False, "panel mode puts the display away");
+		}
+
+		[Test]
 		public void SettingsRowsStayInsideTheirCardsAndTheSizeShowsTheOfficialFactor()
 		{
 			var menu = new MenuUi(root.transform, camera);

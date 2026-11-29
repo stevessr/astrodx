@@ -49,6 +49,30 @@ namespace AstroDX.Runtime.Presentation
 		int            _lastCenterAchBasis = -1;
 		float          _centerPopT = 1f;
 
+		// Screen mode furniture, drawn in the playfield's own space: the rim of the display, a
+		// sweep band that reads as a scan line, and the track banner under the field.
+		GameObject     _screenOverlayRoot;
+		ProceduralMesh _screenRim;
+		ProceduralMesh _screenFlash;
+		ProceduralMesh _screenSweep;
+		ProceduralMesh _screenBannerBack;
+		TextMesh       _screenBanner;
+		MeshRenderer   _screenBannerRenderer;
+		bool           _screenMode;
+		float          _screenClock;
+		float          _rimPulseT = 1f;
+		float          _flashT = 1f;
+		float          _flashStrength = 1f;
+		float          _sweepT = 1f;
+		float          _bannerT = 1f;
+		Color          _rimColor = Color.white;
+		Color          _flashColor = Color.white;
+		Color          _sweepColor = Color.white;
+		Color          _bannerColor = Color.white;
+		const float    RimPulseSeconds = 0.34f;
+		const float    FlashSeconds = 0.20f;
+		const float    SweepSeconds = 0.46f;
+		const float    BannerSeconds = 1.70f;
 		GameObject     _coverRoot;
 		SpriteRenderer _coverFrame;
 		SpriteRenderer _coverRenderer;
@@ -81,6 +105,7 @@ namespace AstroDX.Runtime.Presentation
 			BuildStatic();
 			BuildTapTargets();
 			BuildCenterDisplay();
+			BuildScreenOverlay();
 			SetBackgroundDim(_backgroundDim);
 			SetGlows(0);
 		}
@@ -541,6 +566,8 @@ namespace AstroDX.Runtime.Presentation
 				float s = Mathf.Lerp(1.18f, 1.0f, _centerPopT);
 				_centerComboText.transform.localScale = new Vector3(s, s, 1f);
 			}
+
+			TickScreenOverlay(deltaTime);
 		}
 
 		void ApplySensorVisual(int idx)
@@ -570,6 +597,217 @@ namespace AstroDX.Runtime.Presentation
 			glow.SetVisible(true);
 		}
 
+		// ---------------------------------------------------------------- screen overlay
+
+		/// <summary>
+		///     The display furniture of Screen mode: a rim around the playfield face, a full-face
+		///     flash, a sweep band for scan lines and breaks, and the track banner that slides under
+		///     the field when a chart takes the screen. All of it is drawn in the graphic the board
+		///     already owns, so it costs no extra canvas and no extra plane.
+		/// </summary>
+		void BuildScreenOverlay()
+		{
+			_screenOverlayRoot = new GameObject("ScreenOverlay");
+			_screenOverlayRoot.transform.SetParent(Root, false);
+
+			var rim = new ProceduralMesh(_screenOverlayRoot.transform, _materials.Solid, "ScreenRim");
+			rim.Renderer.transform.localPosition = new Vector3(0f, 0f, -0.006f);
+			BuildRingMesh(rim, 0.955f, 1.075f, Color.white);
+			_screenRim = rim;
+
+			var flash = new ProceduralMesh(_screenOverlayRoot.transform, _materials.Solid, "ScreenFlash");
+			flash.Renderer.transform.localPosition = new Vector3(0f, 0f, 0.0065f);
+			var seg = 64;
+			var flashVerts = new Vector2[seg];
+			var flashTris = new int[(seg - 2) * 3];
+			MeshShapes.Circle(flashVerts, flashTris, Vector2.zero, 1.010f, seg);
+			ApplyMesh(flash, flashVerts, flashTris, Color.white);
+			_screenFlash = flash;
+
+			var sweep = new ProceduralMesh(_screenOverlayRoot.transform, _materials.Solid, "ScreenSweep");
+			sweep.Renderer.transform.localPosition = new Vector3(0f, 0f, 0.0072f);
+			ApplyQuad(sweep, 1.10f, 0.055f, Vector2.zero, Color.white);
+			_screenSweep = sweep;
+
+			var bannerBack = new ProceduralMesh(_screenOverlayRoot.transform, _materials.Solid, "ScreenBannerBack");
+			bannerBack.Renderer.transform.localPosition = new Vector3(0f, 0f, -0.020f);
+			ApplyQuad(bannerBack, 0.92f, 0.105f, new Vector2(0f, -0.66f), Color.white);
+			_screenBannerBack = bannerBack;
+
+			var bannerGo = new GameObject("ScreenBanner");
+			bannerGo.transform.SetParent(_screenOverlayRoot.transform, false);
+			bannerGo.transform.localPosition = new Vector3(0f, -0.66f, -0.022f);
+			_screenBanner = bannerGo.AddComponent<TextMesh>();
+			_screenBanner.font = UiTheme.Font;
+			_screenBanner.fontSize = 48;
+			_screenBanner.characterSize = 0.0055f;
+			_screenBanner.anchor = TextAnchor.MiddleCenter;
+			_screenBanner.alignment = TextAlignment.Center;
+			_screenBanner.richText = false;
+			_screenBanner.color = new Color(1f, 1f, 1f, 0.95f);
+			_screenBannerRenderer = bannerGo.GetComponent<MeshRenderer>();
+			_screenBannerRenderer.sharedMaterial = UiTheme.Font.material;
+			_screenBannerRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			_screenBannerRenderer.receiveShadows = false;
+			_screenBannerRenderer.sortingOrder = 3;
+
+			_screenOverlayRoot.SetActive(false);
+		}
+
+		static void ApplyQuad(ProceduralMesh target, float halfW, float halfH, Vector2 centre, in Color color)
+		{
+			var verts = new[]
+			{
+				new Vector2(centre.x - halfW, centre.y - halfH),
+				new Vector2(centre.x - halfW, centre.y + halfH),
+				new Vector2(centre.x + halfW, centre.y + halfH),
+				new Vector2(centre.x + halfW, centre.y - halfH),
+			};
+			var tris = new[] { 0, 1, 2, 0, 2, 3 };
+			ApplyMesh(target, verts, tris, color);
+		}
+
+		/// <summary>Switches the display furniture on or off; entering Screen mode boots it.</summary>
+		public void SetScreenMode(bool screen)
+		{
+			if (_screenMode == screen)
+				return;
+			_screenMode = screen;
+			if (_screenOverlayRoot != null)
+				_screenOverlayRoot.SetActive(screen);
+			if (screen)
+			{
+				PlayScreenBoot();
+				_screenBanner.text = string.Empty;
+			}
+		}
+
+		/// <summary>Boot sweep: the scan band crosses the field once and the rim answers it.</summary>
+		public void PlayScreenBoot()
+		{
+			_sweepT = 0f;
+			_sweepColor = new Color(0.55f, 0.95f, 1f, 1f);
+			_rimPulseT = 0f;
+			_rimColor = new Color(0.55f, 0.95f, 1f, 1f);
+		}
+
+		/// <summary>Edge glow in the judgement's colour.</summary>
+		public void FlashScreenEdge(in Color color, float strength = 1f)
+		{
+			_rimColor = color;
+			_rimPulseT = 0f;
+			_flashColor = color;
+			_flashStrength = Mathf.Clamp01(strength);
+			_flashT = 0f;
+		}
+
+		/// <summary>Vertical colour sweep, for breaks and mode changes.</summary>
+		public void SweepScreen(in Color color)
+		{
+			_sweepColor = color;
+			_sweepT = 0f;
+		}
+
+		/// <summary>Track banner under the field: title over difficulty, fading in and out.</summary>
+		public void PlayScreenBanner(string title, string subtitle, in Color color)
+		{
+			if (_screenBanner == null || _screenBannerBack == null)
+				return;
+			_screenBanner.text = string.IsNullOrEmpty(subtitle) ? title : title + "\n" + subtitle;
+			_bannerColor = color;
+			_bannerT = 0f;
+		}
+
+		void TickScreenOverlay(float deltaTime)
+		{
+			if (_screenOverlayRoot == null)
+				return;
+
+			_screenClock += deltaTime;
+
+			// Rim: a slow breath while the screen is up, plus a hard pulse after a judgement.
+			float breath = 0.5f + 0.5f * Mathf.Sin(_screenClock * 1.7f);
+			float rim = _screenMode ? 0.16f + breath * 0.10f : 0f;
+			if (_rimPulseT < 1f)
+			{
+				_rimPulseT = Mathf.Min(1f, _rimPulseT + deltaTime / RimPulseSeconds);
+				rim += (1f - _rimPulseT) * (1f - _rimPulseT) * 0.90f;
+			}
+			Color rimColor = _rimColor;
+			rimColor.a = Mathf.Clamp01(rim);
+			if (_screenRim != null)
+			{
+				_screenRim.SetColor(rimColor);
+				_screenRim.SetVisible(rim > 0.01f);
+			}
+
+			// Full-face flash: a short wash behind the notes in the judgement colour.
+			if (_screenFlash != null)
+			{
+				if (_flashT < 1f)
+				{
+					_flashT = Mathf.Min(1f, _flashT + deltaTime / FlashSeconds);
+					Color flash = _flashColor;
+					flash.a = (1f - _flashT) * (1f - _flashT) * 0.34f * _flashStrength;
+					_screenFlash.SetColor(flash);
+					_screenFlash.SetVisible(true);
+				}
+				else
+				{
+					_screenFlash.SetVisible(false);
+				}
+			}
+
+			// Sweep band: travels from under the field to over it once.
+			if (_screenSweep != null)
+			{
+				if (_sweepT < 1f)
+				{
+					_sweepT = Mathf.Min(1f, _sweepT + deltaTime / SweepSeconds);
+					float y = Mathf.Lerp(-1.12f, 1.12f, _sweepT);
+					_screenSweep.Renderer.transform.localPosition = new Vector3(0f, y, 0.0072f);
+					Color sweep = _sweepColor;
+					sweep.a = Mathf.Sin(_sweepT * Mathf.PI) * 0.55f;
+					_screenSweep.SetColor(sweep);
+				}
+				_screenSweep.SetVisible(_sweepT < 1f);
+			}
+
+			// Track banner: fade in, hold, fade out.
+			if (_bannerT < 1f)
+			{
+				_bannerT = Mathf.Min(1f, _bannerT + deltaTime / BannerSeconds);
+				float fade = _bannerT < 0.16f ? _bannerT / 0.16f
+					: _bannerT > 0.72f ? (1f - _bannerT) / 0.28f
+					: 1f;
+				fade = Mathf.Clamp01(fade);
+				Color back = _bannerColor;
+				back.a = fade * 0.72f;
+				if (_screenBannerBack != null)
+				{
+					_screenBannerBack.SetColor(back);
+					_screenBannerBack.SetVisible(true);
+				}
+				if (_screenBannerRenderer != null)
+					_screenBannerRenderer.enabled = true;
+				if (_screenBanner != null)
+					_screenBanner.color = new Color(1f, 1f, 1f, fade * 0.95f);
+				if (_bannerT >= 1f)
+				{
+					if (_screenBannerBack != null)
+						_screenBannerBack.SetVisible(false);
+					if (_screenBannerRenderer != null)
+						_screenBannerRenderer.enabled = false;
+				}
+			}
+			else
+			{
+				if (_screenBannerBack != null)
+					_screenBannerBack.SetVisible(false);
+				if (_screenBannerRenderer != null)
+					_screenBannerRenderer.enabled = false;
+			}
+		}
 		public void SetVisible(bool visible) => Root.gameObject.SetActive(visible);
 
 		/// <summary>
