@@ -55,6 +55,34 @@ package into `AstroDX/Inbox/` and choose **Songs ▸ Import Files**.
 The optional [PICO web catalog](https://stevessr.github.io/astrodx/online-import/?platform=pico)
 still supports handoff for other Majdata.Net song links.
 
+### Personal bests on PICO
+
+Every finished run is filed against its song folder and difficulty name, so the game remembers what
+you have cleared. A record only moves when a run beats it on achievement, and the first run on a chart
+always counts.
+
+The results panel says which happened: **NEW RECORD** when an earlier best stood before it,
+**FIRST CLEAR** the first time a chart is finished, and **Best x.xxxx%** keeps the standing record
+visible underneath so an improvement and a plateau are easy to tell apart.
+
+The table is written to `AstroDX/records.json` through a temporary file, so losing power mid-write
+leaves the previous table intact. A missing, unreadable or older-format file starts an empty table
+instead of stopping the game.
+
+### Snapping the cabinet to a real surface
+
+If the headset has scene understanding, press either **grip** while no chart is running and the
+cabinet is placed against the surface you are facing:
+
+- **Wall** — the playfield stands upright flat against that wall, one reach in front of the player.
+- **Floor** — the playfield stands on the floor at chest height, one reach ahead of the facing.
+- **Ceiling** — the playfield hangs below the ceiling, tilted down toward the player.
+
+Only floor, wall and ceiling planes are considered; desks, doors and windows are ignored because they
+are the wrong surfaces to play a cabinet against. The room is sampled on demand, once per press:
+the scene provider starts for that sample and stops again, so nothing is meshed if the button is never
+used, and a device without scene data simply leaves the cabinet where it was.
+
 ### Skins on PICO
 
 **Skins** offers the original look plus two original note-color presets,
