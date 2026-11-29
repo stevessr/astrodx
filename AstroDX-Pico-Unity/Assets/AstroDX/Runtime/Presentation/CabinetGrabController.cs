@@ -41,27 +41,53 @@ namespace AstroDX.Runtime.Presentation
 		public bool IsGrabbing => _grabbing;
 
 		/// <summary>
-		///     Updates cabinet grab/move state from XR controllers. Returns true while Grip is actively
-		///     moving the cabinet so locomotion does not double-consume the thumbstick.
+		///     Updates cabinet grab/move state from XR controllers. Returns true while the grip is
+		///     actively moving the cabinet so locomotion does not double-consume the thumbstick.
+		///     <para>
+		///     A held grip only <b>touches</b> the cabinet (<see cref="Touched" />). It starts moving it
+		///     (<see cref="IsGrabbing" />) once the hand has travelled <see cref="EngageDistanceMetres" />
+		///     from where the grip closed. A hand resting at the side, or a finger resting on the
+		///     trigger, therefore publishes the grab highlight without dragging the cabinet, and the
+		///     cabinet never jumps to a newly gripped hand: engagement re-anchors at the current
+		///     position and only subsequent motion is applied.
+		///     </para>
 		/// </summary>
 		public bool Tick(Transform board, Transform trackingRoot, float deltaTime, bool allowed)
 		{
 			if (!allowed || board == null || trackingRoot == null || deltaTime <= 0f)
 			{
-				_twoHands = _grabbing = false;
+				_twoHands = _grabbing = _engaged = false;
 				_hasSmoothedPos = false;
+				Touched = false;
 				return false;
 			}
 
-			bool left = TryReadGripController(XRNode.LeftHand, trackingRoot, out var l, out _, out _, out var lg) && lg;
-			bool right = TryReadGripController(XRNode.RightHand, trackingRoot, out var r, out _, out _, out var rg) && rg;
-			if (left && right)
+			bool leftHeld = TryReadGripController(XRNode.LeftHand, trackingRoot, out var l, out _, out _, out var lh) && lh;
+			bool rightHeld = TryReadGripController(XRNode.RightHand, trackingRoot, out var r, out _, out _, out var rh) && rh;
+			Touched = leftHeld || rightHeld;
+
+			if (leftHeld && rightHeld)
 			{
-				MovePair(board, l, r, _twoHands, ref _previousMidpoint, ref _previousSpan);
-				_twoHands = _grabbing = true;
-				return true;
+				Vector3 midpoint = (l + r) * 0.5f;
+				if (!_twoHands)
+				{
+					if (!_engaged)
+						Engage(board, midpoint);
+					else
+						MovePair(board, l, r, true, ref _previousMidpoint, ref _previousSpan);
+				}
+				else
+					MovePair(board, l, r, true, ref _previousMidpoint, ref _previousSpan);
+
+				_twoHands = true;
+				return _engaged;
 			}
-			if (_twoHands) _twoHands = _grabbing = false;
+
+			if (_twoHands)
+			{
+				_twoHands = _grabbing = _engaged = false;
+				_hasSmoothedPos = false;
+			}
 
 			float clampedDt = Mathf.Min(deltaTime, 0.05f);
 
@@ -74,19 +100,35 @@ namespace AstroDX.Runtime.Presentation
 					return true;
 				}
 
-				_twoHands = _grabbing = false;
+				_grabbing = _engaged = false;
 				_hasSmoothedPos = false;
 			}
 
-			if (TryBeginFromHand(XRNode.RightHand, board, trackingRoot) ||
-			    TryBeginFromHand(XRNode.LeftHand, board, trackingRoot))
+			// Touch-only until the gripped hand actually travels.
+			XRNode hand = rightHeld ? XRNode.RightHand : XRNode.LeftHand;
+			Vector3 current = rightHeld ? r : l;
+			if (!_engaged)
 			{
-				return true;
+				Engage(board, current);
+				return false;
 			}
 
-			return false;
+			if (Vector3.Distance(current, _engageReference) < EngageDistanceMetres)
+				return false;
+
+			BeginGrab(hand, board, current, Vector3.forward);
+			_engaged = true;
+			return true;
 		}
 
+		/// <summary>True while a controller grip is held (the cabinet shows its grab highlight).</summary>
+		public bool Touched { get; private set; }
+
+		/// <summary>Grip must travel this far before it starts moving the cabinet.</summary>
+		public const float EngageDistanceMetres = 0.035f;
+
+		bool _engaged;
+		Vector3 _engageReference;
 		bool _pinching;
 		Vector3 _handMid, _handSpan;
 
@@ -216,6 +258,17 @@ namespace AstroDX.Runtime.Presentation
 
 			BeginGrab(hand, board, origin, forward);
 			return true;
+		}
+
+		/// <summary>
+		///     Marks a grip as "touched" without moving anything. The reference point lets
+		///     <see cref="Tick" /> measure how far the hand travels before the grab engages.
+		/// </summary>
+		void Engage(Transform board, Vector3 hand)
+		{
+			_engageReference = hand;
+			_engaged = true;
+			_hasSmoothedPos = false;
 		}
 
 		/// <summary>Begins a grab session cleanly without snapping the cabinet position.</summary>

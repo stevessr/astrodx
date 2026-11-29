@@ -96,6 +96,8 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _resultsDx;
 		readonly Text _resultsCounts;
 		readonly Text _resultsTiming;
+		readonly Text _resultsRecord;
+		readonly Text _resultsBest;
 
 		readonly Text _loadingLabel;
 
@@ -191,7 +193,7 @@ namespace AstroDX.Runtime.Presentation
 			_settings   = BuildSettings(out _settingsStatus);
 			_pause      = BuildPause();
 			_results    = BuildResults(out _resultsTitle, out _resultsRank, out _resultsAchievement, out _resultsClear,
-				out _resultsDx, out _resultsCounts, out _resultsTiming);
+				out _resultsDx, out _resultsCounts, out _resultsTiming, out _resultsRecord, out _resultsBest);
 			_loading    = BuildLoading(out _loadingLabel);
 			_themes     = BuildThemes(out _themeStatus);
 #if UNITY_ANDROID
@@ -1053,7 +1055,7 @@ namespace AstroDX.Runtime.Presentation
 		// ---------------------------------------------------------------- results
 
 		RectTransform BuildResults(out Text title, out Text rank, out Text achievement, out Text clear,
-			out Text dx, out Text counts, out Text timing)
+			out Text dx, out Text counts, out Text timing, out Text record, out Text best)
 		{
 			var panel = BuildBase("ResultsPanel", UiText.Results);
 			Arcade.Panel(panel, "ResultCard", Arcade.Paper, new Vector2(1438f, 550f), new Vector2(0f, -2f));
@@ -1078,6 +1080,12 @@ namespace AstroDX.Runtime.Presentation
 				new Vector2(846f, 61f), new Vector2(223f, -157f), Arcade.Ink, 18);
 			timing = Arcade.Display(panel, "Timing", "", 27, TextAnchor.MiddleLeft,
 				new Vector2(846f, 54f), new Vector2(223f, -218f), Arcade.Muted, 18);
+			// Personal-best feedback: a NEW RECORD badge over the medallion, and the previous best
+			// pinned under the DX line so a first clear and an improvement read differently.
+			record = Arcade.Display(panel, "NewRecord", "", 40, TextAnchor.MiddleCenter,
+				new Vector2(330f, 62f), new Vector2(-456f, 148f), Arcade.Yellow, 30);
+			best = Arcade.Display(panel, "BestRecord", "", 26, TextAnchor.MiddleLeft,
+				new Vector2(846f, 44f), new Vector2(223f, -110f), Arcade.Muted, 18);
 
 			var retry = Button(panel, "Retry", UiText.Retry, new Vector2(372f, 78f), new Vector2(-223f, -349f), () => RetryRequested?.Invoke(), 42);
 			Arcade.Paint(retry, Arcade.Yellow, Arcade.Ink);
@@ -1086,10 +1094,20 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 		public void SetResults(string title, in ScoreSnapshot score, double achievement)
+			=> SetResults(title, in score, achievement, isNewRecord: false, hasPreviousBest: false, previousBest: 0.0);
+
+		/// <summary>
+		///     Shows a result, and whether it became the chart's personal best. <paramref name="hasPreviousBest" />
+		///     separates "beat my earlier run" from "first clear", which read very differently.
+		/// </summary>
+		public void SetResults(string title, in ScoreSnapshot score, double achievement,
+			bool isNewRecord, bool hasPreviousBest, double previousBest)
 		{
 			_resultsTitle.text = title;
 			_lastScore = score;
 			_lastAchievement = achievement;
+			_resultsRecord.text = isNewRecord ? _labels.Get(hasPreviousBest ? UiText.NewRecord : UiText.FirstRecord) : string.Empty;
+			_resultsBest.text = hasPreviousBest ? _labels.Format(UiText.PreviousBest, previousBest) : string.Empty;
 			RefreshResults(in score, achievement);
 		}
 

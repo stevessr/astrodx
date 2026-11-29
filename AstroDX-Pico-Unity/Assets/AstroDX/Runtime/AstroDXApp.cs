@@ -48,6 +48,7 @@ namespace AstroDX.Runtime
 		readonly AppPhaseMachine         _phase           = new();
 
 		ContentStorage _content;
+		readonly ScoreRecords _records = new ScoreRecords();
 		ContentIndex   _index;
 		string         _contentRoot = string.Empty;
 		string         _scanStatus  = "Scanning…";
@@ -137,6 +138,9 @@ namespace AstroDX.Runtime
 
 			_contentRoot = Path.Combine(Application.persistentDataPath, ContentFolderName);
 			_content     = new ContentStorage(_contentRoot);
+
+			// Personal bests live beside the content so they survive reimports of the songs folder.
+			_records.Load(_contentRoot);
 
 			// Transparent clear enables hardware passthrough (MR) on PICO when VST is active.
 			sceneCamera.clearFlags = CameraClearFlags.SolidColor;
@@ -1215,6 +1219,8 @@ namespace AstroDX.Runtime
 			_clipSong = null;
 		}
 
+		// SNAP_ANCHOR
+
 		void PauseGame()
 		{
 			if (_phase.Current != AppPhase.Playing)
@@ -1252,7 +1258,20 @@ namespace AstroDX.Runtime
 				_cabinet?.TriggerRingJudgementWave(0, GradePalette.Get(NoteFlags.None, JudgeGrade.Perfect));
 			var title = _chart == null ? string.Empty
 				: $"{_chart.Title}  [{UiLocalization.DifficultyName(_settings.Language, _chart.Difficulty)} {_chart.Level}]";
-			_menu.SetResults(title, in score, score.Achievement);
+			// Remember the run before showing it, so the panel can tell a first clear from an improvement.
+			bool newRecord = false;
+			bool hasPrevious = false;
+			double previousBest = 0.0;
+			if (_song != null && _chart != null)
+			{
+				ScoreRecords.Record before = _records.Best(_song.Directory, _chart.Difficulty);
+				hasPrevious = before.Exists;
+				previousBest = before.Achievement;
+				bool allPerfect = score.Miss == 0 && score.Good == 0 && score.Great == 0 && score.Perfect == 0;
+				newRecord = _records.Submit(_song.Directory, _chart.Difficulty, in score, score.Achievement,
+					fullCombo: totalNotes > 0 && score.Combo >= totalNotes, allPerfect: allPerfect);
+			}
+			_menu.SetResults(title, in score, score.Achievement, newRecord, hasPrevious, previousBest);
 			_menu.ShowPanel(UiPanel.Results);
 			PlaceAgainstBoard();
 		}
