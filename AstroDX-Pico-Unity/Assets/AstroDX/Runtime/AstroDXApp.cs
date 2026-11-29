@@ -269,6 +269,12 @@ namespace AstroDX.Runtime
 			PlaceAgainstBoard();
 			_hud.SetVisible(false);
 
+			// Remember the panel pose the scene authored, then honour a saved Screen mode.
+			_panelBoardPos = board.position;
+			_panelBoardRot = board.rotation;
+			if (_settings.DisplayMode == 1)
+				ApplyDisplayMode(animate: false);
+
 			if (!string.IsNullOrEmpty(_settings.BuiltInTheme))
 			{
 				_background.ShowBuiltIn(BuiltInThemes.Find(_settings.BuiltInTheme));
@@ -569,6 +575,22 @@ namespace AstroDX.Runtime
 				_field?.SetMotionStyle(_settings.NoteMotion);
 				SettingsChanged();
 			};
+			_menu.DisplayModeCycle = delta =>
+			{
+				int next = Mathf.Clamp(_settings.DisplayMode + delta, 0, AstroDXSettings.DisplayModeSteps);
+				if (next == _settings.DisplayMode)
+					return;
+				// Entering Screen: remember the panel plane exactly as the player left it, so the
+				// way back lands on the same machine rather than the authored default.
+				if (next == 1 && _settings.DisplayMode == 0)
+				{
+					_panelBoardPos = board.position;
+					_panelBoardRot = board.rotation;
+				}
+				_settings.DisplayMode = next;
+				ApplyDisplayMode(animate: true);
+				SettingsChanged();
+			};
 			_menu.MirrorRightToggle = () =>
 			{
 				_settings.MirrorRightCabinet = !_settings.MirrorRightCabinet;
@@ -727,6 +749,7 @@ namespace AstroDX.Runtime
 			if (!_recenterApplied && _recenter.InitialRecenterDone)
 				_recenterApplied = true;
 
+			TickDisplayMode(Time.deltaTime);
 			PlaceAgainstBoardIfDirty();
 			_background?.Follow(sceneCamera.transform);
 
@@ -1351,6 +1374,10 @@ namespace AstroDX.Runtime
 			_clock.Source.volume = _settings.MusicVolume;
 			_clock.Start(_clip, _chart.FirstOffset);
 
+			// On the screen plane the chart gets the cabinet's ready tone as it takes over.
+			if (_settings.DisplayMode == 1)
+				_hitSounds?.PlayScreenChime(_settings.ButtonSoundVolume);
+
 			_boardVisual?.SetCoverArt(_coverLoader?.Load(_song?.CoverPath));
 			_hud.ApplyScore(_session.Score);
 			_hud.SetVisible(true);
@@ -1851,6 +1878,81 @@ namespace AstroDX.Runtime
 		///     Poses the cabinet, HUD and menu against the current board transform. Skips redundant
 		///     UGUI canvas writes while stationary, with zero deadband for slow board rotation.
 		/// </summary>
+		// ---------------------------------------------------------------- display mode
+		//
+		// Two planes for the same playfield. Panel keeps the board in the room's own plane - a
+		// table-top machine. Screen stands it upright, a step in front of the player and a touch
+		// below eye level, which is where an arcade cabinet's display sits. Switching swings the
+		// board between the poses instead of teleporting it, and the menu follows onto its own
+		// plane under the screen (MenuUi.SetScreenMode) so both can be reached without turning.
+		const float DisplayScreenDistance = 0.62f;
+		const float DisplayScreenDrop   = 0.16f;
+		const float DisplayModeBlendSeconds = 0.42f;
+		Vector3    _panelBoardPos;
+		Quaternion _panelBoardRot = Quaternion.identity;
+		Vector3    _displayFromPos;
+		Quaternion _displayFromRot = Quaternion.identity;
+		Vector3    _displayToPos;
+		Quaternion _displayToRot = Quaternion.identity;
+		float      _displayBlend = 1f;
+		bool       _displayAnimating;
+		/// <summary>Poses the board for the chosen display mode; animate swings it between the planes.</summary>
+		void ApplyDisplayMode(bool animate)
+		{
+			if (board == null)
+				return;
+
+			_menu?.SetScreenMode(_settings.DisplayMode == 1);
+			_displayFromPos = board.position;
+			_displayFromRot = board.rotation;
+
+			if (_settings.DisplayMode == 0)
+			{
+				_displayToPos = _panelBoardPos;
+				_displayToRot = _panelBoardRot;
+			}
+			else
+			{
+				Transform eye = sceneCamera != null ? sceneCamera.transform : transform;
+				Vector3 forward = eye.forward;
+				forward.y = 0f;
+				if (forward.sqrMagnitude < 1e-4f)
+					forward = Vector3.ProjectOnPlane(eye.up, Vector3.forward);
+				if (forward.sqrMagnitude < 1e-4f)
+					forward = Vector3.forward;
+				forward.Normalize();
+				_displayToPos = eye.position + forward * DisplayScreenDistance -
+					Vector3.up * DisplayScreenDrop;
+				// Board +Z points away from the player, same convention as the menu canvas.
+				_displayToRot = Quaternion.LookRotation(forward, Vector3.up);
+			}
+
+			_displayAnimating = animate;
+			_displayBlend = animate ? 0f : 1f;
+			if (!animate)
+			{
+				board.position = _displayToPos;
+				board.rotation = _displayToRot;
+				_boardLayoutDirty = true;
+			}
+
+			_hitSounds?.PlayScreenChime(_settings.ButtonSoundVolume);
+		}
+
+		/// <summary>Advances the plane swing with a smoothstep ease, then parks the board.</summary>
+		void TickDisplayMode(float dt)
+		{
+			if (!_displayAnimating || board == null)
+				return;
+
+			_displayBlend = Mathf.Min(1f, _displayBlend + dt / DisplayModeBlendSeconds);
+			float eased = _displayBlend * _displayBlend * (3f - 2f * _displayBlend);
+			board.position = Vector3.Lerp(_displayFromPos, _displayToPos, eased);
+			board.rotation = Quaternion.Slerp(_displayFromRot, _displayToRot, eased);
+			_boardLayoutDirty = true;
+			if (_displayBlend >= 1f)
+				_displayAnimating = false;
+		}
 		void PlaceAgainstBoardIfDirty()
 		{
 			if (board == null)

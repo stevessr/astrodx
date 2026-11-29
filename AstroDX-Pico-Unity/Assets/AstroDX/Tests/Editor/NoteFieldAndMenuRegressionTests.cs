@@ -1274,6 +1274,42 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void ScreenModeShowsTheSecondMenuPlaneAndNamesTheSetting()
+		{
+			var menu = new MenuUi(root.transform, camera);
+
+			// The console ledge under the screen is the second menu plane; it stays out of the way
+			// until the display mode asks for it.
+			var quickNav = menu.Root.Find("QuickNav").gameObject;
+			Assert.That(quickNav, Is.Not.Null, "the menu builds a console ledge under the panel");
+			Assert.That(quickNav.activeSelf, Is.False, "the ledge is panel-mode furniture: hidden by default");
+			Assert.That(quickNav.transform.Find("QuickSongs"), Is.Not.Null);
+			Assert.That(quickNav.transform.Find("QuickSkins"), Is.Not.Null);
+			Assert.That(quickNav.transform.Find("QuickSettings"), Is.Not.Null);
+			Assert.That(quickNav.transform.Find("QuickBack"), Is.Not.Null);
+			Assert.That(((RectTransform)quickNav.transform).localRotation.eulerAngles.x,
+				Is.EqualTo(54f).Within(0.01f), "the ledge tilts up toward hand level");
+
+			menu.SetScreenMode(true);
+			Assert.That(quickNav.activeSelf, Is.True, "screen mode stands the ledge up");
+			menu.SetScreenMode(false);
+			Assert.That(quickNav.activeSelf, Is.False, "panel mode puts it away");
+
+			// The setting is a two-stop stepper and the row names the current stop.
+			var settings = new AstroDXSettings { DisplayMode = 0, BoardRadius = 0.5f };
+			menu.ShowPanel(UiPanel.Settings);
+			menu.SetSettingsValues(settings, string.Empty);
+			Transform row = menu.Root.Find("SettingsPanel/Display modeSurface");
+			Assert.That(row, Is.Not.Null, "the display mode row exists");
+			Assert.That(menu.Root.Find("SettingsPanel/Display modeValue").GetComponent<UnityEngine.UI.Text>().text,
+				Is.EqualTo("Panel"));
+			settings.DisplayMode = 1;
+			menu.SetSettingsValues(settings, string.Empty);
+			Assert.That(menu.Root.Find("SettingsPanel/Display modeValue").GetComponent<UnityEngine.UI.Text>().text,
+				Is.EqualTo("Screen"));
+		}
+
+		[Test]
 		public void SettingsRowsStayInsideTheirCardsAndTheSizeShowsTheOfficialFactor()
 		{
 			var menu = new MenuUi(root.transform, camera);

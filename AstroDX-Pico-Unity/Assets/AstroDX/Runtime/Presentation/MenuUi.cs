@@ -127,6 +127,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _resultsBest;
 
 		readonly Text _loadingLabel;
+		RectTransform _quickNav;
 
 		// Callbacks (assigned by the app).
 		public Action<int> SongSelected;
@@ -165,6 +166,7 @@ namespace AstroDX.Runtime.Presentation
 		public Action SnapTurnToggle;
 		public Action<float> MenuSensitivityDelta;
 		public Action<int> NoteMotionCycle;
+		public Action<int> DisplayModeCycle;
 		public Action<int> WideWindowCycle;
 		public Action ThemesRequested;
 		public Action<int> ThemeSelected;
@@ -233,6 +235,22 @@ namespace AstroDX.Runtime.Presentation
 				() => BackRequested?.Invoke());
 #endif
 
+			// Second menu plane: a console ledge under the panel, tilted up toward the hands. It
+			// duplicates the top navigation so a player standing at the screen can switch pages
+			// without reaching up to the panel - shown when the display mode is Screen.
+			_quickNav = Arcade.Panel(Root, "QuickNav", Arcade.Ink, new Vector2(1040f, 138f),
+				new Vector2(0f, -566f)).rectTransform;
+			_quickNav.localRotation = Quaternion.Euler(54f, 0f, 0f);
+			void QuickCell(string name, UiText label, float x, Action action)
+			{
+				Button button = Arcade.Button(_quickNav, name, string.Empty, new Vector2(218f, 96f), new Vector2(x, 0f), action, 34);
+				_labels.Bind(button.transform.Find("Label").GetComponent<Text>(), label);
+			}
+			QuickCell("QuickSongs", UiText.Songs, -372f, () => LibraryRequested?.Invoke());
+			QuickCell("QuickSkins", UiText.Skins, -124f, () => SkinsRequested?.Invoke());
+			QuickCell("QuickSettings", UiText.Settings, 124f, () => SettingsRequested?.Invoke());
+			QuickCell("QuickBack", UiText.Back, 372f, () => BackRequested?.Invoke());
+			_quickNav.gameObject.SetActive(false);
 			_labels.ApplyFont(Root);
 			RefreshLibraryRows();
 			RefreshSelectedCard();
@@ -936,6 +954,7 @@ namespace AstroDX.Runtime.Presentation
 			Right(UiText.TurnMode, "Turn mode", () => SnapTurnToggle?.Invoke(), () => SnapTurnToggle?.Invoke());
 			Right(UiText.MenuSensitivity, "Menu sensitivity", () => MenuSensitivityDelta?.Invoke(-0.2f), () => MenuSensitivityDelta?.Invoke(0.2f));
 			Right(UiText.NoteMotion, "Note motion", () => NoteMotionCycle?.Invoke(-1), () => NoteMotionCycle?.Invoke(1));
+			Right(UiText.DisplayMode, "Display mode", () => DisplayModeCycle?.Invoke(-1), () => DisplayModeCycle?.Invoke(1));
 			ApplySettingsPage(rowsPerPage);
 
 			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
@@ -950,8 +969,18 @@ namespace AstroDX.Runtime.Presentation
 			return panel;
 		}
 
-		// ---------------------------------------------------------------- pause placement
+		/// <summary>
+		///     Shows or hides the second menu plane. Screen mode keeps the panel at eye height and
+		///     stands a console ledge under it, so the player can page the menus from a hand-level
+		///     plane without reaching up to the display.
+		/// </summary>
+		public void SetScreenMode(bool screen)
+		{
+			if (_quickNav != null)
+				_quickNav.gameObject.SetActive(screen);
+		}
 
+		// ---------------------------------------------------------------- pause placement
 		/// <summary>
 		///     Pause placement page: the in-play HUD drawn as a smaller board so the pause button can be
 		///     tapped into place or dragged there, next to its preset cells, per-axis sliders, − / + nudges
@@ -1277,6 +1306,9 @@ namespace AstroDX.Runtime.Presentation
 			Value(UiText.TurnMode, _labels.Get(settings.SnapTurnEnabled ? UiText.SnapTurn : UiText.SmoothTurn));
 			Value(UiText.MenuSensitivity, settings.MenuSensitivity.ToString("F1") + "×  " +
 				settings.MenuDoubleTapSeconds.ToString("F2") + " s");
+			Value(UiText.DisplayMode, _labels.Get(settings.DisplayMode == 1
+				? UiText.DisplayScreen
+				: UiText.DisplayPanel));
 			Value(UiText.NoteMotion, _labels.Get(settings.NoteMotion switch
 			{
 				1 => UiText.MotionSubtle,

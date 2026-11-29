@@ -22,6 +22,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly AudioClip _slideTickClip;
 		readonly AudioClip _buttonTickClip;
 		readonly AudioClip _coinClip;
+		readonly AudioClip _screenChimeClip;
 
 		public HitSoundPlayer(AudioSource source)
 		{
@@ -35,6 +36,7 @@ namespace AstroDX.Runtime.Presentation
 			_slideTickClip  = CreateSlideTickClip();
 			_buttonTickClip = CreateButtonTickClip();
 			_coinClip       = CreateCoinClip();
+			_screenChimeClip = CreateScreenChimeClip();
 		}
 
 		public AudioClip TapClip        => _tapClip;
@@ -45,6 +47,7 @@ namespace AstroDX.Runtime.Presentation
 		public AudioClip SlideTickClip  => _slideTickClip;
 		public AudioClip ButtonTickClip => _buttonTickClip;
 		public AudioClip CoinClip       => _coinClip;
+		public AudioClip ScreenChimeClip => _screenChimeClip;
 
 		public void PlayJudgement(in Judgement judgement, float volume)
 		{
@@ -124,6 +127,7 @@ namespace AstroDX.Runtime.Presentation
 			DestroyClip(_slideTickClip);
 			DestroyClip(_buttonTickClip);
 			DestroyClip(_coinClip);
+			DestroyClip(_screenChimeClip);
 		}
 
 		static void DestroyClip(AudioClip clip)
@@ -284,6 +288,15 @@ namespace AstroDX.Runtime.Presentation
 			return BuildClip("ButtonTick", data);
 		}
 
+		/// <summary>Ready tone for the screen plane: two rising bell strikes.</summary>
+		public void PlayScreenChime(float volume)
+		{
+			if (_source == null || _screenChimeClip == null || volume <= 0.001f)
+				return;
+
+			_source.PlayOneShot(_screenChimeClip, Mathf.Clamp01(volume * 0.55f));
+		}
+
 		static AudioClip CreateCoinClip()
 		{
 			// Two-stage coin drop: a bright metallic "tink" as the coin strikes the chute,
@@ -309,6 +322,32 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			return BuildClip("CoinInsert", data);
+		}
+		static AudioClip CreateScreenChimeClip()
+		{
+			const float duration = 0.46f;
+			int len = Mathf.CeilToInt(SampleRate * duration);
+			var data = new float[len];
+			for (int i = 0; i < len; i++)
+			{
+				float t = i / (float)SampleRate;
+				float value = 0f;
+				if (t < 0.18f)
+				{
+					float env = Mathf.Clamp01(t * 200f) * Mathf.Exp(-t * 8.5f);
+					value += env * (Mathf.Sin(2f * Mathf.PI * 880f * t) * 0.45f +
+						Mathf.Sin(2f * Mathf.PI * 1760f * t) * 0.12f);
+				}
+				if (t >= 0.18f)
+				{
+					float local = t - 0.18f;
+					float env = Mathf.Clamp01(local * 200f) * Mathf.Exp(-local * 8.0f);
+					value += env * (Mathf.Sin(2f * Mathf.PI * 1318.5f * local) * 0.40f +
+						Mathf.Sin(2f * Mathf.PI * 2637f * local) * 0.09f);
+				}
+				data[i] = Mathf.Clamp(value * 0.85f, -1f, 1f);
+			}
+			return BuildClip("ScreenChime", data);
 		}
 		static float NextNoise(ref uint state)
 		{
