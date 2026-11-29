@@ -14,6 +14,7 @@ namespace AstroDX.Runtime.Presentation
 		const int DifficultySlots = 4;
 
 		readonly Action<Guid> _request;
+		readonly Action<OnlineCatalog.Entry> _requestCommunity;
 		readonly UiTextBindings _labels;
 		readonly Button[] _rows = new Button[RowsPerPage];
 		readonly Text[] _rowTitles = new Text[RowsPerPage];
@@ -40,23 +41,50 @@ namespace AstroDX.Runtime.Presentation
 		bool _sourceLoading;
 		bool _sourceFailed;
 		HashSet<Guid> _installed = new();
+		HashSet<string> _installedCommunity = new();
 		int _stage = -1;
 		long _received;
 		long _total;
+
+		readonly InputField _search;
+		readonly Button _searchClear;
+		string _searchText = string.Empty;
+		bool _searchDirty;
 
 		int _page;
 		int _selectedRow;
 		bool _busy;
 		string _message;
 
-		int PageCount => (_entries.Count + RowsPerPage - 1) / RowsPerPage;
-		int FirstEntry => _page * RowsPerPage;
-		OnlineCatalog.Entry SelectedEntry => FirstEntry + _selectedRow < _entries.Count
-			? _entries[FirstEntry + _selectedRow] : null;
+		IReadOnlyList<OnlineCatalog.Entry> _visible = OnlineCatalog.Entries;
 
-		public OnlineCatalogPanel(RectTransform panel, UiTextBindings labels, Action<Guid> request, Action back)
+		/// <summary>The filtered chart list of the current source; recomputed when the search changes.</summary>
+		IReadOnlyList<OnlineCatalog.Entry> Visible
+		{
+			get
+			{
+				if (_searchDirty)
+				{
+					_visible = VisibleEntries();
+					_searchDirty = false;
+					if (_page > 0 && _page * RowsPerPage >= _visible.Count)
+						_page = 0;
+				}
+				return _visible;
+			}
+		}
+
+		int PageCount => (Visible.Count + RowsPerPage - 1) / RowsPerPage;
+		int FirstEntry => _page * RowsPerPage;
+		OnlineCatalog.Entry SelectedEntry => FirstEntry + _selectedRow < Visible.Count &&
+			FirstEntry + _selectedRow >= 0
+			? Visible[FirstEntry + _selectedRow] : null;
+
+		public OnlineCatalogPanel(RectTransform panel, UiTextBindings labels, Action<Guid> request,
+			Action<OnlineCatalog.Entry> requestCommunity, Action back)
 		{
 			_request = request;
+			_requestCommunity = requestCommunity;
 			_labels = labels;
 			_labels.Bind(Arcade.Display(panel, "Title", string.Empty, 42, TextAnchor.MiddleLeft,
 				new Vector2(288f, 84f), new Vector2(-604f, 367f), Arcade.Ink), UiText.OnlineImport);
@@ -64,7 +92,7 @@ namespace AstroDX.Runtime.Presentation
 			BindButton(backButton, UiText.Back);
 
 			var sources = Arcade.Panel(panel, "ChartSources", Arcade.Ink, new Vector2(949f, 78f),
-				new Vector2(22f, 367f)).rectTransform;
+				new Vector2(22f, 408f)).rectTransform;
 			_sourceTabs[0] = SourceButton(sources, "Majdata.Net", -375f, () => SelectSource(0));
 			_sourceTabs[1] = SourceButton(sources, "INOTE", -187.5f, () => SelectSource(1));
 			_sourceTabs[2] = SourceButton(sources, "AWMC", 0f, () => SelectSource(2));
@@ -72,15 +100,28 @@ namespace AstroDX.Runtime.Presentation
 			_sourceTabs[3] = SourceButton(sources, "WebSources", 375f, () => SelectSource(3));
 			BindButton(_sourceTabs[3], UiText.MoreSources);
 
-			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(798f, 640f), new Vector2(-356f, -22f));
+			// Search box, directly under the source tabs: the shops list thousands of charts, so the left column
+			// filters on this text. Clicking the field focuses it, and the headset opens its system keyboard for the
+			// focused text control (PICO: system keyboard).
+			_search = CreateSearchField(panel, 397f);
+			_labels.Bind(_search.placeholder as Text ?? _search.transform.Find("Placeholder").GetComponent<Text>(), UiText.SearchCharts);
+			_search.onValueChanged.AddListener(ApplySearch);
+			var sync = _search.gameObject.AddComponent<SearchSync>();
+			sync.Owner = this;
+			sync.Field = _search;
+			_searchClear = Arcade.Button(panel, "SearchClear", "", new Vector2(54f, 46f), new Vector2(-748f, 397f),
+				ClearSearch, 26);
+			BindButton(_searchClear, UiText.SearchClear);
+
+			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(798f, 588f), new Vector2(-356f, -48f));
 			_catalogTitle = Arcade.Display(panel, "CatalogTitle", string.Empty, 34, TextAnchor.MiddleLeft,
-				new Vector2(744f, 42f), new Vector2(-356f, 266f), Arcade.Ink);
+				new Vector2(744f, 42f), new Vector2(-356f, 239f), Arcade.Ink);
 
 			for (int i = 0; i < RowsPerPage; i++)
 			{
 				int row = i;
 				Button button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(744f, 62f),
-					new Vector2(-356f, 208f - i * 65f), () => SelectRow(row), 31);
+					new Vector2(-356f, 181f - i * 65f), () => SelectRow(row), 31);
 				_rows[i] = button;
 				Text title = button.transform.Find("Label").GetComponent<Text>();
 				title.alignment = TextAnchor.MiddleLeft;
@@ -94,16 +135,16 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			_previousPage = Arcade.Button(panel, "PrevPage", string.Empty, new Vector2(190f, 62f),
-				new Vector2(-633f, -274f), () => ChangePage(-1), 31);
+				new Vector2(-633f, -301f), () => ChangePage(-1), 31);
 			_nextPage = Arcade.Button(panel, "NextPage", string.Empty, new Vector2(190f, 62f),
-				new Vector2(-79f, -274f), () => ChangePage(1), 31);
+				new Vector2(-79f, -301f), () => ChangePage(1), 31);
 			BindButton(_previousPage, UiText.Previous);
 			BindButton(_nextPage, UiText.Next);
 			_pageLabel = Arcade.Display(panel, "Page", "", 31, TextAnchor.MiddleCenter,
-				new Vector2(152f, 62f), new Vector2(-356f, -274f), Arcade.Muted);
+				new Vector2(152f, 62f), new Vector2(-356f, -301f), Arcade.Muted);
 
 			RectTransform card = Arcade.Panel(panel, "TrackCard", Arcade.Paper, new Vector2(702f, 640f),
-				new Vector2(404f, -22f)).rectTransform;
+				new Vector2(404f, -49f)).rectTransform;
 			Arcade.Panel(card, "TrackHeader", Arcade.Lilac, new Vector2(660f, 222f), new Vector2(0f, 186f));
 			_trackTitle = Arcade.Display(card, "TrackTitle", "", 56, TextAnchor.MiddleCenter,
 				new Vector2(610f, 108f), new Vector2(0f, 213f), Arcade.Ink, 32);
@@ -129,12 +170,12 @@ namespace AstroDX.Runtime.Presentation
 				new Vector2(630f, 35f), new Vector2(0f, -288f), Arcade.Muted, 19), UiText.ExternalImportHint);
 
 			_statusRail = Arcade.Panel(panel, "StatusRail", Arcade.Ink, new Vector2(1510f, 64f),
-				new Vector2(0f, -391f)).gameObject;
+				new Vector2(0f, -418f)).gameObject;
 			_status = Arcade.Display(panel, "Status", "", 27, TextAnchor.MiddleCenter,
-				new Vector2(1440f, 59f), new Vector2(0f, -391f), Arcade.White, 19);
+				new Vector2(1440f, 59f), new Vector2(0f, -418f), Arcade.White, 19);
 
 			_progressTrack = Arcade.Panel(panel, "ProgressTrack", Arcade.Muted, new Vector2(1440f, 8f),
-				new Vector2(0f, -416f));
+				new Vector2(0f, -443f));
 			_progressFill = Arcade.Panel(_progressTrack.transform, "ProgressFill", Arcade.Cyan, new Vector2(1440f, 8f), Vector2.zero);
 			_progressFill.type = Image.Type.Filled;
 			_progressFill.fillMethod = Image.FillMethod.Horizontal;
@@ -162,6 +203,10 @@ namespace AstroDX.Runtime.Presentation
 			_source = source;
 			_page = _selectedRow = 0;
 			_sourceLoading = _sourceFailed = false;
+			if (_search != null && _search.text.Length != 0)
+				_search.SetTextWithoutNotify(string.Empty);
+			_searchText = string.Empty;
+			_searchDirty = true;
 			if (source == 0)
 				_entries = OnlineCatalog.Entries;
 			else if (source == 3)
@@ -175,7 +220,13 @@ namespace AstroDX.Runtime.Presentation
 				RefreshPage();
 				try
 				{
-					var entries = await Task.Run(() => source == 4 ? CommunityChartCatalog.LoadTalo() : CommunityChartCatalog.Load(source == 1));
+					var entries = await Task.Run(() => source switch
+					{
+						1 => CommunityChartCatalog.LoadInote(),
+						2 => CommunityChartCatalog.LoadWmc(),
+						4 => CommunityChartCatalog.LoadTalo(),
+						_ => Array.Empty<OnlineCatalog.Entry>(),
+					});
 					_sourceItems[source] = entries;
 					if (request != _sourceRequest || _status == null) return;
 					_entries = entries;
@@ -192,11 +243,20 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 		bool IsInstalled(OnlineCatalog.Entry entry) => entry != null &&
-			entry.BrowserUrl == null && _installed.Contains(entry.Id);
+			entry.Plan == OnlineCatalog.DownloadPlan.None && (
+			(entry.Id != Guid.Empty && _installed.Contains(entry.Id)) ||
+			(entry.Key != null && _installedCommunity.Contains(entry.Key)));
 
 		public void SetInstalled(HashSet<Guid> ids)
 		{
 			_installed = ids;
+			RefreshPage();
+		}
+
+		/// <summary>Marks the community charts whose packages are already in the library.</summary>
+		public void SetInstalledCommunity(HashSet<string> keys)
+		{
+			_installedCommunity = keys ?? new HashSet<string>();
 			RefreshPage();
 		}
 
@@ -248,6 +308,98 @@ namespace AstroDX.Runtime.Presentation
 				UiText.CatalogDownloaded : _busy ? UiText.ImportInProgress : UiText.DownloadImport));
 		}
 
+
+		static bool SourceSearches(int source) => source != 0 && source != 3;
+
+		internal string SearchText => _searchText;
+
+		internal void ApplySearch(string value)
+		{
+			_searchText = value ?? string.Empty;
+			_searchDirty = true;
+			_page = _selectedRow = 0;
+			RefreshPage();
+		}
+
+		/// <summary>
+		///     Keeps the filter in step with the field: the system keyboard takes input focus while it is
+		///     up and the field can lose its text on close, so the filter is driven from the field itself.
+		/// </summary>
+		sealed class SearchSync : MonoBehaviour
+		{
+			internal OnlineCatalogPanel Owner;
+			internal InputField Field;
+
+			void LateUpdate()
+			{
+				if (Field == null || Owner == null || !Field.gameObject.activeInHierarchy) return;
+				string current = Field.text ?? string.Empty;
+				if (current != Owner.SearchText)
+					Owner.ApplySearch(current);
+			}
+		}
+
+		void ClearSearch()
+		{
+			if (_search != null && _search.text.Length != 0)
+				_search.text = string.Empty;
+			else
+				ApplySearch(string.Empty);
+		}
+
+		/// <summary>The current source's charts that match every word of the search text.</summary>
+		IReadOnlyList<OnlineCatalog.Entry> VisibleEntries()
+		{
+			if (!SourceSearches(_source) || _searchText.Length == 0)
+				return _entries;
+
+			string[] terms = _searchText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+			var hits = new List<OnlineCatalog.Entry>();
+			foreach (var entry in _entries)
+			{
+				bool all = true;
+				foreach (string term in terms)
+					if (!Contains(entry.Title, term) && !Contains(entry.Artist, term))
+					{
+						all = false;
+						break;
+					}
+
+				if (all)
+					hits.Add(entry);
+			}
+			return hits;
+		}
+
+		static bool Contains(string text, string term) =>
+			!string.IsNullOrEmpty(text) &&
+			text.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0;
+
+		/// <summary>
+		///     The search box. A UGUI <see cref="InputField" /> hands focus to the platform input method, so
+		///     touching it on PICO raises the headset's system keyboard.
+		/// </summary>
+		static InputField CreateSearchField(RectTransform panel, float y)
+		{
+			Image box = Arcade.Panel(panel, "SearchBox", Arcade.Tint, new Vector2(690f, 50f), new Vector2(-356f, y));
+			box.raycastTarget = true; // the touch router only clicks raycast targets
+			Text text = Arcade.Display(box.transform, "Text", string.Empty, 28, TextAnchor.MiddleLeft,
+				new Vector2(658f, 44f), Vector2.zero, Arcade.Ink, 20);
+			text.horizontalOverflow = HorizontalWrapMode.Overflow;
+			Text placeholder = Arcade.Display(box.transform, "Placeholder", string.Empty, 28, TextAnchor.MiddleLeft,
+				new Vector2(658f, 44f), Vector2.zero, Arcade.Muted, 20);
+			placeholder.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+			var field = box.gameObject.AddComponent<InputField>();
+			field.textComponent = text;
+			field.placeholder = placeholder;
+			field.targetGraphic = box;
+			field.lineType = InputField.LineType.SingleLine;
+			field.characterLimit = 48;
+			return field;
+		}
+
+
 		void ChangePage(int delta)
 		{
 			int page = _page + delta;
@@ -261,7 +413,7 @@ namespace AstroDX.Runtime.Presentation
 
 		void SelectRow(int row)
 		{
-			if (_busy || FirstEntry + row >= _entries.Count)
+			if (_busy || FirstEntry + row >= Visible.Count)
 				return;
 
 			_selectedRow = row;
@@ -273,13 +425,22 @@ namespace AstroDX.Runtime.Presentation
 		void RequestSelected()
 		{
 			if (_busy || IsInstalled(SelectedEntry)) return;
+			var entry = SelectedEntry;
+			if (entry == null) return;
+			if (entry.Plan != OnlineCatalog.DownloadPlan.None)
+			{
+				// Direct download: the app fetches the chart itself.
+				_requestCommunity?.Invoke(entry);
+				return;
+			}
 			if (_source != 0)
 			{
-				Application.OpenURL(SelectedEntry?.BrowserUrl ??
-					(_source == 4 ? CommunityChartCatalog.Talo : _source == 1 ? CommunityChartCatalog.Inote : CommunityChartCatalog.Wmc));
+				Application.OpenURL(entry.BrowserUrl ??
+					(_source == 4 ? CommunityChartCatalog.Talo :
+						_source == 1 ? CommunityChartCatalog.Inote : CommunityChartCatalog.Wmc));
 			}
-			else if (SelectedEntry != null)
-				_request?.Invoke(SelectedEntry.Id);
+			else if (entry.Id != Guid.Empty)
+				_request?.Invoke(entry.Id);
 		}
 
 		void RefreshPage()
@@ -287,12 +448,12 @@ namespace AstroDX.Runtime.Presentation
 			for (int i = 0; i < RowsPerPage; i++)
 			{
 				int entryIndex = FirstEntry + i;
-				bool visible = entryIndex < _entries.Count;
+				bool visible = entryIndex < Visible.Count;
 				UiBuilder.SetActive(_rows[i].gameObject, visible);
 				if (!visible)
 					continue;
 
-				OnlineCatalog.Entry entry = _entries[entryIndex];
+				OnlineCatalog.Entry entry = Visible[entryIndex];
 				_rowTitles[i].text = entry.Title;
 				_rowArtists[i].text = IsInstalled(entry)
 					? $"{_labels.Get(UiText.CatalogDownloaded)} · {entry.Artist}" : entry.Artist;
@@ -351,7 +512,14 @@ namespace AstroDX.Runtime.Presentation
 				_sourceTabs[i].interactable = !_busy;
 				Arcade.SetSelected(_sourceTabs[i], i == _source);
 			}
-			_download.interactable = !_busy && (_source != 0 || (_request != null && SelectedEntry != null && !IsInstalled(SelectedEntry)));
+			_download.interactable = !_busy && SelectedEntry != null &&
+				(SelectedEntry.Plan != OnlineCatalog.DownloadPlan.None ||
+					(_source == 0 && _request != null && !IsInstalled(SelectedEntry)));
+
+			bool search = SourceSearches(_source) && !_sourceLoading && !_sourceFailed && _entries.Count != 0;
+			UiBuilder.SetActive(_search.gameObject, search);
+			_search.interactable = !_busy && search;
+			_searchClear.gameObject.SetActive(search && _search.text.Length != 0);
 		}
 	}
 }

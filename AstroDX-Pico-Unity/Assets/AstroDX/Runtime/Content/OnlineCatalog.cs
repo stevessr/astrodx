@@ -17,6 +17,19 @@ namespace AstroDX.Runtime.Content
 			}
 		}
 
+		/// <summary>How the game fetches one community chart when the shop exposes a direct file.</summary>
+		internal enum DownloadPlan
+		{
+			/// <summary>No direct file: the browser handles the download (Majdata recommended list aside).</summary>
+			None,
+			/// <summary>A single .adx ZIP archive (TaloBot).</summary>
+			Archive,
+			/// <summary>maidata.txt plus a separate audio file, packed into an .adx archive (INOTE).</summary>
+			MaidataTrack,
+			/// <summary>A single-song archive that the shop builds on request (AWMC).</summary>
+			ShopArchive,
+		}
+
 		internal sealed class Entry
 		{
 			public readonly Guid Id;
@@ -25,6 +38,12 @@ namespace AstroDX.Runtime.Content
 			public readonly string BrowserUrl;
 			public readonly IReadOnlyList<Difficulty> Difficulties;
 
+			/// <summary>Stable identity across rescans, e.g. "inote:12061" or "talobot:True Love Song".</summary>
+			public readonly string Key;
+			/// <summary>Where the game downloads the chart, when <see cref="Plan"/> is not <see cref="DownloadPlan.None"/>.</summary>
+			public readonly string DownloadUrl;
+			public readonly DownloadPlan Plan;
+
 			public Entry(string id, string title, string artist, params Difficulty[] difficulties)
 			{
 				Id = Guid.Parse(id);
@@ -32,6 +51,8 @@ namespace AstroDX.Runtime.Content
 				Artist = artist;
 				Difficulties = Array.AsReadOnly(difficulties);
 			}
+
+			/// <summary>Browser-handled shop entry.</summary>
 			public Entry(string title, string artist, string browserUrl)
 			{
 				Title = title;
@@ -40,6 +61,18 @@ namespace AstroDX.Runtime.Content
 				Difficulties = Array.Empty<Difficulty>();
 			}
 
+			/// <summary>Shop entry with a direct download plan.</summary>
+			public Entry(string key, string title, string artist, string browserUrl,
+				DownloadPlan plan, string downloadUrl)
+			{
+				Title = title;
+				Artist = artist;
+				BrowserUrl = browserUrl;
+				Key = key;
+				Plan = plan;
+				DownloadUrl = downloadUrl;
+				Difficulties = Array.Empty<Difficulty>();
+			}
 		}
 
 		// Keep the recommended charts in the same order as docs/online-import/catalog.js.

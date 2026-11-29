@@ -111,6 +111,8 @@ namespace AstroDX.Runtime.Presentation
 		public Action OnlineImportRequested;
 #if UNITY_ANDROID
 		public Action<Guid> OnlineSongRequested;
+		/// <summary>Raised when a shop chart with a direct download plan is requested.</summary>
+		internal Action<OnlineCatalog.Entry> CommunitySongRequested;
 #endif
 		public Action SettingsRequested;
 		public Action SkinsRequested;
@@ -195,7 +197,8 @@ namespace AstroDX.Runtime.Presentation
 #if UNITY_ANDROID
 			_onlineCatalog = BuildBase("OnlineCatalogPanel");
 			_onlineCatalogPanel = new OnlineCatalogPanel(_onlineCatalog, _labels,
-				id => OnlineSongRequested?.Invoke(id), () => BackRequested?.Invoke());
+				id => OnlineSongRequested?.Invoke(id), entry => CommunitySongRequested?.Invoke(entry),
+				() => BackRequested?.Invoke());
 #endif
 
 			_labels.ApplyFont(Root);
@@ -823,7 +826,11 @@ namespace AstroDX.Runtime.Presentation
 				() => editor.gameObject.SetActive(false), 30);
 			editor.gameObject.SetActive(false);
 			Button(panel, "EditPause", UiText.LayoutGuide, new Vector2(220,62), new Vector2(-170,367),
-				() => { editor.SetAsLastSibling(); editor.gameObject.SetActive(true); }, 28);
+				() => {
+					editor.SetAsLastSibling();
+					preview.transform.SetAsLastSibling(); // the marker must stay above the guide text and OK for touches
+					editor.gameObject.SetActive(true);
+				}, 28);
 			Button price = null;
 			string PriceText() => $"COINS / PLAY: {_coinCost}";
 			price = Arcade.Button(panel, "CoinCost", PriceText(), new Vector2(260,62), new Vector2(-145,-399), () => {
@@ -1138,6 +1145,7 @@ namespace AstroDX.Runtime.Presentation
 
 #if UNITY_ANDROID
 		public void SetInstalledOnlineSongs(HashSet<Guid> ids) => _onlineCatalogPanel.SetInstalled(ids);
+		public void SetInstalledCommunitySongs(HashSet<string> keys) => _onlineCatalogPanel.SetInstalledCommunity(keys);
 		public void SetOnlineCatalogProgress(int stage, long received, long total) =>
 			_onlineCatalogPanel.SetProgress(stage, received, total);
 		public void SetOnlineCatalogStatus(string message, bool busy) => _onlineCatalogPanel.SetStatus(message, busy);

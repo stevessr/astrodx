@@ -231,6 +231,8 @@ namespace AstroDX.Runtime.Content
             if (!Directory.Exists(OnlineInbox)) return false;
             foreach (var package in Directory.EnumerateFiles(OnlineInbox, "majdata-*.adx"))
                 if (OnlineSongSource(package) != null) return true;
+            foreach (var package in Directory.EnumerateFiles(OnlineInbox, "community-*.adx"))
+                return true;
             return false;
         }
 
@@ -249,9 +251,8 @@ namespace AstroDX.Runtime.Content
         public ImportReport ImportOnlineInbox()
         {
             EnsureDirectories();
-            return Directory.Exists(OnlineInbox)
-                ? ImportOnlinePackages(Directory.GetFiles(OnlineInbox, "majdata-*.adx"))
-                : new ImportReport();
+            if (!Directory.Exists(OnlineInbox)) return new ImportReport();
+            return ImportOnlinePackages(Directory.GetFiles(OnlineInbox, "*.adx"));
         }
 
         private ImportReport ImportOnlinePackages(IEnumerable<string> packages)
@@ -289,10 +290,16 @@ namespace AstroDX.Runtime.Content
         {
             string file = Path.GetFileNameWithoutExtension(package);
             const string prefix = "majdata-";
-            if (!file.StartsWith(prefix, StringComparison.Ordinal)
-                || !Guid.TryParseExact(file.Substring(prefix.Length), "D", out Guid id)) return null;
-            return OnlineSongSource(id);
+            if (file.StartsWith(prefix, StringComparison.Ordinal) &&
+                Guid.TryParseExact(file.Substring(prefix.Length), "D", out Guid id))
+                return OnlineSongSource(id);
+            // Community packages carry their key in the archive's SOURCE.txt; the validator compares
+            // that marker against the requested entry, so the package name alone is not enough here.
+            return file.StartsWith("community-", StringComparison.Ordinal) ? CommunitySourcePrefix + file["community-".Length..] : null;
         }
+
+        /// <summary>Source marker prefix used by CommunityChartDownload packages.</summary>
+        internal const string CommunitySourcePrefix = "astrodx:";
 
         private static string OnlineSongSource(Guid id) => $"https://majdata.net/song?id={id:D}";
 
@@ -321,6 +328,31 @@ namespace AstroDX.Runtime.Content
             return result;
         }
 
+        /// <summary>Community-shop keys (astrodx: lines in SOURCE.txt) of songs already in the library.</summary>
+        internal static HashSet<string> InstalledCommunitySongs(ContentIndex index)
+        {
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var song in index.Songs)
+            {
+                if (string.IsNullOrEmpty(song.AudioPath) || song.Difficulties.Length == 0) continue;
+                try
+                {
+                    var source = new FileInfo(Path.Combine(song.Directory, "SOURCE.txt"));
+                    if (!source.Exists) continue;
+                    foreach (string line in File.ReadAllLines(source.FullName))
+                        if (line.StartsWith("astrodx:", StringComparison.Ordinal))
+                        {
+                            result.Add(line.Substring("astrodx:".Length));
+                            break;
+                        }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // An inaccessible source marker must not hide the rest of the library.
+                }
+            }
+            return result;
+        }
         private string FindOnlineSong(string source)
         {
             foreach (var directory in Directory.EnumerateDirectories(SongsDirectory))

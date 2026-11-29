@@ -38,13 +38,17 @@ Installed Majdata charts are marked **Downloaded** and cannot be queued again
 from the catalog. **Back** returns to the song library.
 
 Use the source tabs at the top of the download menu to browse **Majdata.Net**,
-[**INOTE**](https://adxdls.saop.cc/en/charts) or [**AWMC-MaiArchive**](https://download.wmc.pub/en/).
-The INOTE tab shows the charts on the site's public listing page; AWMC loads
-the index advertised on its home page. Select a song to open its own download
-page in the headset browser. Browser downloads and site checks are handled by
-the source site, not by the in-game downloader. Under **More sources**, select a site and open its download page. Options include
-[Mai2](https://mai2.moant.cn/), [TaloBot](https://adx.talobot.top/),
-[INOTE](https://adxdls.saop.cc/charts), [Majdata.Net](https://majdata.net/),
+[**INOTE**](https://adxdls.saop.cc/en/charts), [**AWMC-MaiArchive**](https://download.wmc.pub/en/)
+or [**TaloBot**](https://adx.talobot.top/). Every shop tab lists the shop's own catalog (the whole
+INOTE archive, AWMC's song index and TaloBot's chart list) and has a search box that filters the
+list by title or artist; touching the search box opens the headset's system keyboard.
+
+Selecting a chart downloads it straight from the shop — TaloBot's chart repo, INOTE's per-chart
+file table and AWMC's single-song API all serve files the game fetches itself, packs as `.adx` and
+imports like any Inbox package, with the download progress shown in the status bar. Charts whose
+shop does not expose a direct file still open that chart's own download page in the headset
+browser. Under **More sources**, select a site and open its download page. Options include
+[Mai2](https://mai2.moant.cn/), [Majdata.Net](https://majdata.net/),
 [Fanmade Portal](https://fanmadeportal.com/top/) and [SimaiHub](https://simaihub.dev/).
 For content you have permission to use, put the compatible chart-and-audio
 package into `AstroDX/Inbox/` and choose **Songs ▸ Import Files**.

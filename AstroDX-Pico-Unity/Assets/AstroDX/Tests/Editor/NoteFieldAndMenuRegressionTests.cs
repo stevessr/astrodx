@@ -1,5 +1,6 @@
 using System;
 using AstroDX.Runtime;
+using AstroDX.Runtime.Content;
 using AstroDX.Runtime.Presentation;
 using NUnit.Framework;
 using UnityEngine;
@@ -53,7 +54,8 @@ namespace AstroDX.Tests
 				Assert.IsTrue(surface.gameObject.activeInHierarchy);
 				var local = new Vector3(-312, 221, 0);
 				var pixels = camera.WorldToScreenPoint(surface.transform.TransformPoint(local));
-				surface.OnPointerClick(new PointerEventData(null) { position = pixels });
+				// A click is a press and release that never travel: the router reports it on pointer up.
+				surface.OnPointerUp(new PointerEventData(null) { position = pixels });
 				surface.transform.Find("Done").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 				Assert.IsFalse(surface.gameObject.activeSelf);
 				var hud = new HudUi(root.transform, camera);
@@ -65,6 +67,53 @@ namespace AstroDX.Tests
 				button.onClick.Invoke();
 				Assert.AreEqual(1, pauses);
 				Assert.AreEqual(local.x, PlayerPrefs.GetFloat(x), 1f);
+			}
+			finally
+			{
+				if (hx) PlayerPrefs.SetFloat(x, ox); else PlayerPrefs.DeleteKey(x);
+				if (hy) PlayerPrefs.SetFloat(y, oy); else PlayerPrefs.DeleteKey(y);
+				PlayerPrefs.Save();
+			}
+		}
+
+		[Test]
+		public void TouchDraggingThePausePreviewMovesItAndSavesOnRelease()
+		{
+			const string x = "AstroDX.PauseX", y = "AstroDX.PauseY";
+			bool hx = PlayerPrefs.HasKey(x), hy = PlayerPrefs.HasKey(y);
+			float ox = PlayerPrefs.GetFloat(x), oy = PlayerPrefs.GetFloat(y);
+			try
+			{
+				PlayerPrefs.SetFloat(x, 640f);
+				PlayerPrefs.SetFloat(y, -413f);
+				var menu = new MenuUi(root.transform, camera);
+				menu.ShowPanel(UiPanel.Settings);
+				menu.Root.position = camera.transform.position + camera.transform.forward * 2;
+				menu.Root.localScale = Vector3.one * 0.001f;
+				menu.Root.Find("SettingsPanel/EditPause").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+				var surface = menu.Root.Find("SettingsPanel/LayoutEditor").GetComponent<PausePlacementSurface>();
+				var marker = (RectTransform)surface.Marker;
+				Vector2 before = marker.anchoredPosition;
+				Vector2 target = before + new Vector2(-300f, 0f);
+
+				var events = new GameObject("Drag events", typeof(EventSystem)).GetComponent<EventSystem>();
+				events.transform.SetParent(root.transform);
+				Canvas.ForceUpdateCanvases();
+				camera.Render();
+				var router = new MenuTouchRouter(events, camera, new[] { menu.Canvas }, null);
+				Vector3 WorldAt(Vector2 anchor) => surface.transform.TransformPoint(new Vector3(anchor.x, anchor.y, 0f));
+
+				router.Process(1, new Vector3(0f, -3f, 0f), true);                      // arm far from the panel
+				router.Process(1, WorldAt(before) - Vector3.forward * 0.005f, true);    // press on the preview
+				router.Process(1, WorldAt(target) - Vector3.forward * 0.005f, true);    // drag to the target
+				Assert.IsTrue(surface.Dragging, "a travelling press must light the grabbed preview");
+				router.Process(1, WorldAt(target) - Vector3.forward * 0.12f, true);     // release
+				router.Dispose();
+
+				Assert.IsFalse(surface.Dragging, "the highlight must drop with the pointer");
+				Assert.That(marker.anchoredPosition.x, Is.EqualTo(target.x).Within(1f));
+				Assert.AreEqual(target.x, PlayerPrefs.GetFloat(x), 1f);
+				Assert.AreEqual(before.y, marker.anchoredPosition.y, 1f);
 			}
 			finally
 			{
@@ -410,8 +459,65 @@ namespace AstroDX.Tests
 			Assert.That(Button(sources, "Majdata.Net").interactable, Is.True);
 			Assert.That(Button(sources, "INOTE").interactable, Is.True);
 			Assert.That(Button(sources, "AWMC").interactable, Is.True);
+			Assert.That(Button(sources, "TaloBot").interactable, Is.True);
+
+			// The search box exists, is localized, and filters the shop list live.
+			var search = panel.Find("SearchBox").GetComponent<UnityEngine.UI.InputField>();
+			Assert.That(search, Is.Not.Null);
+			Assert.That(search.placeholder.GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("Search charts…"));
+			search.text = "Ex-AID";
+			Assert.That(panel.Find("SongRow0/Label").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("EX-AID"));
+			Assert.That(panel.Find("SearchClear").gameObject.activeSelf, Is.True);
+			panel.Find("SearchClear").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(search.text, Is.Empty);
+			Assert.That(panel.Find("SearchClear").gameObject.activeSelf, Is.False);
+
+			// The More sources tab hides the search box (no list to filter).
+			Button(sources, "WebSources").onClick.Invoke();
+			Assert.That(search.gameObject.activeSelf, Is.False);
+
 			Button(panel, "Back").onClick.Invoke();
 			Assert.That(menu.Current, Is.EqualTo(UiPanel.Library));
+		}
+
+		[Test]
+		public void CommunityShopCatalogParsersReadTheLivePayloadShapes()
+		{
+			const string inotePage = "self.__next_f.push([1,\\\"2d:[\\\"$\\\",\\\"$L31\\\",null,{\\\"entries\\\":[" +
+				"{\"id\":\"10-love-joy\",\"slug\":\"10\",\"title\":\"LOVE ＆ JOY\",\"artist\":\"Yoko\",\"assets\":{}}," +
+				"{\"id\":\"12061-xodus\",\"slug\":\"12061\",\"title\":\"XODUS\",\"artist\":\"DJ Myosuke\"}]}]\"";
+			var inote = CommunityChartCatalog.ParseInotePage(inotePage);
+			Assert.That(inote.Count, Is.EqualTo(2));
+			Assert.That(inote[0].Title, Is.EqualTo("LOVE ＆ JOY"));
+			Assert.That(inote[0].Artist, Is.EqualTo("Yoko"));
+			Assert.That(inote[0].BrowserUrl, Is.EqualTo("https://adxdls.saop.cc/en/charts/10"));
+			Assert.That(inote[1].BrowserUrl, Is.EqualTo("https://adxdls.saop.cc/en/charts/12061"));
+
+			const string taloJson = "[{\"title\":\"True Love Song\",\"type\":\"SD\",\"_chartFile\":\"True Love Song\","
+				+ "\"basic_info\":{\"artist\":\"Kai\"}},{\"title\":\"Dup\",\"type\":\"DX\",\"_chartFile\":\"True Love Song\",\"basic_info\":{\"artist\":\"Kai\"}}]";
+			var talo = CommunityChartCatalog.ParseTalo(taloJson);
+			Assert.That(talo.Count, Is.EqualTo(1));
+			Assert.That(talo[0].Title, Is.EqualTo("True Love Song"));
+			Assert.That(talo[0].Artist, Is.EqualTo("SD Kai"));
+			Assert.That(talo[0].BrowserUrl, Does.StartWith("https://adx.talobot.top/?q="));
+
+			const string wmcJson = "[{\"title\":\"1000\",\"displayName\":\"[DX] 1000\",\"artist\":\"いよわ\",\"shortid\":\"011630\",\"versionFolder\":\"BUDDiES\",\"folderName\":\"1000 [DX]\"},"
+				+ "{\"title\":\"bad\",\"displayName\":\"\",\"artist\":\"x\",\"shortid\":\"abc\"}]";
+			var wmc = CommunityChartCatalog.ParseWmc(wmcJson);
+			Assert.That(wmc.Count, Is.EqualTo(1));
+			Assert.That(wmc[0].Title, Is.EqualTo("[DX] 1000"));
+			Assert.That(wmc[0].Artist, Is.EqualTo("いよわ"));
+			Assert.That(wmc[0].BrowserUrl, Is.EqualTo("https://download.wmc.pub/en/song/011630"));
+
+			// Shops that publish direct files carry a download plan; the game imports those itself.
+			Assert.That(talo[0].Plan, Is.EqualTo(Content.OnlineCatalog.DownloadPlan.Archive));
+			Assert.That(talo[0].DownloadUrl, Is.EqualTo(
+				"https://cnb.cool/sulieripple/mai-charts/-/git/raw/main/charts/True%20Love%20Song.adx?download=true"));
+			Assert.That(inote[0].Plan, Is.EqualTo(Content.OnlineCatalog.DownloadPlan.None),
+				"charts absent from specs.json stay browser-only");
+			Assert.That(wmc[0].Plan, Is.EqualTo(Content.OnlineCatalog.DownloadPlan.ShopArchive));
+			Assert.That(wmc[0].DownloadUrl, Is.EqualTo(
+				"https://download.wmc.pub/api/download/BUDDiES/1000%20%5BDX%5D/adx"));
 		}
 #endif
 

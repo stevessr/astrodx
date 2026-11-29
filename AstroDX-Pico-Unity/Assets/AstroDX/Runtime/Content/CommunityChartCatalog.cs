@@ -9,125 +9,391 @@ using UnityEngine;
 
 namespace AstroDX.Runtime.Content
 {
+	/// <summary>
+	///     Listings of the community shops that hand their files out on their own web pages: INOTE,
+	///     AWMC-MaiArchive and TaloBot.
+	///     <para>
+	///     INOTE renders every chart into one page; its embedded catalog data carries all 1900+ of them,
+	///     while the visible cards only cover the first screen. AWMC's pages sit behind an anti-automation
+	///     guard, so its song index (the JSON feed the page itself loads) is fetched instead. TaloBot
+	///     publishes its index as data/music_data_extended.json. Every loader was verified against the
+	///     live listings at the time of writing; a shop that changes its page shape fails loudly and the
+	///     menu falls back to that shop's browser entry.
+	///     </para>
+	///     <para>
+	///     A listing that cannot be read throws; the menu then keeps offering that shop's browser entry
+	///     alone, which still downloads the chart.
+	///     </para>
+	/// </summary>
 	internal static class CommunityChartCatalog
 	{
+		/// <summary>INOTE chart archive; a chart page is <c>/en/charts/{slug}</c>.</summary>
 		internal const string Inote = "https://adxdls.saop.cc/en/charts";
+		internal const string InoteHost = "https://adxdls.saop.cc";
+
+		/// <summary>AWMC-MaiArchive; a chart page is <c>/en/song/{shortid}</c>.</summary>
 		internal const string Wmc = "https://download.wmc.pub/en/";
-		const int Limit = 8 * 1024 * 1024;
-		static readonly TimeSpan ParseTimeout = TimeSpan.FromSeconds(2);
-		static readonly Regex Cards = new(@"<a\b[^>]*\bdata-chart-card=""true""[^>]*\bhref=""/en/charts/([0-9]{1,12})""[^>]*>(.*?)</a>",
-			RegexOptions.Singleline | RegexOptions.CultureInvariant, ParseTimeout);
-		static readonly Regex Title = new(@"<h3\b[^>]*>(.*?)</h3>", RegexOptions.Singleline, ParseTimeout);
-		static readonly Regex Artist = new(@"<p\b[^>]*>(.*?)</p>", RegexOptions.Singleline, ParseTimeout);
-		static readonly Regex Tags = new(@"<[^>]+>", RegexOptions.None, ParseTimeout);
-		static readonly Regex Feed = new(@"https://when\.axql\.love/data/songs/[0-9a-f]{8,64}\.v2\.json(?="")",
-			RegexOptions.CultureInvariant, ParseTimeout);
-		static readonly Regex WmcId = new(@"\A[0-9]{1,12}\z", RegexOptions.CultureInvariant, ParseTimeout);
 
-		[Serializable]
-		sealed class WmcFeed { public WmcSong[] songs; }
-		[Serializable]
-		sealed class WmcSong { public string title, displayName, artist, shortid; }
-
+		/// <summary>TaloBot; a chart is opened by its site search, <c>/?q={term}</c>.</summary>
 		internal const string Talo = "https://adx.talobot.top/";
 
-		[Serializable] sealed class TaloFeed { public TaloSong[] songs; }
-		[Serializable] sealed class TaloSong { public string title, type, _chartFile; public TaloInfo basic_info; }
-		[Serializable] sealed class TaloInfo { public string artist; }
+		const string WmcFeedUrl = "https://download.wmc.pub/cdn/v1/data/songs";
+		const int Limit = 32 * 1024 * 1024;
+		const int TotalTimeoutMilliseconds = 45000;
+		const int SocketTimeoutMilliseconds = 12000;
+		const int MaxRedirects = 4;
 
-		internal static IReadOnlyList<OnlineCatalog.Entry> LoadTalo()
+		static readonly TimeSpan ParseTimeout = TimeSpan.FromSeconds(2);
+
+
+		[Serializable]
+		sealed class TaloFeed { public TaloSong[] songs; }
+		[Serializable]
+		sealed class TaloSong
 		{
-			string json = Fetch(Talo + "data/music_data_extended.json");
-			var feed = JsonUtility.FromJson<TaloFeed>("{\"songs\":" + json + "}");
-			var rows = new List<OnlineCatalog.Entry>();
+			public string title, type, _chartFile;
+			public TaloInfo basic_info;
+		}
+		[Serializable]
+		sealed class TaloInfo { public string artist; }
+
+		[Serializable]
+		sealed class WmcFeed { public WmcEntry[] entries; }
+		[Serializable]
+		sealed class WmcEntry { public string title, displayName, artist, shortid, versionFolder, folderName; }
+
+		internal const string TaloCharts = "https://cnb.cool/sulieripple/mai-charts/-/git/raw/main/charts/";
+
+		/// <summary>Reads TaloBot's song index; each chart downloads straight from the shop's chart repo.</summary>
+		internal static IReadOnlyList<OnlineCatalog.Entry> LoadTalo() =>
+			RequireSongs(BindTalo(JsonUtility.FromJson<TaloFeed>("{\"songs\":" + Fetch(Talo + "data/music_data_extended.json") + "}")));
+
+		/// <summary>Reads INOTE's listing, which embeds the whole catalog in its page JSON data.</summary>
+		internal static IReadOnlyList<OnlineCatalog.Entry> LoadInote() =>
+			RequireSongs(BindInote(JsonUtility.FromJson<InotePayload>(ExtractInoteCatalog(Fetch(Inote)))));
+
+		/// <summary>
+		///     Pulls the catalog object out of the page's flight chunk, the script the server fills with the whole
+		///     chart list. The chunk is a JSON string literal, so it is decoded first and the entries object is then
+		///     cut out with a brace scan for JsonUtility.
+		/// </summary>
+		/// </summary>
+		internal static string ExtractInoteCatalog(string html)
+		{
+			int key = html.IndexOf(InoteKeyRaw, StringComparison.Ordinal);
+			if (key < 0)
+				throw new InvalidDataException("INOTE catalog payload not found.");
+			// The page embeds the chart list as a JSON string inside one flight chunk script. Decode
+			// that string, then cut out the entries object with a brace scan so JsonUtility sees only
+			// the object it can map.
+			int push = html.LastIndexOf("push([1,\"", key, StringComparison.Ordinal);
+			if (push < 0)
+				throw new InvalidDataException("INOTE catalog payload not found.");
+			int labelEnd = html.IndexOf(':', push + 9);
+			if (labelEnd < 0)
+				throw new InvalidDataException("INOTE catalog payload not found.");
+			int open = html.IndexOf('"', labelEnd);
+			if (open < 0)
+				throw new InvalidDataException("INOTE catalog payload is truncated.");
+			var text = new StringBuilder(4096);
+			for (int i = open + 1; i < html.Length; i++)
+			{
+				char c = html[i];
+				if (c == '\\' && i + 1 < html.Length)
+				{
+					char next = html[++i];
+					text.Append(next switch
+					{
+						'n' => '\n',
+						't' => '\t',
+						'r' => '\r',
+						'"' => '"',
+						'\\' => '\\',
+						'/' => '/',
+						_ => next,
+					});
+					continue;
+				}
+				if (c == '"')
+					break;
+				text.Append(c);
+			}
+			string json = text.ToString();
+			int entries = json.IndexOf(InoteKey, StringComparison.Ordinal);
+			if (entries < 0)
+				throw new InvalidDataException("INOTE catalog payload not found.");
+			int depth = 0;
+			for (int i = entries; i < json.Length; i++)
+			{
+				char c = json[i];
+				if (c == '{') depth++;
+				else if (c == '}' && --depth == 0)
+					return json.Substring(entries, i - entries + 1);
+			}
+			throw new InvalidDataException("INOTE catalog payload is truncated.");
+		}
+
+		// The escaped form of the catalog key as it appears in the page and in the decoded chunk.
+		// The page serves the catalog chunk inside a JSON string literal, so its quotes arrive escaped
+		// (backslash + quote) and only become plain quotes once the chunk is decoded. Both forms are
+		// built at runtime so strings inlined at the call sites cannot be confused with them.
+		const char Quote = (char)34;
+		const char Backslash = (char)92;
+		static readonly string InoteKey = new string(new[] { '{', Quote, 'e', 'n', 't', 'r', 'i', 'e', 's', Quote, ':', '[' });
+		static readonly string InoteKeyRaw = new string(new[] { '{', Backslash, Quote, 'e', 'n', 't', 'r', 'i', 'e', 's', Backslash, Quote, ':', '[' });
+
+		static readonly Regex InoteId = new(@"\A[0-9]{1,12}\z", RegexOptions.CultureInvariant, ParseTimeout);
+
+		[Serializable]
+		sealed class InotePayload { public InoteEntry[] entries; }
+		[Serializable]
+		sealed class InoteEntry
+		{
+			public string id, slug, title, artist;
+		}
+		/// <summary>Reads AWMC's song index feed, the list the site's own download view shows.</summary>
+		internal static IReadOnlyList<OnlineCatalog.Entry> LoadWmc() =>
+			RequireSongs(BindWmc(JsonUtility.FromJson<WmcFeed>("{\"entries\":" + Fetch(WmcFeedUrl) + "}")));
+
+		static readonly Regex WmcId = new(@"\A[0-9]{1,12}\z", RegexOptions.CultureInvariant, ParseTimeout);
+
+		/// <summary>Follows one redirect chain and reads the body into memory.</summary>
+		static string Fetch(string url)
+		{
+			var deadline = new CancellationTokenSource(TotalTimeoutMilliseconds);
+			var uri = new Uri(url);
+			try
+			{
+				for (int redirects = 0; redirects <= MaxRedirects; redirects++)
+				{
+					var request = (HttpWebRequest)WebRequest.Create(uri);
+					request.AllowAutoRedirect = false;
+					request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+					request.Timeout = request.ReadWriteTimeout = SocketTimeoutMilliseconds;
+					request.UserAgent = "AstroDX-OnlineImport/1.0";
+					using var abort = deadline.Token.Register(request.Abort);
+					using var response = Get(request);
+					int status = (int)response.StatusCode;
+					if (status is 301 or 302 or 303 or 307 or 308)
+					{
+						string location = response.Headers[HttpResponseHeader.Location];
+						if (redirects == MaxRedirects || string.IsNullOrWhiteSpace(location) ||
+						    !Uri.TryCreate(uri, location, out uri))
+							throw new InvalidDataException("Invalid chart catalog redirect chain.");
+						continue;
+					}
+
+					if (status != 200 || response.ContentLength > Limit)
+						throw new InvalidDataException("Unexpected chart catalog response.");
+					using var input = response.GetResponseStream();
+					using var body = new MemoryStream();
+					var buffer = new byte[16384];
+					int read;
+					while ((read = input.Read(buffer, 0, buffer.Length)) != 0)
+					{
+						if (body.Length + read > Limit)
+							throw new InvalidDataException("Chart catalog exceeds size limit.");
+						body.Write(buffer, 0, read);
+					}
+					deadline.Token.ThrowIfCancellationRequested();
+					return Encoding.UTF8.GetString(body.ToArray());
+				}
+				throw new InvalidDataException("Invalid chart catalog redirect chain.");
+			}
+			catch (Exception error) when (deadline.IsCancellationRequested)
+			{
+				throw new IOException("Chart catalog download timed out.", error);
+			}
+			finally
+			{
+				deadline.Dispose();
+			}
+		}
+
+		static HttpWebResponse Get(HttpWebRequest request)
+		{
+			try
+			{
+				return (HttpWebResponse)request.GetResponse();
+			}
+			catch (WebException error) when (error.Response is HttpWebResponse response)
+			{
+				return response;
+			}
+		}
+
+		static string First(string value) =>
+			string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+		/// <summary>TaloBot chart files drop the characters Windows forbids in a file name.</summary>
+		static string Sanitize(string value)
+		{
+			string Forbidden = "<>:" + (char)34 + "/" + (char)92 + "|?*";
+			var text = new StringBuilder(value.Trim().Length);
+			foreach (char c in value.Trim())
+				if (Forbidden.IndexOf(c) < 0)
+					text.Append(c);
+			return text.ToString();
+		}
+
+		/// <summary>Test hook: parse one INOTE page's embedded catalog payload.</summary>
+		internal static IReadOnlyList<OnlineCatalog.Entry> ParseInotePage(string page) =>
+			BindInote(JsonUtility.FromJson<InotePayload>(ExtractInoteCatalog(page)));
+
+		/// <summary>Test hook: parse TaloBot's index JSON (a bare array).</summary>
+		internal static IReadOnlyList<OnlineCatalog.Entry> ParseTalo(string json) =>
+			BindTalo(JsonUtility.FromJson<TaloFeed>("{\"songs\":" + json + "}"));
+
+		/// <summary>Test hook: parse AWMC's song index JSON (a bare array).</summary>
+		internal static IReadOnlyList<OnlineCatalog.Entry> ParseWmc(string json) =>
+			BindWmc(JsonUtility.FromJson<WmcFeed>("{\"entries\":" + json + "}"));
+
+		static Dictionary<string, InoteSpec> _inoteSpecs;
+
+		/// <summary>
+		///     INOTE's per-chart file table: maidata.txt on this host plus track/bg/pv on the per-group
+		///     CDN, keyed by chart slug. JsonUtility cannot map a dictionary, so the top-level keys are
+		///     found with a targeted scan (every key is a numeric slug followed by a spec object).
+		/// </summary>
+		static Dictionary<string, InoteSpec> InoteSpecs
+		{
+			get
+			{
+				if (_inoteSpecs != null) return _inoteSpecs;
+				_inoteSpecs = new Dictionary<string, InoteSpec>(StringComparer.Ordinal);
+				try
+				{
+					string json = Fetch(InoteHost + "/charts/specs.json");
+					int i = 0;
+					while ((i = json.IndexOf(Quote, i)) >= 0)
+					{
+						int close = json.IndexOf(Quote, i + 1);
+						if (close < 0) break;
+						string slug = json.Substring(i + 1, close - i - 1);
+						if (slug.Length > 0 && InoteId.IsMatch(slug) &&
+						    close + 1 < json.Length && json[close + 1] == ':')
+						{
+							int open = json.IndexOf('{', close + 1);
+							if (open < 0) break;
+							int depth = 0, end = -1;
+							for (int p = open; p < json.Length; p++)
+							{
+								char c = json[p];
+								if (c == '{') depth++;
+								else if (c == '}' && --depth == 0) { end = p; break; }
+							}
+							if (end < 0) break;
+							var spec = JsonUtility.FromJson<InoteSpec>(json.Substring(open, end - open + 1));
+							if (spec?.files != null) _inoteSpecs[slug] = spec;
+							i = end + 1;
+						}
+						else
+						{
+							i = close + 1;
+						}
+					}
+				}
+				catch (Exception error) when (error is IOException or WebException or InvalidDataException)
+				{
+					// The table only enables direct downloads; without it every entry stays browser-only.
+				}
+				return _inoteSpecs;
+			}
+		}
+
+		[Serializable]
+		sealed class InoteSpec
+		{
+			public string dir, groupDir, genreDir;
+			public InoteSpecFile[] files;
+		}
+		[Serializable]
+		sealed class InoteSpecFile
+		{
+			public string name, url;
+			public long bytes;
+		}
+
+		static IReadOnlyList<OnlineCatalog.Entry> BindInote(InotePayload payload)
+		{
+			var specs = InoteSpecs;
+			var songs = new List<OnlineCatalog.Entry>();
+			var seen = new HashSet<string>(StringComparer.Ordinal);
+			foreach (var entry in payload?.entries ?? Array.Empty<InoteEntry>())
+			{
+				if (entry?.slug == null || !InoteId.IsMatch(entry.slug) || !seen.Add(entry.slug)) continue;
+				string title = First(entry.title);
+				if (title == null) continue;
+				string artist = First(entry.artist) ?? "";
+				specs.TryGetValue(entry.slug, out var spec);
+				string maidata = spec == null ? null : FileUrl(spec, "maidata.txt");
+				string track = spec == null ? null : FileUrl(spec, "track.mp3");
+				if (maidata == null || track == null)
+				{
+					// No verified file pair: keep the browser flow for this chart.
+					songs.Add(new OnlineCatalog.Entry(title, artist, Inote + "/" + entry.slug));
+					continue;
+				}
+				songs.Add(new OnlineCatalog.Entry("inote:" + entry.slug, title, artist, Inote + "/" + entry.slug,
+					OnlineCatalog.DownloadPlan.MaidataTrack, maidata + "|" + track));
+			}
+			return songs;
+		}
+
+		/// <summary>Resolves one INOTE spec file: absolute for the CDN, site-relative for maidata.</summary>
+		static string FileUrl(InoteSpec spec, string name)
+		{
+			foreach (var file in spec.files ?? Array.Empty<InoteSpecFile>())
+				if (file?.name == name && !string.IsNullOrEmpty(file.url))
+					return file.url.StartsWith("http", StringComparison.Ordinal)
+						? file.url : InoteHost + file.url;
+			return null;
+		}
+
+		static IReadOnlyList<OnlineCatalog.Entry> BindTalo(TaloFeed feed)
+		{
+			var songs = new List<OnlineCatalog.Entry>();
+			var seen = new HashSet<string>(StringComparer.Ordinal);
 			foreach (var song in feed?.songs ?? Array.Empty<TaloSong>())
 			{
 				if (song == null || string.IsNullOrWhiteSpace(song.title)) continue;
-				string query = string.IsNullOrWhiteSpace(song._chartFile) ? song.title : song._chartFile;
-				rows.Add(new OnlineCatalog.Entry(song.title, (song.type + " " + song.basic_info?.artist).Trim(),
-					Talo + "?q=" + Uri.EscapeDataString(query)));
+				string file = string.IsNullOrWhiteSpace(song._chartFile) ? song.title.Trim() : song._chartFile;
+				if (!seen.Add(file)) continue;
+				string artist = (song.type + " " + song.basic_info?.artist).Trim();
+				songs.Add(new OnlineCatalog.Entry("talobot:" + Sanitize(file),
+					song.title.Trim(), artist, Talo + "?q=" + Uri.EscapeDataString(file),
+					OnlineCatalog.DownloadPlan.Archive,
+					TaloCharts + Uri.EscapeDataString(Sanitize(file) + ".adx") + "?download=true"));
 			}
-			return RequireSongs(rows);
+			return songs;
 		}
 
-		internal static IReadOnlyList<OnlineCatalog.Entry> Load(bool inote)
-		{
-			if (inote)
-				return ParseInote(Fetch(Inote));
-			string url = FindWmcFeed(Fetch(Wmc));
-			return ParseWmc(Fetch(url));
-		}
-
-		internal static IReadOnlyList<OnlineCatalog.Entry> ParseInote(string html)
+		static IReadOnlyList<OnlineCatalog.Entry> BindWmc(WmcFeed feed)
 		{
 			var songs = new List<OnlineCatalog.Entry>();
 			var seen = new HashSet<string>(StringComparer.Ordinal);
-			foreach (Match card in Cards.Matches(html))
+			foreach (var entry in feed?.entries ?? Array.Empty<WmcEntry>())
 			{
-				string id = card.Groups[1].Value;
-				string title = ReadTag(Title, card.Groups[2].Value);
-				if (title.Length != 0 && seen.Add(id))
-					songs.Add(new OnlineCatalog.Entry(title, ReadTag(Artist, card.Groups[2].Value), Inote + "/" + id));
+				string title = First(entry?.displayName) ?? First(entry?.title);
+				if (entry?.shortid == null || !WmcId.IsMatch(entry.shortid) || title == null ||
+				    !seen.Add(entry.shortid)) continue;
+				// The shop builds single-song archives on request; the URL shape comes from the site's own
+				// download buttons (/api/download/{versionFolder}/{folderName}/{format}). versionFolder and
+				// folderName arrive on the song list entries themselves.
+				string folder = Uri.EscapeDataString(First(entry.versionFolder) ?? "");
+				string name = Uri.EscapeDataString(First(entry.folderName) ?? "");
+				string download = folder.Length > 0 && name.Length > 0
+					? Wmc + "api/download/" + folder + "/" + name + "/adx"
+					: null;
+				songs.Add(download == null
+					? new OnlineCatalog.Entry(title, First(entry.artist) ?? "", Wmc + "song/" + entry.shortid)
+					: new OnlineCatalog.Entry("awmc:" + entry.shortid, title, First(entry.artist) ?? "",
+						Wmc + "song/" + entry.shortid, OnlineCatalog.DownloadPlan.ShopArchive, download));
 			}
-			return RequireSongs(songs);
+			return songs;
 		}
 
-		static string ReadTag(Regex pattern, string html)
-		{
-			Match match = pattern.Match(html);
-			return match.Success ? WebUtility.HtmlDecode(Tags.Replace(match.Groups[1].Value, "")).Trim() : "";
-		}
-
-		internal static string FindWmcFeed(string html)
-		{
-			Match match = Feed.Match(html);
-			if (!match.Success)
-				throw new InvalidDataException("AWMC catalog feed not found.");
-			return match.Value;
-		}
-
-		internal static IReadOnlyList<OnlineCatalog.Entry> ParseWmc(string json)
-		{
-			var songs = new List<OnlineCatalog.Entry>();
-			var seen = new HashSet<string>(StringComparer.Ordinal);
-			var feed = JsonUtility.FromJson<WmcFeed>("{\"songs\":" + json + "}");
-			foreach (var item in feed?.songs ?? Array.Empty<WmcSong>())
-			{
-				if (item == null || item.shortid == null || !WmcId.IsMatch(item.shortid)) continue;
-				string title = string.IsNullOrWhiteSpace(item.displayName) ? item.title : item.displayName;
-				if (!string.IsNullOrWhiteSpace(title) && seen.Add(item.shortid))
-					songs.Add(new OnlineCatalog.Entry(title.Trim(), item.artist ?? "", Wmc + "song/" + item.shortid));
-			}
-			return RequireSongs(songs);
-		}
-
-		static IReadOnlyList<OnlineCatalog.Entry> RequireSongs(List<OnlineCatalog.Entry> songs) =>
+		static IReadOnlyList<OnlineCatalog.Entry> RequireSongs(IReadOnlyList<OnlineCatalog.Entry> songs) =>
 			songs.Count > 0 ? songs : throw new InvalidDataException("No charts found in the source catalog.");
-
-		static string Fetch(string url)
-		{
-			var request = (HttpWebRequest)WebRequest.Create(url);
-			request.AllowAutoRedirect = false;
-			request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-			request.Timeout = request.ReadWriteTimeout = 10000;
-			request.UserAgent = "AstroDX-OnlineImport/1.0";
-			using var timeout = new CancellationTokenSource(18000);
-			using var abort = timeout.Token.Register(request.Abort);
-			using var response = (HttpWebResponse)request.GetResponse();
-			if (response.StatusCode != HttpStatusCode.OK || response.ContentLength > Limit)
-				throw new InvalidDataException("Unexpected chart catalog response.");
-			using var input = response.GetResponseStream();
-			using var body = new MemoryStream();
-			var buffer = new byte[16384];
-			int read;
-			while ((read = input.Read(buffer, 0, buffer.Length)) != 0)
-			{
-				if (body.Length + read > Limit)
-					throw new InvalidDataException("Chart catalog exceeds size limit.");
-				body.Write(buffer, 0, read);
-			}
-			timeout.Token.ThrowIfCancellationRequested();
-			return Encoding.UTF8.GetString(body.ToArray());
-		}
 	}
 }
