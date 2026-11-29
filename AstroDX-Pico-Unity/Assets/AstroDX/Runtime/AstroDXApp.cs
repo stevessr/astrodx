@@ -517,8 +517,10 @@ namespace AstroDX.Runtime
 				}
 			}
 
+			bool pinching = inputHub != null && _cabinetGrab.TickPinches(board, inputHub.MenuTouches, inputHub.MenuTouchCount,
+				_phase.Current != AppPhase.Playing && !grabbingCabinet);
 			_menuTouch.BeginFrame();
-			if (inputHub != null)
+			if (inputHub != null && !pinching && !grabbingCabinet)
 			{
 				for (int i = 0; i < inputHub.MenuTouchCount; i++)
 				{

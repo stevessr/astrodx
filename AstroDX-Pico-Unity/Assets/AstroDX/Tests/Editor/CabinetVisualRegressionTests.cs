@@ -33,6 +33,18 @@ namespace AstroDX.EditModeTests
 		}
 
 		[Test]
+		public void BothStationBodiesKeepTheirOwnAuthoredAlbedo()
+		{
+			CreateCabinet();
+			var machine = _root.transform.Find("AstroDXCabinet");
+			foreach (var station in new[] { "P1", "P2" })
+			{
+				var body = machine.Find("Body " + station).GetComponent<Renderer>().sharedMaterial;
+				Assert.That(body.GetTexture("_BaseMap")?.name, Is.EqualTo("Body" + station + "Texture"));
+			}
+		}
+
+		[Test]
 		public void RightPlayfieldCopiesTheLiveBoardAndCanBeDisabled()
 		{
 			_root = new GameObject("Cabinet mirror fixture");

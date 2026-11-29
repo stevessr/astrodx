@@ -29,6 +29,27 @@ namespace AstroDX.Runtime.Content
 		[Serializable]
 		sealed class WmcSong { public string title, displayName, artist, shortid; }
 
+		internal const string Talo = "https://adx.talobot.top/";
+
+		[Serializable] sealed class TaloFeed { public TaloSong[] songs; }
+		[Serializable] sealed class TaloSong { public string title, type, _chartFile; public TaloInfo basic_info; }
+		[Serializable] sealed class TaloInfo { public string artist; }
+
+		internal static IReadOnlyList<OnlineCatalog.Entry> LoadTalo()
+		{
+			string json = Fetch(Talo + "data/music_data_extended.json");
+			var feed = JsonUtility.FromJson<TaloFeed>("{\"songs\":" + json + "}");
+			var rows = new List<OnlineCatalog.Entry>();
+			foreach (var song in feed?.songs ?? Array.Empty<TaloSong>())
+			{
+				if (song == null || string.IsNullOrWhiteSpace(song.title)) continue;
+				string query = string.IsNullOrWhiteSpace(song._chartFile) ? song.title : song._chartFile;
+				rows.Add(new OnlineCatalog.Entry(song.title, (song.type + " " + song.basic_info?.artist).Trim(),
+					Talo + "?q=" + Uri.EscapeDataString(query)));
+			}
+			return RequireSongs(rows);
+		}
+
 		internal static IReadOnlyList<OnlineCatalog.Entry> Load(bool inote)
 		{
 			if (inote)

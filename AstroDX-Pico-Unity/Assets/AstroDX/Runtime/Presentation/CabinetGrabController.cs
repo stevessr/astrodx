@@ -25,6 +25,8 @@ namespace AstroDX.Runtime.Presentation
 		const float GripThreshold = 0.55f;
 
 		bool _grabbing;
+		bool _twoHands;
+		Vector3 _previousMidpoint, _previousSpan;
 		XRNode _grabHand;
 		float _grabDistance;
 		Vector3 _grabOffset;
@@ -41,10 +43,20 @@ namespace AstroDX.Runtime.Presentation
 		{
 			if (!allowed || board == null || trackingRoot == null || deltaTime <= 0f)
 			{
-				_grabbing = false;
+				_twoHands = _grabbing = false;
 				_hasSmoothedPos = false;
 				return false;
 			}
+
+			bool left = TryReadGripController(XRNode.LeftHand, trackingRoot, out var l, out _, out _, out var lg) && lg;
+			bool right = TryReadGripController(XRNode.RightHand, trackingRoot, out var r, out _, out _, out var rg) && rg;
+			if (left && right)
+			{
+				MovePair(board, l, r, _twoHands, ref _previousMidpoint, ref _previousSpan);
+				_twoHands = _grabbing = true;
+				return true;
+			}
+			if (_twoHands) _twoHands = _grabbing = false;
 
 			float clampedDt = Mathf.Min(deltaTime, 0.05f);
 
@@ -57,7 +69,7 @@ namespace AstroDX.Runtime.Presentation
 					return true;
 				}
 
-				_grabbing = false;
+				_twoHands = _grabbing = false;
 				_hasSmoothedPos = false;
 			}
 
@@ -68,6 +80,46 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			return false;
+		}
+
+		bool _pinching;
+		Vector3 _handMid, _handSpan;
+		public bool TickPinches(Transform board, MenuTouchSample[] samples, int count, bool allowed)
+		{
+			Vector3 lt = default, li = default, rt = default, ri = default;
+			int mask = 0;
+			for (int i = 0; allowed && i < count; i++)
+			{
+				var p = samples[i];
+				if (!p.Tracked) continue;
+				switch (p.Id) // PICO: thumb and index fingertips of each hand.
+				{
+					case 0: lt = p.WorldPoint; mask |= 1; break;
+					case 1: li = p.WorldPoint; mask |= 2; break;
+					case 5: rt = p.WorldPoint; mask |= 4; break;
+					case 6: ri = p.WorldPoint; mask |= 8; break;
+				}
+			}
+			float threshold = _pinching ? 0.042f : 0.025f;
+			bool held = mask == 15 && Vector3.Distance(lt, li) < threshold && Vector3.Distance(rt, ri) < threshold;
+			if (held) MovePair(board, (lt + li) * 0.5f, (rt + ri) * 0.5f, _pinching, ref _handMid, ref _handSpan);
+			return _pinching = held;
+		}
+
+		static void MovePair(Transform board, Vector3 l, Vector3 r, bool active, ref Vector3 prevMid, ref Vector3 prevSpan)
+		{
+			Vector3 midpoint = (l + r) * 0.5f;
+			Vector3 span = Vector3.ProjectOnPlane(r - l, Vector3.up);
+			if (active)
+			{
+				float yaw = span.sqrMagnitude > 0.01f && prevSpan.sqrMagnitude > 0.01f
+					? Vector3.SignedAngle(prevSpan, span, Vector3.up) : 0f;
+				Quaternion turn = Quaternion.AngleAxis(yaw, Vector3.up);
+				board.position = midpoint + turn * (board.position - prevMid);
+				board.rotation = turn * board.rotation;
+			}
+			prevMid = midpoint;
+			prevSpan = span;
 		}
 
 		bool TryBeginFromHand(XRNode hand, Transform board, Transform trackingRoot)

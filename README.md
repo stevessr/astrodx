@@ -42,7 +42,9 @@ Use the source tabs at the top of the download menu to browse **Majdata.Net**,
 The INOTE tab shows the charts on the site's public listing page; AWMC loads
 the index advertised on its home page. Select a song to open its own download
 page in the headset browser. Browser downloads and site checks are handled by
-the source site, not by the in-game downloader. The menu also links to
+the source site, not by the in-game downloader. Under **More sources**, select a site and open its download page. Options include
+[Mai2](https://mai2.moant.cn/), [TaloBot](https://adx.talobot.top/),
+[INOTE](https://adxdls.saop.cc/charts), [Majdata.Net](https://majdata.net/),
 [Fanmade Portal](https://fanmadeportal.com/top/) and [SimaiHub](https://simaihub.dev/).
 For content you have permission to use, put the compatible chart-and-audio
 package into `AstroDX/Inbox/` and choose **Songs ▸ Import Files**.
@@ -284,3 +286,5 @@ Open an issue [here](https://github.com/2394425147/astrodx/issues), or join our 
 > 我們强烈建議提供英文翻譯（或綫上翻譯），以便其他人理解，并幫助到你。我們也建議搜索現有的issue，以避免重複或疑慮。
 
 在[這裏](https://github.com/2394425147/astrodx/issues)提交你的issue，或在我們的[Discord伺服器](https://discord.gg/6fpETgpvjZ)上一起討論。
+
+中文上手指南：[虚拟投币、暂停键布局和双手机台定位](docs/街机操作.md)。

@@ -86,7 +86,6 @@ namespace AstroDX.Runtime.Presentation
 		public void ApplyTheme(CabinetTheme2026 theme)
 		{
 			_theme = theme;
-			CabinetThemeColors c = Cabinet2026Textures.GetColors(theme);
 
 			if (_marqueeFaceMat != null)
 			{
@@ -101,7 +100,7 @@ namespace AstroDX.Runtime.Presentation
 				Texture2D cardTex = Cabinet2026Textures.GetCardReaderTexture(theme);
 				if (_cardFaceMat.HasProperty("_BaseMap")) _cardFaceMat.SetTexture("_BaseMap", cardTex);
 				if (_cardFaceMat.HasProperty("_MainTex")) _cardFaceMat.SetTexture("_MainTex", cardTex);
-				SetMaterialColor(_cardFaceMat, Color.Lerp(c.Accent, Color.white, 0.25f));
+				SetMaterialColor(_cardFaceMat, Color.white);
 			}
 
 			RefreshAllLeds();
@@ -559,8 +558,8 @@ namespace AstroDX.Runtime.Presentation
 			{
 				int b = f * 4;
 				int t = f * 6;
-				tris[t + 0] = b; tris[t + 1] = b + 2; tris[t + 2] = b + 1;
-				tris[t + 3] = b; tris[t + 4] = b + 3; tris[t + 5] = b + 2;
+				tris[t + 0] = b; tris[t + 1] = b + 1; tris[t + 2] = b + 2;
+				tris[t + 3] = b; tris[t + 4] = b + 2; tris[t + 5] = b + 3;
 			}
 			mesh.vertices = v;
 			mesh.normals = n;

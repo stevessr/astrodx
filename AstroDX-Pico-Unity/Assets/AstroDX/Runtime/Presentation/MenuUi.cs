@@ -367,8 +367,12 @@ namespace AstroDX.Runtime.Presentation
 			Arcade.Panel(card, "StartRail", Arcade.Ink, new Vector2(780f, 132f), new Vector2(0f, -231f));
 			startSummary = Arcade.Display(card, "SelectedChart", string.Empty, 25, TextAnchor.MiddleCenter,
 				new Vector2(696f, 28f), new Vector2(0f, -187f), Arcade.Cyan, 18);
-			startButton = Button(card, "StartButton", UiText.Start, new Vector2(696f, 75f),
-				new Vector2(0f, -247f), OnStartClicked, 47);
+			startButton = Button(card, "StartButton", UiText.Start, new Vector2(405f, 75f),
+				new Vector2(145f, -247f), OnStartClicked, 47);
+			var coin = Arcade.Button(card, "InsertCoin", "", new Vector2(272f, 75f), new Vector2(-210f, -247f),
+				() => { _credits = Mathf.Min(999, _credits + _coinValue); RefreshCoins(); }, 27);
+			_coinLabel = coin.transform.Find("Label").GetComponent<Text>();
+			RefreshCoins();
 			Arcade.Paint(startButton, Arcade.Yellow, Arcade.Ink);
 			UiBuilder.SetActive(startButton.gameObject, false);
 
@@ -427,11 +431,23 @@ namespace AstroDX.Runtime.Presentation
 			RefreshSelectedCard();
 		}
 
+		int _credits;
+		int _coinCost = Mathf.Clamp(PlayerPrefs.GetInt("AstroDX.CoinCost", 1), 0, 9);
+		int _coinValue = Mathf.Clamp(PlayerPrefs.GetInt("AstroDX.CoinValue", 1), 1, 9);
+		Text _coinLabel;
+		void RefreshCoins()
+		{
+			_coinLabel.text = _coinCost == 0 ? $"+{_coinValue}  FREE PLAY" : $"+{_coinValue}  CREDIT {_credits}/{_coinCost}";
+			if (_startButton != null) _startButton.interactable = _credits >= _coinCost;
+		}
 		void OnStartClicked()
 		{
 			if (_libraryIndex?.Songs == null || _selectedSongIndex < 0 || _selectedSongIndex >= _libraryIndex.Songs.Length)
 				return;
 
+			if (_credits < _coinCost) { RefreshCoins(); return; }
+			_credits -= _coinCost;
+			RefreshCoins();
 			if (StartChartRequested != null)
 			{
 				StartChartRequested.Invoke(_selectedSongIndex, _selectedDiffIndex);
@@ -604,6 +620,7 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			SetDifficultyPager(page, count);
+			RefreshCoins();
 			UiBuilder.SetActive(_startButton.gameObject, count > 0);
 		}
 
@@ -767,6 +784,40 @@ namespace AstroDX.Runtime.Presentation
 		{
 			var panel = BuildBase("SettingsPanel");
 			BuildTopNavTabs(panel, UiPanel.Settings);
+			var editor = Arcade.Panel(panel, "LayoutEditor", Arcade.Tint, new Vector2(UiTheme.DesignWidth, UiTheme.DesignHeight), Vector2.zero).rectTransform;
+			editor.GetComponent<Image>().raycastTarget = true;
+			var preview = Arcade.Display(editor, "Preview", "Ⅱ", 36, TextAnchor.MiddleCenter, new Vector2(240,72),
+				HudUi.PausePosition, Arcade.Ink);
+			editor.gameObject.AddComponent<PausePlacementSurface>().Marker = preview.rectTransform;
+			var guide = Label(editor, "Guide", UiText.ArcadeGuide, 32, TextAnchor.UpperCenter,
+				new Vector2(1440, 275), new Vector2(0, 215), Arcade.Ink);
+			guide.raycastTarget = false;
+			preview.raycastTarget = false;
+			preview.transform.SetAsLastSibling();
+			Arcade.Button(editor, "Done", "OK", new Vector2(200,65), new Vector2(320,-390),
+				() => editor.gameObject.SetActive(false), 30);
+			editor.gameObject.SetActive(false);
+			Button(panel, "EditPause", UiText.LayoutGuide, new Vector2(220,62), new Vector2(-170,367),
+				() => { editor.SetAsLastSibling(); editor.gameObject.SetActive(true); }, 28);
+			Button price = null;
+			string PriceText() => $"COINS / PLAY: {_coinCost}";
+			price = Arcade.Button(panel, "CoinCost", PriceText(), new Vector2(260,62), new Vector2(-145,-399), () => {
+				_coinCost = (_coinCost + 1) % 10;
+				PlayerPrefs.SetInt("AstroDX.CoinCost", _coinCost);
+				PlayerPrefs.Save();
+				price.transform.Find("Label").GetComponent<Text>().text = PriceText();
+				RefreshCoins();
+			}, 25);
+
+			Button value = null;
+			string ValueText() => $"COINS / TAP: {_coinValue}";
+			value = Arcade.Button(panel, "CoinValue", ValueText(), new Vector2(260,62), new Vector2(145,-399), () => {
+				_coinValue = _coinValue % 9 + 1;
+				PlayerPrefs.SetInt("AstroDX.CoinValue", _coinValue);
+				PlayerPrefs.Save();
+				value.transform.Find("Label").GetComponent<Text>().text = ValueText();
+				RefreshCoins();
+			}, 25);
 
 			const float leftX = -371f;
 			const float rightX = 371f;
@@ -812,8 +863,8 @@ namespace AstroDX.Runtime.Presentation
 
 			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
 				new Vector2(1420f, 64f), new Vector2(0f, -334f), Arcade.Muted, 18);
-			Button(panel, "Back", UiText.BackToSongs, new Vector2(390f, 64f), new Vector2(-371f, -399f), () => BackRequested?.Invoke(), 32);
-			Button(panel, "Recenter", UiText.Recenter, new Vector2(390f, 64f), new Vector2(371f, -399f), () => RecenterRequested?.Invoke(), 32);
+			Button(panel, "Back", UiText.BackToSongs, new Vector2(390f, 64f), new Vector2(-523f, -399f), () => BackRequested?.Invoke(), 32);
+			Button(panel, "Recenter", UiText.Recenter, new Vector2(390f, 64f), new Vector2(523f, -399f), () => RecenterRequested?.Invoke(), 32);
 			return panel;
 		}
 

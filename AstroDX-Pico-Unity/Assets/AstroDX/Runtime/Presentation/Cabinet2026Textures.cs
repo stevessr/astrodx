@@ -354,14 +354,14 @@ namespace AstroDX.Runtime.Presentation
 
 		static Texture2D FinalizeTexture(string name, int width, int height, Color32[] pixels)
 		{
-			var tex = new Texture2D(width, height, TextureFormat.RGBA32, mipChain: false, linear: false)
+			var tex = new Texture2D(width, height, TextureFormat.RGBA32, mipChain: true, linear: false)
 			{
 				name = name,
 				wrapMode = TextureWrapMode.Clamp,
-				filterMode = FilterMode.Bilinear
+				filterMode = FilterMode.Trilinear
 			};
 			tex.SetPixels32(pixels);
-			tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+			tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
 			return tex;
 		}
 	}

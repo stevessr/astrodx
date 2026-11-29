@@ -31,7 +31,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly GameObject _statusRail;
 		readonly Image _progressTrack;
 		readonly Image _progressFill;
-		readonly Button[] _sourceTabs = new Button[3];
+		readonly Button[] _sourceTabs = new Button[5];
 		readonly Text _catalogTitle;
 		readonly Dictionary<int, IReadOnlyList<OnlineCatalog.Entry>> _sourceItems = new();
 		IReadOnlyList<OnlineCatalog.Entry> _entries = OnlineCatalog.Entries;
@@ -68,8 +68,9 @@ namespace AstroDX.Runtime.Presentation
 			_sourceTabs[0] = SourceButton(sources, "Majdata.Net", -375f, () => SelectSource(0));
 			_sourceTabs[1] = SourceButton(sources, "INOTE", -187.5f, () => SelectSource(1));
 			_sourceTabs[2] = SourceButton(sources, "AWMC", 0f, () => SelectSource(2));
-			SourceButton(sources, "Fanmade Portal", 187.5f, () => Application.OpenURL("https://fanmadeportal.com/top/"));
-			SourceButton(sources, "SimaiHub", 375f, () => Application.OpenURL("https://simaihub.dev/"));
+			_sourceTabs[4] = SourceButton(sources, "TaloBot", 187.5f, () => SelectSource(4));
+			_sourceTabs[3] = SourceButton(sources, "WebSources", 375f, () => SelectSource(3));
+			BindButton(_sourceTabs[3], UiText.MoreSources);
 
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(798f, 640f), new Vector2(-356f, -22f));
 			_catalogTitle = Arcade.Display(panel, "CatalogTitle", string.Empty, 34, TextAnchor.MiddleLeft,
@@ -141,6 +142,16 @@ namespace AstroDX.Runtime.Presentation
 			SetStatus(string.Empty, false);
 		}
 
+		static readonly OnlineCatalog.Entry[] WebSources =
+		{
+			new("Mai2", "mai2.moant.cn", "https://mai2.moant.cn/"),
+			new("TaloBot", "adx.talobot.top", "https://adx.talobot.top/"),
+			new("INOTE", "adxdls.saop.cc", "https://adxdls.saop.cc/charts"),
+			new("Majdata.Net", "majdata.net", "https://majdata.net/"),
+			new("Fanmade Portal", "fanmadeportal.com", "https://fanmadeportal.com/top/"),
+			new("SimaiHub", "simaihub.dev", "https://simaihub.dev/")
+		};
+
 		static Button SourceButton(Transform parent, string name, float x, Action action) =>
 			Arcade.Button(parent, name, name, new Vector2(179f, 60f), new Vector2(x, 0f), action, 27);
 
@@ -153,6 +164,8 @@ namespace AstroDX.Runtime.Presentation
 			_sourceLoading = _sourceFailed = false;
 			if (source == 0)
 				_entries = OnlineCatalog.Entries;
+			else if (source == 3)
+				_entries = WebSources;
 			else if (_sourceItems.TryGetValue(source, out var cached))
 				_entries = cached;
 			else
@@ -162,7 +175,7 @@ namespace AstroDX.Runtime.Presentation
 				RefreshPage();
 				try
 				{
-					var entries = await Task.Run(() => CommunityChartCatalog.Load(source == 1));
+					var entries = await Task.Run(() => source == 4 ? CommunityChartCatalog.LoadTalo() : CommunityChartCatalog.Load(source == 1));
 					_sourceItems[source] = entries;
 					if (request != _sourceRequest || _status == null) return;
 					_entries = entries;
@@ -263,7 +276,7 @@ namespace AstroDX.Runtime.Presentation
 			if (_source != 0)
 			{
 				Application.OpenURL(SelectedEntry?.BrowserUrl ??
-					(_source == 1 ? CommunityChartCatalog.Inote : CommunityChartCatalog.Wmc));
+					(_source == 4 ? CommunityChartCatalog.Talo : _source == 1 ? CommunityChartCatalog.Inote : CommunityChartCatalog.Wmc));
 			}
 			else if (SelectedEntry != null)
 				_request?.Invoke(SelectedEntry.Id);
@@ -287,7 +300,7 @@ namespace AstroDX.Runtime.Presentation
 
 			_pageLabel.text = PageCount > 0 ? $"{_page + 1} / {PageCount}" : "";
 			_catalogTitle.text = _source == 0 ? _labels.Get(UiText.MajdataCatalog) :
-				_source == 1 ? "INOTE" : "AWMC-MaiArchive";
+				_source == 1 ? "INOTE" : _source == 2 ? "AWMC-MaiArchive" : _source == 4 ? "TaloBot" : _labels.Get(UiText.MoreSources);
 			RefreshSelection();
 			RefreshStatus();
 			RefreshControls();

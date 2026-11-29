@@ -229,6 +229,20 @@ namespace AstroDX.Runtime.Presentation
 			}
 		}
 
+		readonly System.Collections.Generic.Dictionary<Material, Material> _atlasFinishes = new();
+		Material AtlasFinish(Material authored)
+		{
+			if (_atlasFinishes.TryGetValue(authored, out var finish)) return finish;
+			// In passthrough there may be no environment probe. Give the printed shell a
+			// neutral diffuse floor, retaining the actual atlas rather than whitening its ink.
+			finish = new Material(authored) { name = authored.name + " (arcade finish)" };
+			finish.EnableKeyword("_EMISSION");
+			finish.SetTexture("_EmissionMap", authored.GetTexture("_BaseMap"));
+			finish.SetColor("_EmissionColor", new Color(0.32f, 0.32f, 0.32f));
+			_atlasFinishes.Add(authored, finish);
+			return finish;
+		}
+
 		void FixMaterials(GameObject instance)
 		{
 			Renderer[] renderers = instance.GetComponentsInChildren<Renderer>(true);
@@ -249,7 +263,16 @@ namespace AstroDX.Runtime.Presentation
 				}
 
 				for (int m = 0; m < materials.Length; m++)
-					materials[m] = target;
+					{
+					var authored = materials[m];
+					bool themed = target == _displayP1Mat || target == _displayP2Mat || target == _groundPlateMat;
+					if (themed || authored == null || authored.shader == null ||
+					    !authored.shader.name.StartsWith("Universal Render Pipeline/"))
+						materials[m] = target;
+					else if ((renderer.name == "Body P1" || renderer.name == "Body P2") &&
+					         authored.HasProperty("_EmissionMap") && authored.GetTexture("_BaseMap") != null)
+						materials[m] = AtlasFinish(authored);
+				}
 				renderer.sharedMaterials = materials;
 			}
 		}
@@ -463,7 +486,7 @@ namespace AstroDX.Runtime.Presentation
 			if (_light != null)
 			{
 				Vector3 front = rotation * Vector3.forward;
-				_light.transform.rotation = Quaternion.LookRotation((-front + Vector3.up * 0.7f).normalized, Vector3.up);
+				_light.transform.rotation = Quaternion.LookRotation((-front + Vector3.down * 0.7f).normalized, Vector3.up);
 			}
 
 			if (!_instance.activeSelf)
@@ -487,6 +510,8 @@ namespace AstroDX.Runtime.Presentation
 			DestroyObject(_displayP1Mat);
 			DestroyObject(_displayP2Mat);
 			DestroyObject(_groundPlateMat);
+			foreach (var finish in _atlasFinishes.Values) DestroyObject(finish);
+			_atlasFinishes.Clear();
 		}
 
 		static void DestroyObject(Object target)

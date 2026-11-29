@@ -38,6 +38,124 @@ namespace AstroDX.Tests
 		public void TearDown() => UnityEngine.Object.DestroyImmediate(root);
 
 		[Test]
+		public void EditPausePlacesHudButtonButNormalClicksOnlyPause()
+		{
+			const string x = "AstroDX.PauseX", y = "AstroDX.PauseY";
+			bool hx = PlayerPrefs.HasKey(x), hy = PlayerPrefs.HasKey(y);
+			float ox = PlayerPrefs.GetFloat(x), oy = PlayerPrefs.GetFloat(y);
+			try
+			{
+				var menu = new MenuUi(root.transform, camera);
+				menu.ShowPanel(UiPanel.Settings);
+				menu.Root.position = camera.transform.position + camera.transform.forward * 2;
+				menu.Root.Find("SettingsPanel/EditPause").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+				var surface = menu.Root.Find("SettingsPanel/LayoutEditor").GetComponent<PausePlacementSurface>();
+				Assert.IsTrue(surface.gameObject.activeInHierarchy);
+				var local = new Vector3(-312, 221, 0);
+				var pixels = camera.WorldToScreenPoint(surface.transform.TransformPoint(local));
+				surface.OnPointerClick(new PointerEventData(null) { position = pixels });
+				surface.transform.Find("Done").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+				Assert.IsFalse(surface.gameObject.activeSelf);
+				var hud = new HudUi(root.transform, camera);
+				hud.SetVisible(true);
+				var button = hud.Root.Find("PauseButton").GetComponent<UnityEngine.UI.Button>();
+				Assert.Less(Vector2.Distance(((RectTransform)button.transform).anchoredPosition, local), 1f);
+				int pauses = 0;
+				hud.PauseRequested = () => pauses++;
+				button.onClick.Invoke();
+				Assert.AreEqual(1, pauses);
+				Assert.AreEqual(local.x, PlayerPrefs.GetFloat(x), 1f);
+			}
+			finally
+			{
+				if (hx) PlayerPrefs.SetFloat(x, ox); else PlayerPrefs.DeleteKey(x);
+				if (hy) PlayerPrefs.SetFloat(y, oy); else PlayerPrefs.DeleteKey(y);
+				PlayerPrefs.Save();
+			}
+		}
+
+		[Test]
+		public void PaidStartConsumesOnlyWhenEnoughCoinsAreAvailable()
+		{
+			const string key = "AstroDX.CoinCost";
+			bool had = PlayerPrefs.HasKey(key);
+			int old = PlayerPrefs.GetInt(key);
+			try
+			{
+				PlayerPrefs.SetInt(key, 1);
+				var menu = new MenuUi(root.transform, camera);
+				void Click(string path) => menu.Root.Find(path).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+				Click("SettingsPanel/CoinCost");
+				Assert.AreEqual(2, PlayerPrefs.GetInt(key));
+				menu.SetLibrary(new ContentIndex { Songs = new[] { new SongRecord { Id = "coin", Title = "Coin",
+					Difficulties = new[] { new DifficultyRecord { Index = 1, Name = "Chart" } } } } }, "/tmp", "");
+				int starts = 0;
+				menu.StartChartRequested = (_, _) => starts++;
+				string card = "LibraryPanel/TrackCard/";
+				Click(card + "InsertCoin"); Click(card + "StartButton"); Assert.AreEqual(0, starts);
+				Click(card + "InsertCoin"); Click(card + "StartButton"); Assert.AreEqual(1, starts);
+				Click(card + "StartButton"); Assert.AreEqual(1, starts);
+			}
+			finally { if (had) PlayerPrefs.SetInt(key, old); else PlayerPrefs.DeleteKey(key); PlayerPrefs.Save(); }
+		}
+
+		[Test]
+		public void TwoPinchesRotateAboutMidpointAndOpeningOneHandStopsTheMove()
+		{
+			var grab = new CabinetGrabController();
+			var samples = new MenuTouchSample[4];
+			Vector3 pivot = new Vector3(0.25f, 1.3f, 0.4f);
+			void Pose(Quaternion yaw, float leftGap)
+			{
+				for (int i = 0; i < 4; i++)
+				{
+					float side = i < 2 ? -0.2f : 0.2f;
+					float gap = i < 2 ? leftGap : 0;
+					var local = new Vector3(side, (i % 2 == 0 ? -0.5f : 0.5f) * gap, 0);
+					samples[i] = new MenuTouchSample { Id = i < 2 ? i : i + 3, Tracked = true,
+						WorldPoint = pivot + yaw * local };
+				}
+			}
+			var initialPos = board.position;
+			var initialRot = board.rotation;
+			var turn = Quaternion.AngleAxis(55f, Vector3.up);
+			Pose(Quaternion.identity, 0.01f);
+			Assert.IsTrue(grab.TickPinches(board, samples, 4, true));
+			Pose(turn, 0.033f); // Relaxing a previously closed pinch must not cause jitter.
+			Assert.IsTrue(grab.TickPinches(board, samples, 4, true));
+			var expected = pivot + turn * (initialPos - pivot);
+			Assert.Less(Vector3.Distance(board.position, expected), 0.001f);
+			Assert.Less(Quaternion.Angle(board.rotation, turn * initialRot), 0.05f);
+			Pose(Quaternion.identity, 0.07f);
+			Assert.IsFalse(grab.TickPinches(board, samples, 4, true));
+			Pose(Quaternion.identity, 0.033f); // Must deliberately re-pinch to reacquire.
+			Assert.IsFalse(grab.TickPinches(board, samples, 4, true));
+			Assert.Less(Vector3.Distance(board.position, expected), 0.001f);
+			Assert.Less(Quaternion.Angle(board.rotation, turn * initialRot), 0.05f);
+		}
+
+		[Test]
+		public void TwoPinchesTranslateAndTrackingLossReanchors()
+		{
+			var grab = new CabinetGrabController();
+			var samples = new MenuTouchSample[4];
+			void Pose(float x)
+			{
+				for (int i = 0; i < 4; i++)
+					samples[i] = new MenuTouchSample { Id = i < 2 ? i : i + 3, Tracked = true,
+						WorldPoint = Vector3.right * (x + (i < 2 ? -0.2f : 0.2f)) };
+			}
+			var initial = board.position;
+			Pose(0); Assert.IsTrue(grab.TickPinches(board, samples, 4, true));
+			Pose(1); grab.TickPinches(board, samples, 4, true);
+			Assert.Less(Vector3.Distance(board.position, initial + Vector3.right), 0.001f);
+			Assert.IsFalse(grab.TickPinches(board, samples, 3, true));
+			Pose(3); grab.TickPinches(board, samples, 4, true);
+			Assert.Less(Vector3.Distance(board.position, initial + Vector3.right), 0.001f);
+			Assert.IsFalse(grab.TickPinches(board, samples, 4, false));
+		}
+
+		[Test]
 		public void TapNotesApproachRadiallyFromCenterToOuterRingWithUrpMaterial()
 		{
 			var materials = new VisualMaterialCache();
@@ -175,6 +293,7 @@ namespace AstroDX.Tests
 			// Selecting Song B + pressing START launches Song B diff 0.
 			Transform libraryPanel = menu.Root.Find("LibraryPanel");
 			libraryPanel.Find("SongRow1").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			libraryPanel.Find("TrackCard/InsertCoin").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 			libraryPanel.Find("TrackCard/StartButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 			Assert.That(startedSong, Is.EqualTo(1));
 			Assert.That(startedDiff, Is.EqualTo(0));
@@ -210,6 +329,7 @@ namespace AstroDX.Tests
 			card.Find("NextDifficultyPage").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 			Assert.That(card.Find("DifficultyPage").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("2 / 2"));
 			card.Find("InlineDiff1").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			card.Find("InsertCoin").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 			card.Find("StartButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 			Assert.That(started, Is.EqualTo((6, 6)));
 
@@ -221,6 +341,7 @@ namespace AstroDX.Tests
 			};
 			menu.SetLibrary(new ContentIndex { Songs = new[] { updated, songs[0] } }, "/tmp", "Ready");
 			Assert.That(card.Find("NextDifficultyPage").gameObject.activeSelf, Is.False);
+			card.Find("InsertCoin").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 			card.Find("StartButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 			Assert.That(started, Is.EqualTo((0, 1)));
 		}
@@ -348,6 +469,7 @@ namespace AstroDX.Tests
 				router.Process(1, center - Vector3.forward * 0.12f, true);
 			}
 			TouchButton("InlineDiff1");
+			TouchButton("InsertCoin");
 			TouchButton("StartButton");
 			Assert.That(startedDifficulty, Is.EqualTo(1));
 

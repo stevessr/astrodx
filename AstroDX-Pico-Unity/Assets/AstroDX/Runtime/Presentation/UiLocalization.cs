@@ -7,6 +7,7 @@ namespace AstroDX.Runtime.Presentation
 {
 	public enum UiText
 	{
+		ArcadeGuide, LayoutGuide,
 		Songs,
 		Skins,
 		Settings,
@@ -108,6 +109,7 @@ namespace AstroDX.Runtime.Presentation
 		CheckingChart,
 		ExternalImportHint,
 		OpenChartPage,
+		MoreSources,
 		SourceLoading,
 		SourceFailed,
 		ImportInProgress,
@@ -195,6 +197,10 @@ namespace AstroDX.Runtime.Presentation
 				UiText.OriginalSkin => ("Original (built-in art)", "默认（内置美术）", "オリジナル（内蔵アート）"),
 				UiText.PlaySettings => ("Play & display", "游玩与画面", "プレイ・画面"),
 				UiText.CabinetSettings => ("Cabinet & input", "机台与输入", "筐体・入力"),
+				UiText.LayoutGuide => ("Guide / Edit Ⅱ", "教程 / 编辑暂停键", "ガイド / 配置"),
+				UiText.ArcadeGuide => ("Tap anywhere to place Pause, then press OK.\nSet COINS / PLAY in Settings (0 = free). Set COINS / TAP for each deposit. Choose a chart, insert credits, then Start.\nOutside play, pinch with both hands or hold both grips. Move together to shift the cabinet, or turn to rotate it.",
+					"点击目标位置放置暂停键，再点 OK。\n设置中的 COINS / PLAY 可调整每局币数（0 为免费）。COINS / TAP 调整每次投币数量。选曲后点 +N 投币，再点开始。\n非演奏时双手同时捏合，或按住两个手柄的握把键；一起移动可平移机台，水平转动双手可调整朝向。",
+					"タップして一時停止ボタンを配置し、OK で終了。\n設定の COINS / PLAY で必要枚数を変更（0 は無料）。COINS / TAP は投入枚数。選曲後 +N で投入して開始。\n演奏外で両手をピンチするか両グリップを握り、両手を動かして筐体を移動・回転。"),
 				UiText.Language => ("Language", "语言", "言語"),
 				UiText.TimingOffset => ("Timing offset", "判定偏移", "判定調整"),
 				UiText.NoteSpeed => ("Note speed", "音符速度", "ノーツ速度"),
@@ -258,6 +264,7 @@ namespace AstroDX.Runtime.Presentation
 				UiText.AudioTransfer => ("Downloading audio", "正在下载音频", "音声をダウンロード中"),
 				UiText.CheckingChart => ("Checking and importing", "正在检查并导入", "確認してインポート中"),
 				UiText.OpenChartPage => ("Open download page", "下载页面", "ダウンロードページを開く"),
+				UiText.MoreSources => ("More sources", "更多来源", "その他の配信元"),
 				UiText.SourceLoading => ("Loading source catalog…", "正在加载谱面…", "譜面リストを読み込み中…"),
 				UiText.SourceFailed => ("Catalog unavailable. Select the source again to retry.", "加载失败，请重试。", "読み込み失敗。もう一度選択してください。"),
 				UiText.ExternalImportHint => ("Browser downloads: Inbox → Import Files", "下载文件：放入 Inbox 后导入文件", "ダウンロード：Inbox に入れてインポート"),

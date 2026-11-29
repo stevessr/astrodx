@@ -14,6 +14,9 @@ namespace AstroDX.Runtime.Presentation
 		public readonly Canvas Canvas;
 		public readonly RectTransform Root;
 
+		readonly RectTransform _pauseRect;
+		internal static Vector2 PausePosition => new Vector2(
+			PlayerPrefs.GetFloat("AstroDX.PauseX", 640f), PlayerPrefs.GetFloat("AstroDX.PauseY", -413f));
 		readonly Text _title;
 		readonly Text _achievement;
 		readonly Text _rank;
@@ -73,6 +76,7 @@ namespace AstroDX.Runtime.Presentation
 
 			var pauseButton = UiBuilder.CreateButton(Root, "PauseButton", string.Empty, new Vector2(240f, 72f),
 				new Vector2(640f, -413f), () => PauseRequested?.Invoke(), 34);
+			_pauseRect = (RectTransform)pauseButton.transform;
 			_labels.Bind(pauseButton.transform.Find("Label").GetComponent<Text>(), UiText.Pause);
 
 			_model.AchievementChanged += OnAchievementChanged;
@@ -142,6 +146,7 @@ namespace AstroDX.Runtime.Presentation
 
 		public void SetVisible(bool visible)
 		{
+			if (visible) _pauseRect.anchoredPosition = PausePosition;
 			if (Canvas.gameObject.activeSelf != visible)
 				Canvas.gameObject.SetActive(visible);
 		}
