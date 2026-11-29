@@ -25,7 +25,7 @@ namespace AstroDX.Runtime.Presentation
 	/// </summary>
 	public sealed class MenuTouchRouter : IDisposable
 	{
-		public const int TouchPointCount = 12;
+		public const int TouchPointCount = 24;
 		public const int RayPointCount = 2;
 
 		/// <summary>Time for the touch loader to complete one revolution at sensitivity 1.</summary>
@@ -62,6 +62,7 @@ namespace AstroDX.Runtime.Presentation
 		const float EdgeMarginMetres = 0.02f;
 
 		readonly Camera camera;
+		readonly EventSystem eventSystem;
 		readonly Canvas[] canvases;
 		readonly TouchState[] points = new TouchState[TouchPointCount];
 		readonly RayState[] rays = new RayState[RayPointCount];
@@ -92,6 +93,9 @@ namespace AstroDX.Runtime.Presentation
 			public bool Seen;
 			public GameObject Visual;
 
+			/// <summary>True while a press past the drag threshold is streaming drag events.</summary>
+			public bool Dragging;
+
 			// Spin-to-confirm state (direct touch only).
 			public GameObject ChargeTarget;
 			public float Charge;
@@ -121,6 +125,7 @@ namespace AstroDX.Runtime.Presentation
 		public MenuTouchRouter(EventSystem eventSystem, Camera camera, Canvas[] canvases, Transform visualParent)
 		{
 			this.camera = camera;
+			this.eventSystem = eventSystem;
 			this.canvases = canvases ?? throw new ArgumentNullException(nameof(canvases));
 			HookBeforeRender();
 
@@ -277,9 +282,17 @@ namespace AstroDX.Runtime.Presentation
 			// behind the plane, while still horizontally inside the panel rect.
 			float frontBand = state.Held ? ReleaseDepthMetres : PressDepthMetres;
 			bool contact = inPlane && (playerSide ? depth <= frontBand : depth <= BackOvershootMetres);
+			// A streaming drag outlives the narrow press band (the finger lifts as it drags), but a
+			// point past the release band is a lift: close the drag there instead of holding it.
+			bool dragging = state.Dragging;
+			if (dragging) contact = inPlane && depth <= ReleaseDepthMetres;
 
 			GameObject clickTarget = target != null ? ExecuteEvents.GetEventHandler<IPointerClickHandler>(target) : null;
-			bool selectable = clickTarget != null && CanSelect(clickTarget);
+			// Drag-only controls (the pause layout editor) have no click handler on the page; treat
+			// the drag handler as the interaction target so presses and drags reach them.
+			GameObject dragTarget = target != null ? ExecuteEvents.GetEventHandler<IDragHandler>(target) : null;
+			GameObject touchTarget = clickTarget != null ? clickTarget : dragTarget;
+			bool selectable = touchTarget != null && CanSelect(touchTarget);
 
 			if (!contact)
 			{
@@ -297,10 +310,11 @@ namespace AstroDX.Runtime.Presentation
 					state.Armed = false;
 				}
 			}
-			else if (selectable && MenuInstantClick.IsInstant(clickTarget))
+			else if (selectable && MenuInstantClick.IsInstant(clickTarget) && !Draggable(clickTarget))
 			{
 				// Pause-style controls answer on contact: no loader, no release requirement. The latch
-				// keeps one touch to one click; it clears when the finger leaves the control.
+				// keeps one touch to one click; it clears when the finger leaves the control. A draggable
+				// control (the layout editor's pause preview) is dragged instead and pauses on release.
 				state.ChargeTarget = null;
 				state.Charge = 0f;
 				if (!state.Latched)
@@ -319,6 +333,10 @@ namespace AstroDX.Runtime.Presentation
 					state.Charge = 0f;
 					state.Latched = false;
 				}
+				// Drag-capable controls press like desktop pointers so contact-dragging works; the spin
+				// loader still completes a click for a resting finger.
+				if (Draggable(touchTarget) && !state.Held && playerSide)
+					BeginPress(state, target, touchTarget, in result);
 			}
 			else if (!state.Held && state.Armed && playerSide && selectable)
 			{
@@ -329,6 +347,7 @@ namespace AstroDX.Runtime.Presentation
 				ResetSpin(state);
 			}
 
+			UpdateDrag(state);
 			DrawTouch(state, worldPoint, inPlane, hit, result, depth, clickTarget != null && CanSelect(clickTarget));
 		}
 
@@ -375,6 +394,7 @@ namespace AstroDX.Runtime.Presentation
 				BeginPress(state, target, clickTarget, in result);
 			}
 
+			UpdateDrag(state);
 			DrawRay(state, smoothOrigin, dir, hitPanel, hitPoint, hitPlane, selectable, hitBoard, triggerDown);
 		}
 
@@ -426,6 +446,11 @@ namespace AstroDX.Runtime.Presentation
 				data.pointerCurrentRaycast = result;
 				data.position = camera.WorldToScreenPoint(result.worldPosition, Camera.MonoOrStereoscopicEye.Mono);
 			}
+			else if (state.Dragging)
+			{
+				// Off-graphic drags keep the last projected screen point so the drag continues.
+				data.pointerCurrentRaycast = default;
+			}
 
 			if (state.Hover != target)
 			{
@@ -453,9 +478,40 @@ namespace AstroDX.Runtime.Presentation
 			data.pointerPress = clickTarget;
 			data.rawPointerPress = target;
 			data.eligibleForClick = true;
+			// Drag-capable controls (the pause layout editor) start tracking a potential drag here.
+			data.pointerDrag = ExecuteEvents.GetEventHandler<IDragHandler>(clickTarget);
+			data.dragging = false;
+			if (data.pointerDrag != null)
+				ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.initializePotentialDrag);
 			ExecuteEvents.ExecuteHierarchy(target, data, ExecuteEvents.pointerDownHandler);
 			state.Held = true;
 		}
+
+		/// <summary>
+		///     Streams drag events to the pressed control once the pointer moves past the drag threshold
+		///     while held. Touch points only get here for controls that implement IDragHandler, so
+		///     spin-to-confirm buttons are untouched; controller rays press everything, as before.
+		/// </summary>
+		void UpdateDrag(PointerState state)
+		{
+			var data = state.Event;
+			if (!state.Held || data.pointerDrag == null)
+				return;
+
+			if (!state.Dragging && (data.pressPosition - data.position).sqrMagnitude >=
+				DragThresholdSquared(this.eventSystem))
+			{
+				state.Dragging = true;
+				data.dragging = true;
+				ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.beginDragHandler);
+			}
+
+			if (state.Dragging)
+				ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.dragHandler);
+		}
+
+		static float DragThresholdSquared(EventSystem eventSystem) =>
+			eventSystem != null ? eventSystem.pixelDragThreshold * eventSystem.pixelDragThreshold : 100f;
 
 		static bool ReleaseAndMaybeClick(PointerState state, GameObject clickTarget)
 		{
@@ -463,15 +519,23 @@ namespace AstroDX.Runtime.Presentation
 				return false;
 
 			GameObject pressed = state.Press;
+			var data = state.Event;
 			bool click = pressed == clickTarget && CanSelect(pressed);
 			ReleaseWithoutClick(state);
 			if (click)
 			{
-				var data = state.Event;
 				data.eligibleForClick = true;
 				ExecuteEvents.Execute(pressed, data, ExecuteEvents.pointerClickHandler);
 				data.eligibleForClick = false;
 			}
+			// uGUI order: pointer up, click, then end drag — a drag that survived to the release still
+			// gets its final OnEndDrag thread (the pause editor saves there). Run it even when the click
+			// itself ended the drag, so every release closes the drag cleanly.
+			if (state.Dragging && data.pointerDrag != null)
+				ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.endDragHandler);
+			state.Dragging = false;
+			data.dragging = false;
+			data.pointerDrag = null;
 			return click;
 		}
 
@@ -674,6 +738,10 @@ namespace AstroDX.Runtime.Presentation
 			var selectable = target.GetComponent<Selectable>();
 			return selectable == null || (selectable.IsActive() && selectable.IsInteractable());
 		}
+
+		/// <summary>True when <paramref name="target"/> or an ancestor handles drags (the layout editor).</summary>
+		static bool Draggable(GameObject target) =>
+			target != null && ExecuteEvents.GetEventHandler<IDragHandler>(target) != null;
 
 		static bool Finite(Vector3 value) => float.IsFinite(value.x) && float.IsFinite(value.y) && float.IsFinite(value.z);
 
@@ -882,6 +950,11 @@ namespace AstroDX.Runtime.Presentation
 		{
 			ReleaseWithoutClick(state);
 			ResetSpin(state);
+			// Tracking loss or panel disable ends a drag without events: the marker keeps the last
+			// dragged position, and the next press starts a fresh one.
+			state.Dragging = false;
+			state.Event.dragging = false;
+			state.Event.pointerDrag = null;
 			if (state.SpinRing != null)
 				state.SpinRing.enabled = false;
 			if (state.Hover != null)

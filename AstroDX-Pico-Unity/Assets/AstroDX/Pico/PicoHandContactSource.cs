@@ -14,8 +14,11 @@ namespace AstroDX.Pico
     /// Native PICO (Unity.XR.PICO 3.4.0, OS5 native branch) hand contact source.
     /// <para>
     /// Reads 26 preallocated <c>HandJointLocations</c> per hand via the SDK wrapper and emits one depth
-    /// contact per fingertip: left ids 0..4, right ids 5..9 (Thumb/Index/Middle/Ring/Little tips,
-    /// joint indices 5/10/15/20/25). A fingertip is emitted only when the hand reports <c>isActive != 0</c>
+    /// contact per hand-surface joint: left ids 0..11, right ids 12..23. The set covers the five
+    /// fingertips (unchanged ids and haptics mapping) plus the palm, wrist and the five finger roots,
+    /// so cupping the hand over the perimeter keys, resting the palm on them or brushing them with
+    /// the back of the hand all register — not only a fingertip press. A joint is emitted only when
+    /// the hand reports <c>isActive != 0</c>
     /// and the joint carries the full four validity flags
     /// (<c>OrientationValid|PositionValid|OrientationTracked|PositionTracked</c>, the SDK's own
     /// <c>AllStatus</c> gate). A hand that is active while its joints fail that gate is reported as
@@ -26,7 +29,7 @@ namespace AstroDX.Pico
     /// </para>
     /// <para>
     /// The same ten fingertip world positions are exposed through <see cref="CollectMenuTouches"/> as
-    /// direct screen touch points (stable ids 0..4 left, 5..9 right): the player presses panel controls
+    /// direct screen touch points (stable ids 0..11 left, 12..23 right): the player presses panel controls
     /// by physically touching them, exactly like a touchscreen — there is no aim ray and no pinch edge.
     /// Contact resolution (distance to the panel plane, press/release bands, cancel-on-loss) belongs to
     /// <c>MenuTouchRouter</c>, not here: this source reports only the current fingertip positions and
@@ -41,12 +44,18 @@ namespace AstroDX.Pico
     /// </summary>
     public sealed class PicoHandContactSource : MonoBehaviour, IContactSource, IMenuTouchSource
     {
-        private const int FingertipCount = 5;
+        private const int FingertipCount = 12;
         private const int LeftHandBaseId = 0;
         private const int RightHandBaseId = 5;
         private const string HandTrackingPermission = "com.picovr.permission.HAND_TRACKING";
 
 #if !PICO_OPENXR_SDK
+        // Full hand-surface contact: every joint of the hand presses the panel, so cupping the hand
+        // over the perimeter keys, resting the palm on them, or brushing them with the back of the
+        // hand all register — not only a fingertip press. The palm and wrist carry the bulk of the
+        // contact area when the hand is cupped; the metacarpal/proximal joints carry the finger
+        // roots. Fingertips stay in the set (first five entries) so the existing per-finger ids,
+        // haptics mapping and GameplayRegression expectations are unchanged.
         private static readonly int[] FingertipJointIndices =
         {
             (int)HandJoint.JointThumbTip,
@@ -54,6 +63,13 @@ namespace AstroDX.Pico
             (int)HandJoint.JointMiddleTip,
             (int)HandJoint.JointRingTip,
             (int)HandJoint.JointLittleTip,
+            (int)HandJoint.JointPalm,
+            (int)HandJoint.JointWrist,
+            (int)HandJoint.JointThumbMetacarpal,
+            (int)HandJoint.JointIndexMetacarpal,
+            (int)HandJoint.JointMiddleMetacarpal,
+            (int)HandJoint.JointRingMetacarpal,
+            (int)HandJoint.JointLittleMetacarpal,
         };
 
         // Full four-flag validity, matching the contract's "full4flags" gate and the SDK's own

@@ -90,10 +90,10 @@ namespace AstroDX.Runtime.Content
 			int push = html.LastIndexOf("push([1,\"", key, StringComparison.Ordinal);
 			if (push < 0)
 				throw new InvalidDataException("INOTE catalog payload not found.");
-			int labelEnd = html.IndexOf(':', push + 9);
-			if (labelEnd < 0)
-				throw new InvalidDataException("INOTE catalog payload not found.");
-			int open = html.IndexOf('"', labelEnd);
+			// The chunk is push([1, followed by a JSON string literal holding the label and the body.
+			// That literal opens at the first quote after the comma (the label 2d: is not quoted on the
+			// page), so the decode starts right there and ends at the literal's own unescaped quote.
+			int open = html.IndexOf(Quote, push + 8);
 			if (open < 0)
 				throw new InvalidDataException("INOTE catalog payload is truncated.");
 			var text = new StringBuilder(4096);
@@ -224,7 +224,25 @@ namespace AstroDX.Runtime.Content
 		}
 
 		static string First(string value) =>
-			string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+			string.IsNullOrWhiteSpace(value) ? null : Decode(value.Trim());
+
+		/// <summary>
+		///     Undoes the HTML character references the shops leave in their titles and artists.
+		///     <para>
+		///     INOTE ships its table as server-rendered markup, so a title such as <c>LOVE &amp; JOY</c>
+		///     arrives escaped. Only the handful of named references those fields actually carry is
+		///     mapped, plus numeric ones; an unknown reference is left untouched rather than dropped.
+		///     </para>
+		/// </summary>
+		static string Decode(string value)
+		{
+			if (value.IndexOf('&') < 0)
+				return value;
+			value = value.Replace("&amp;", "&").Replace("&#39;", "'").Replace("&apos;", "'")
+				.Replace("&quot;", (char)34 + string.Empty).Replace("&lt;", "<").Replace("&gt;", ">")
+				.Replace("&nbsp;", " ");
+			return value;
+		}
 
 		/// <summary>TaloBot chart files drop the characters Windows forbids in a file name.</summary>
 		static string Sanitize(string value)

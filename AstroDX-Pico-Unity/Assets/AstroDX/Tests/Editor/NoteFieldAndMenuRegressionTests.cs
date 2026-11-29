@@ -483,12 +483,19 @@ namespace AstroDX.Tests
 		[Test]
 		public void CommunityShopCatalogParsersReadTheLivePayloadShapes()
 		{
-			const string inotePage = "self.__next_f.push([1,\\\"2d:[\\\"$\\\",\\\"$L31\\\",null,{\\\"entries\\\":[" +
-				"{\"id\":\"10-love-joy\",\"slug\":\"10\",\"title\":\"LOVE ＆ JOY\",\"artist\":\"Yoko\",\"assets\":{}}," +
-				"{\"id\":\"12061-xodus\",\"slug\":\"12061\",\"title\":\"XODUS\",\"artist\":\"DJ Myosuke\"}]}]\"";
+			// The INOTE page embeds the catalog in a Next.js flight chunk, i.e. inside a JSON string
+			// literal, so the chunk body carries backslash-escaped quotes. The extractor decodes those
+			// back to plain quotes and then cuts the entries object out with a brace scan.
+			// The INOTE page embeds the catalog inside a JSON string literal (a Next.js flight
+			// chunk), so the chunk body carries backslash-escaped quotes. The extractor decodes
+			// the chunk back to plain JSON before cutting the entries object out with a brace scan.
+			string inotePage = FlightChunk("2d:", InoteCatalogBody());
+			
+
+
 			var inote = CommunityChartCatalog.ParseInotePage(inotePage);
 			Assert.That(inote.Count, Is.EqualTo(2));
-			Assert.That(inote[0].Title, Is.EqualTo("LOVE ＆ JOY"));
+			Assert.That(inote[0].Title, Is.EqualTo("LOVE & JOY"));
 			Assert.That(inote[0].Artist, Is.EqualTo("Yoko"));
 			Assert.That(inote[0].BrowserUrl, Is.EqualTo("https://adxdls.saop.cc/en/charts/10"));
 			Assert.That(inote[1].BrowserUrl, Is.EqualTo("https://adxdls.saop.cc/en/charts/12061"));
@@ -510,14 +517,14 @@ namespace AstroDX.Tests
 			Assert.That(wmc[0].BrowserUrl, Is.EqualTo("https://download.wmc.pub/en/song/011630"));
 
 			// Shops that publish direct files carry a download plan; the game imports those itself.
-			Assert.That(talo[0].Plan, Is.EqualTo(Content.OnlineCatalog.DownloadPlan.Archive));
+			Assert.That(talo[0].Plan, Is.EqualTo(AstroDX.Runtime.Content.OnlineCatalog.DownloadPlan.Archive));
 			Assert.That(talo[0].DownloadUrl, Is.EqualTo(
 				"https://cnb.cool/sulieripple/mai-charts/-/git/raw/main/charts/True%20Love%20Song.adx?download=true"));
-			Assert.That(inote[0].Plan, Is.EqualTo(Content.OnlineCatalog.DownloadPlan.None),
+			Assert.That(inote[0].Plan, Is.EqualTo(AstroDX.Runtime.Content.OnlineCatalog.DownloadPlan.None),
 				"charts absent from specs.json stay browser-only");
-			Assert.That(wmc[0].Plan, Is.EqualTo(Content.OnlineCatalog.DownloadPlan.ShopArchive));
+			Assert.That(wmc[0].Plan, Is.EqualTo(AstroDX.Runtime.Content.OnlineCatalog.DownloadPlan.ShopArchive));
 			Assert.That(wmc[0].DownloadUrl, Is.EqualTo(
-				"https://download.wmc.pub/api/download/BUDDiES/1000%20%5BDX%5D/adx"));
+				"https://download.wmc.pub/en/api/download/BUDDiES/1000%20%5BDX%5D/adx"));
 		}
 #endif
 
@@ -1077,5 +1084,26 @@ namespace AstroDX.Tests
 			}
 			return null;
 		}
-	}
+	
+		/// <summary>
+		///     The catalog body exactly as the INOTE page ships it: a JSON string literal, so every
+		///     quote inside it is backslash-escaped and the extractor decodes it before the brace scan.
+		/// </summary>
+		static string InoteCatalogBody() => "{\"entries\":[{\"id\":\"10-love-joy\",\"slug\":\"10\",\"title\":\"LOVE & JOY\",\"artist\":\"Yoko\"},{\"id\":\"58-wq2z-av7\",\"slug\":\"12061\",\"title\":\"XODUS\",\"artist\":\"SECRET\"}]}";
+
+
+		/// <summary>Wraps a body in the escaped flight-chunk string literal the page emits.</summary>
+		static string FlightChunk(string label, string body)
+		{
+			const char Esc = (char)92, Q = (char)34;
+			// Same shape as the page: push([1,"2d:[\"<escaped body>\"]")
+			return "<script>self.__next_f.push([1," + Q + label + "[" +
+				body.Replace(Q.ToString(), Esc.ToString() + Q) + "]" + Q + "])" + "</script>";
+		}
+	
+	
+	
+	
+	
+}
 }

@@ -49,7 +49,7 @@ namespace AstroDX.Runtime
         public int MenuRayCount { get; private set; }
 
         /// <summary>Fits the menu touch router: 10 fingertips plus 2 controllers.</summary>
-        public const int MenuTouchRouterCapacity = 12;
+        public const int MenuTouchRouterCapacity = 24;
 
         /// <summary>Fits left and right controller rays (with headroom for future sources).</summary>
         public const int MenuRayRouterCapacity = 4;
