@@ -34,12 +34,16 @@ namespace AstroDX.Runtime.Content
             SongsDirectory = Path.Combine(Root, "Songs");
             SkinsDirectory = Path.Combine(Root, "Skins");
             InboxDirectory = Path.Combine(Root, "Inbox");
+            BackgroundsDirectory = Path.Combine(Root, "Backgrounds");
         }
 
         public string Root { get; }
         public string SongsDirectory { get; }
         public string SkinsDirectory { get; }
         public string InboxDirectory { get; }
+
+        /// <summary>Optional 360° backdrop images (<c>*.png</c>, <c>*.jpg</c>) for custom backgrounds.</summary>
+        public string BackgroundsDirectory { get; }
         private string OnlineInbox => Path.Combine(InboxDirectory, "Online");
 
         /// <summary>Creates the content layout on demand (idempotent).</summary>
@@ -49,6 +53,7 @@ namespace AstroDX.Runtime.Content
             Directory.CreateDirectory(SongsDirectory);
             Directory.CreateDirectory(SkinsDirectory);
             Directory.CreateDirectory(InboxDirectory);
+            Directory.CreateDirectory(BackgroundsDirectory);
         }
 
         /// <summary>

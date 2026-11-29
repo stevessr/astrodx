@@ -22,7 +22,8 @@ namespace AstroDX.Runtime.Presentation
 			Square,
 			Bar,
 			TouchPetal,
-			RingThin
+			RingThin,
+			SpinArc
 		}
 
 		const int AtlasSize = 1024;
@@ -70,6 +71,7 @@ namespace AstroDX.Runtime.Presentation
 			Pack(pixels, Shape.Bar, 1.00f, BarAlpha);
 			Pack(pixels, Shape.TouchPetal, 0.98f, (x, y) => TouchPetalTest(x, y) ? 1f : 0f);
 			Pack(pixels, Shape.RingThin, 0.98f, RingThinShade);
+			Pack(pixels, Shape.SpinArc, 0.98f, SpinArcShade);
 
 			AtlasTexture.SetPixels32(pixels);
 			AtlasTexture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
@@ -142,6 +144,24 @@ namespace AstroDX.Runtime.Presentation
 			if (r > 1f || r < 0.82f)
 				return 0f;
 			return 1f;
+		}
+
+		/// <summary>Comet-shaped arc used as the touch "spin to confirm" progress indicator.</summary>
+		static float SpinArcShade(float x, float y)
+		{
+			var r = Mathf.Sqrt(x * x + y * y);
+			if (r > 1f || r < 0.60f)
+				return 0f;
+
+			var angle = Mathf.Atan2(y, x) * Mathf.Rad2Deg;
+			var delta = Mathf.Abs(Mathf.DeltaAngle(angle, 90f));
+			const float halfWidth = 68f;
+			if (delta > halfWidth)
+				return 0f;
+
+			// Bright head at the leading edge, tapering tail: reads as a rotating loader.
+			var t = 1f - delta / halfWidth;
+			return Mathf.Lerp(0.18f, 1f, t * t);
 		}
 
 		static float StarShade(float x, float y)

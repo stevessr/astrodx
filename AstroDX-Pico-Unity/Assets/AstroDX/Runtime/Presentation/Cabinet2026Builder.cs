@@ -37,6 +37,8 @@ namespace AstroDX.Runtime.Presentation
 		readonly Material _ambientLedOddMat;
 		readonly Material _ringHaloP1Mat;
 		readonly Material _ringHaloP2Mat;
+		readonly Material _coinLedMat;
+		readonly Material[] _coinPipMats = new Material[3];
 
 		CabinetTheme2026 _theme = CabinetTheme2026.Circle2026;
 		float _phaseTime;
@@ -50,6 +52,11 @@ namespace AstroDX.Runtime.Presentation
 
 		const float ButtonFlashDuration = 0.26f;
 		const float PulseDuration = 0.36f;
+		const float CoinFlashDuration = 0.55f;
+
+		float _coinFlashTimer;
+		int _credits;
+		int _creditCost = 1;
 
 		internal Cabinet2026Kit(
 			GameObject root,
@@ -58,7 +65,8 @@ namespace AstroDX.Runtime.Presentation
 			Material ambientLedEvenMat,
 			Material ambientLedOddMat,
 			Material ringHaloP1Mat,
-			Material ringHaloP2Mat)
+			Material ringHaloP2Mat,
+			Material coinLedMat)
 		{
 			Root = root;
 			_marqueeFaceMat = marqueeFaceMat;
@@ -67,6 +75,13 @@ namespace AstroDX.Runtime.Presentation
 			_ambientLedOddMat = ambientLedOddMat;
 			_ringHaloP1Mat = ringHaloP1Mat;
 			_ringHaloP2Mat = ringHaloP2Mat;
+			_coinLedMat = coinLedMat;
+		}
+
+		internal void SetCoinPipMaterial(int index, Material material)
+		{
+			if ((uint)index < (uint)_coinPipMats.Length)
+				_coinPipMats[index] = material;
 		}
 
 		internal void RegisterMesh(Mesh mesh) => _ownedMeshes.Add(mesh);
@@ -104,6 +119,7 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			RefreshAllLeds();
+			RefreshCoinSlot();
 		}
 
 		public void TriggerButtonLed(int laneIndex, in Color gradeColor)
@@ -123,6 +139,48 @@ namespace AstroDX.Runtime.Presentation
 			_pulseColor = color;
 		}
 
+		/// <summary>Flashes the centre coin slot and refreshes its credit pips.</summary>
+		public void TriggerCoinInsert(int credits, int creditCost)
+		{
+			_coinFlashTimer = CoinFlashDuration;
+			_credits = Mathf.Max(0, credits);
+			_creditCost = Mathf.Max(0, creditCost);
+			RefreshCoinSlot();
+		}
+
+		/// <summary>Updates the centre coin slot's credit pips without flashing the bezel.</summary>
+		public void SetCredits(int credits, int creditCost)
+		{
+			if (_credits == credits && _creditCost == creditCost)
+				return;
+			_credits = Mathf.Max(0, credits);
+			_creditCost = Mathf.Max(0, creditCost);
+			RefreshCoinSlot();
+		}
+
+		void RefreshCoinSlot()
+		{
+			CabinetThemeColors c = Cabinet2026Textures.GetColors(_theme);
+
+			// Pips: how many plays are already paid for. A free-play machine lights all three.
+			int lit = _creditCost <= 0
+				? _coinPipMats.Length
+				: Mathf.Clamp(_credits / Mathf.Max(1, _creditCost), 0, _coinPipMats.Length);
+			for (int i = 0; i < _coinPipMats.Length; i++)
+			{
+				Material pip = _coinPipMats[i];
+				if (pip == null)
+					continue;
+				SetMaterialColor(pip, i < lit ? ScaleRgb(c.Accent, 1f) : new Color(0.10f, 0.12f, 0.16f, 1f));
+			}
+
+			if (_coinLedMat == null)
+				return;
+			float flash = _coinFlashTimer > 0f ? _coinFlashTimer / CoinFlashDuration : 0f;
+			Color idle = _creditCost <= 0 ? c.Secondary : c.Primary;
+			SetMaterialColor(_coinLedMat, ScaleRgb(Color.Lerp(idle, Color.white, flash), 0.75f + flash * 0.9f));
+		}
+
 		public void Tick(float deltaTime, ulong heldMask, bool playing)
 		{
 			_heldMask = heldMask;
@@ -132,6 +190,12 @@ namespace AstroDX.Runtime.Presentation
 			bool pulsing = _pulseTimer > 0f;
 			if (pulsing)
 				_pulseTimer = Mathf.Max(0f, _pulseTimer - deltaTime);
+
+			if (_coinFlashTimer > 0f)
+			{
+				_coinFlashTimer = Mathf.Max(0f, _coinFlashTimer - deltaTime);
+				RefreshCoinSlot();
+			}
 
 			ulong heldChanged = heldMask ^ _lastAppliedHeldMask;
 			_lastAppliedHeldMask = heldMask;
@@ -303,6 +367,7 @@ namespace AstroDX.Runtime.Presentation
 			Material ambientLedOddMat = createUnlitMaterial("AstroDX.Led2026Odd", Color.white);
 			Material ringHaloP1Mat = createUnlitMaterial("AstroDX.RingHalo2026P1", Color.white);
 			Material ringHaloP2Mat = createUnlitMaterial("AstroDX.RingHalo2026P2", Color.white);
+			Material coinLedMat = createUnlitMaterial("AstroDX.CoinSlot2026Led", Color.white);
 			Material darkGlassMat = createLitMaterial("AstroDX.CameraLens2026", new Color(0.03f, 0.04f, 0.06f, 1f), false);
 			if (darkGlassMat.HasProperty("_Smoothness"))
 				darkGlassMat.SetFloat("_Smoothness", 0.92f);
@@ -321,7 +386,7 @@ namespace AstroDX.Runtime.Presentation
 			AddPart(kitRoot.transform, "RingHaloP1", ringHaloMesh, ringHaloP1Mat, p1HaloPos, panelRot, Vector3.one);
 			AddPart(kitRoot.transform, "RingHaloP2", ringHaloMesh, ringHaloP2Mat, p2HaloPos, panelRot, Vector3.one);
 
-			var kit = new Cabinet2026Kit(kitRoot, marqueeFaceMat, cardFaceMat, ambientLedEvenMat, ambientLedOddMat, ringHaloP1Mat, ringHaloP2Mat);
+			var kit = new Cabinet2026Kit(kitRoot, marqueeFaceMat, cardFaceMat, ambientLedEvenMat, ambientLedOddMat, ringHaloP1Mat, ringHaloP2Mat, coinLedMat);
 			kit.RegisterMesh(boxMesh);
 			kit.RegisterMesh(cylMesh);
 			kit.RegisterMesh(ringHaloMesh);
@@ -329,6 +394,7 @@ namespace AstroDX.Runtime.Presentation
 			kit.RegisterMaterial(marqueeFaceMat);
 			kit.RegisterMaterial(cardFaceMat);
 			kit.RegisterMaterial(darkGlassMat);
+			kit.RegisterMaterial(coinLedMat);
 
 			var pearlInstances = new List<CombineInstance>(4);
 			var gunmetalInstances = new List<CombineInstance>(8);
@@ -375,6 +441,33 @@ namespace AstroDX.Runtime.Presentation
 			BuildCardReader(kitRoot.transform, "CardReaderP1", P1X, boxMesh, cylMesh, cardFaceMat, gunmetalInstances, chromeInstances, darkGlassInstances, evenLedInstances, oddLedInstances, ref ledIndex);
 			BuildCardReader(kitRoot.transform, "CardReaderP2", P2X, boxMesh, cylMesh, cardFaceMat, gunmetalInstances, chromeInstances, darkGlassInstances, evenLedInstances, oddLedInstances, ref ledIndex);
 
+			// 3b. CoinSlot2026 — the centre coin mechanism between both stations. The imported
+			// model has no coin geometry of its own, so the middle of the cabinet read as a
+			// blank dark panel. This assembly always renders: bezel, chrome face, slot, and
+			// credit pips that light up as virtual coins are inserted.
+			var coinSlot = new GameObject("CoinSlot2026");
+			coinSlot.transform.SetParent(kitRoot.transform, false);
+			Vector3 coinPos = new Vector3(0f, 0.86f, 0.255f);
+			coinSlot.transform.localPosition = coinPos;
+			Matrix4x4 coinMtx = Matrix4x4.TRS(coinPos, Quaternion.identity, Vector3.one);
+
+			QueueCombine(gunmetalInstances, boxMesh, coinMtx, Vector3.zero, Quaternion.identity, new Vector3(0.27f, 0.16f, 0.055f));
+			QueueCombine(chromeInstances, boxMesh, coinMtx, new Vector3(0f, 0f, 0.030f), Quaternion.identity, new Vector3(0.235f, 0.128f, 0.014f));
+			QueueCombine(darkGlassInstances, boxMesh, coinMtx, new Vector3(0f, 0.026f, 0.039f), Quaternion.identity, new Vector3(0.155f, 0.021f, 0.007f));
+			AddPart(coinSlot.transform, "CoinSlotLed", boxMesh, coinLedMat, new Vector3(0f, -0.016f, 0.039f), Quaternion.identity, new Vector3(0.20f, 0.013f, 0.006f));
+
+			// Credit pips under the slot: one per prepaid play (up to three).
+			for (int pip = 0; pip < 3; pip++)
+			{
+				Material pipMat = createUnlitMaterial("AstroDX.CoinPip2026_" + pip, Color.white);
+				kit.RegisterMaterial(pipMat);
+				kit.SetCoinPipMaterial(pip, pipMat);
+				AddPart(coinSlot.transform, "CoinPip" + pip, boxMesh, pipMat,
+					new Vector3(-0.052f + pip * 0.052f, -0.049f, 0.039f), Quaternion.identity, new Vector3(0.024f, 0.024f, 0.005f));
+			}
+
+			// Recessed surround so the slot reads as an opening, not a painted stripe.
+			QueueCombine(gunmetalInstances, boxMesh, coinMtx, new Vector3(0f, 0.026f, 0.033f), Quaternion.identity, new Vector3(0.175f, 0.040f, 0.012f));
 			// 4. CenterCameraPod (twin overhead cameras + status LEDs + stereo speaker grilles)
 			var camPod = new GameObject("CenterCameraPod");
 			camPod.transform.SetParent(kitRoot.transform, false);

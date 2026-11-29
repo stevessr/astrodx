@@ -39,6 +39,8 @@ namespace AstroDX.Runtime.Presentation
 		const string KeyCenterDisplay  = "astrodx.showCenterDisplay";
 		const string KeySnapTurn       = "astrodx.snapTurnEnabled";
 		const string KeyCabinetTheme   = "astrodx.cabinetTheme";
+		const string KeyMenuSensitivity = "astrodx.menuSensitivity";
+		const string KeyBackgroundImage = "astrodx.backgroundImage";
 		const string KeyGraphicsQuality = "astrodx.graphicsQuality";
 		const string KeyRenderScale    = "astrodx.renderScale";
 		const string KeyMsaaLevel      = "astrodx.msaaLevel";
@@ -117,6 +119,18 @@ namespace AstroDX.Runtime.Presentation
 
 		/// <summary>2026 cabinet theme index: 0 = CiRCLE 26, 1 = PRiSM 26, 2 = MAGiCAL 26.</summary>
 		public int CabinetTheme = 0;
+
+		/// <summary>
+		///     Finger-touch menu sensitivity (0.4..2.5). The spin loader completes one revolution in
+		///     <see cref="MenuSpinSeconds"/>; higher sensitivity means a shorter revolution.
+		/// </summary>
+		public float MenuSensitivity = 1.0f;
+
+		/// <summary>Seconds for one full touch-loader revolution derived from <see cref="MenuSensitivity"/>.</summary>
+		public float MenuSpinSeconds => 0.80f / Mathf.Clamp(MenuSensitivity, 0.4f, 2.5f);
+
+		/// <summary>Absolute path of the selected 360° background image; empty keeps passthrough.</summary>
+		public string BackgroundImage = string.Empty;
 
 		/// <summary>Graphics preset index: 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom.</summary>
 		public int GraphicsQuality = (int)GraphicsQualityPreset.High;
@@ -219,6 +233,8 @@ namespace AstroDX.Runtime.Presentation
 			ShowCenterDisplay     = PlayerPrefs.GetInt(KeyCenterDisplay, 1) != 0;
 			SnapTurnEnabled       = PlayerPrefs.GetInt(KeySnapTurn, 0) != 0;
 			CabinetTheme          = Mathf.Clamp(PlayerPrefs.GetInt(KeyCabinetTheme, 0), 0, 2);
+			MenuSensitivity       = Mathf.Clamp(PlayerPrefs.GetFloat(KeyMenuSensitivity, 1f), 0.4f, 2.5f);
+			BackgroundImage       = PlayerPrefs.GetString(KeyBackgroundImage, string.Empty);
 			GraphicsQuality       = Mathf.Clamp(PlayerPrefs.GetInt(KeyGraphicsQuality, (int)GraphicsQualityPreset.High), 0, (int)GraphicsQualityPreset.Custom);
 			RenderScale           = Mathf.Clamp(PlayerPrefs.GetFloat(KeyRenderScale, 1.00f), 0.75f, 1.25f);
 			MsaaLevel             = NormalizeMsaa(PlayerPrefs.GetInt(KeyMsaaLevel, 4));
@@ -250,6 +266,8 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetInt(KeyCenterDisplay, ShowCenterDisplay ? 1 : 0);
 			PlayerPrefs.SetInt(KeySnapTurn, SnapTurnEnabled ? 1 : 0);
 			PlayerPrefs.SetInt(KeyCabinetTheme, CabinetTheme);
+			PlayerPrefs.SetFloat(KeyMenuSensitivity, MenuSensitivity);
+			PlayerPrefs.SetString(KeyBackgroundImage, BackgroundImage ?? string.Empty);
 			PlayerPrefs.SetInt(KeyGraphicsQuality, GraphicsQuality);
 			PlayerPrefs.SetFloat(KeyRenderScale, RenderScale);
 			PlayerPrefs.SetInt(KeyMsaaLevel, MsaaLevel);

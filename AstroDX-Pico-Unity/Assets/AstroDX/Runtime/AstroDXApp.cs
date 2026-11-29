@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Concurrent;
-#if UNITY_ANDROID
 using System.Collections.Generic;
-#endif
 using System.IO;
 using System.Threading;
 using AstroDX.Runtime.Content;
@@ -170,11 +168,24 @@ namespace AstroDX.Runtime
 				new[] { _menu.Canvas, _hud.Canvas }, uiParent);
 			_menuTouch.SetPlayBoard(board);
 			_menuTouch.RayFeedback = (rayId, isClick) => XrHaptics.PulseUi(rayId, isClick, _settings.HapticsEnabled);
+			_menuTouch.TouchClickFeedback = (pointId, isInstant) =>
+			{
+				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
+				if (!_settings.HapticsEnabled)
+					return;
+				if (pointId >= 5 && pointId <= 9)
+					XrHaptics.Pulse(XRNode.RightHand, isInstant ? 0.20f : 0.30f, isInstant ? 0.010f : 0.018f);
+				else
+					XrHaptics.Pulse(XRNode.LeftHand, isInstant ? 0.20f : 0.30f, isInstant ? 0.010f : 0.018f);
+			};
+			ApplyMenuSensitivity();
 			_locomotion = new XrJoystickLocomotion { SnapTurnEnabled = _settings.SnapTurnEnabled };
 			_cabinetGrab = new CabinetGrabController();
 
 			// Cabinet model: the game's playfield is the cabinet's P1 panel, so the model is posed from
 			// the board every frame (see PlaceAgainstBoard). A missing model only logs.
+			_background = new BackgroundDome(transform, materials.Shader);
+
 			_cabinet = CabinetVisual.Create(transform);
 			if (!_cabinet.Valid)
 				Debug.LogWarning("[AstroDX] " + _cabinet.MissingReason + " — running without the cabinet.");
@@ -184,6 +195,7 @@ namespace AstroDX.Runtime
 				_cabinet.ApplyTheme((CabinetTheme2026)_settings.CabinetTheme);
 			}
 			_cabinet.SetRightMirror(_settings.MirrorRightCabinet, board);
+			_cabinet.SetCredits(_menu.Credits, _menu.CreditCost);
 
 			// Audio.
 			var audioGo = new GameObject("AstroDXAudio");
@@ -222,6 +234,9 @@ namespace AstroDX.Runtime
 
 			PlaceAgainstBoard();
 			_hud.SetVisible(false);
+
+			if (!string.IsNullOrEmpty(_settings.BackgroundImage))
+				_background.Show(_settings.BackgroundImage);
 
 			_phase.Set(AppPhase.Library);
 			_menu.ShowPanel(UiPanel.Library);
@@ -381,7 +396,15 @@ namespace AstroDX.Runtime
 #elif UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 			_menu.OnlineImportRequested = () => Application.OpenURL("https://stevessr.github.io/astrodx/online-import/");
 #endif
+			_menu.CreditsChanged      = (credits, cost) => _cabinet?.SetCredits(credits, cost);
+			_menu.CoinInserted        = (credits, cost) =>
+			{
+				_cabinet?.TriggerCoinInsert(credits, cost);
+				_hitSounds?.PlayCoinInsert(_settings.ButtonSoundVolume);
+			};
 			_menu.SettingsRequested   = OnSettingsRequested;
+			_menu.ThemesRequested     = OnThemesRequested;
+			_menu.ThemeSelected       = OnThemeSelected;
 			_menu.SkinsRequested      = OnSkinsRequested;
 			_menu.BackRequested       = OnBackRequested;
 			_menu.ResumeRequested    = OnResumeRequested;
@@ -431,6 +454,12 @@ namespace AstroDX.Runtime
 			_menu.HapticsToggle       = () => { _settings.HapticsEnabled = !_settings.HapticsEnabled; SettingsChanged(); };
 			_menu.CenterDisplayToggle = () => { _settings.ShowCenterDisplay = !_settings.ShowCenterDisplay; SettingsChanged(); };
 			_menu.SnapTurnToggle      = () => { _settings.SnapTurnEnabled = !_settings.SnapTurnEnabled; SettingsChanged(); };
+			_menu.MenuSensitivityDelta = delta =>
+			{
+				_settings.MenuSensitivity = Mathf.Clamp(_settings.MenuSensitivity + delta, 0.4f, 2.5f);
+				ApplyMenuSensitivity();
+				SettingsChanged();
+			};
 			_menu.MirrorRightToggle = () =>
 			{
 				_settings.MirrorRightCabinet = !_settings.MirrorRightCabinet;
@@ -476,6 +505,13 @@ namespace AstroDX.Runtime
 			};
 		}
 
+		void ApplyMenuSensitivity()
+		{
+			if (_menuTouch == null)
+				return;
+			_menuTouch.SpinSeconds = _settings.MenuSpinSeconds;
+		}
+
 		void ApplyGraphicsQuality()
 		{
 			GraphicsQualityController.Apply(_settings, sceneCamera, _cabinet);
@@ -519,6 +555,11 @@ namespace AstroDX.Runtime
 
 			bool pinching = inputHub != null && _cabinetGrab.TickPinches(board, inputHub.MenuTouches, inputHub.MenuTouchCount,
 				_phase.Current != AppPhase.Playing && !grabbingCabinet);
+			// Cabinet buttons are physical arcade hardware: every press ticks in menus too, not
+			// only during a chart. Edges come from InputHub so one press plays exactly one tick.
+			if (inputHub != null && (inputHub.Frame.Pressed & 0xFFUL) != 0UL)
+				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
+
 			_menuTouch.BeginFrame();
 			if (inputHub != null && !pinching && !grabbingCabinet)
 			{
@@ -534,6 +575,7 @@ namespace AstroDX.Runtime
 					_menuTouch.ProcessRay(ray.Id, ray.Origin, ray.Direction, ray.TriggerDown, ray.Tracked);
 				}
 			}
+			_menuTouch.Tick(dt);
 			_menuTouch.EndFrame();
 
 			HandleGlobalKeys();
@@ -546,6 +588,7 @@ namespace AstroDX.Runtime
 				_recenterApplied = true;
 
 			PlaceAgainstBoardIfDirty();
+			_background?.Follow(sceneCamera.transform);
 
 			ulong heldMask = inputHub != null ? inputHub.Frame.Held : 0UL;
 			_cabinet?.Tick(dt, heldMask, _phase.Current == AppPhase.Playing);
@@ -577,7 +620,7 @@ namespace AstroDX.Runtime
 			ulong buttonsPressed = frame.Pressed & 0xFFUL;
 			if (buttonsPressed != 0)
 			{
-				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
+				// The mechanical tick itself is played for every phase in Update().
 				if (!_judgedThisFrame && _settings.HapticsEnabled && inputHub != null)
 				{
 					for (int b = 0; b < 8; b++)
@@ -646,6 +689,7 @@ namespace AstroDX.Runtime
 			Application.deepLinkActivated -= OnAndroidOnlineLink;
 #endif
 			_recenterApplied = false;
+			_background?.Dispose();
 			_menuTouch?.Dispose();
 			_cabinet?.Dispose();
 
@@ -767,6 +811,91 @@ namespace AstroDX.Runtime
 			PlaceAgainstBoard();
 		}
 
+		BackgroundOption[] _themes = Array.Empty<BackgroundOption>();
+		BackgroundDome _background;
+
+		void OnThemesRequested()
+		{
+			RefreshThemes(null);
+			_menu.ShowPanel(UiPanel.Themes);
+			PlaceAgainstBoard();
+		}
+
+		void OnThemeSelected(int index)
+		{
+			if (!PicoThemeService.Available)
+				return;
+
+			BackgroundOption option = index >= 0 && index < _themes.Length ? _themes[index] : null;
+			if (option == null)
+				return;
+
+			bool applied;
+			if (option.Kind == BackgroundKind.Image)
+			{
+				applied = _background != null && _background.Show(option.Path);
+				_settings.BackgroundImage = applied ? option.Path : string.Empty;
+			}
+			else
+			{
+				_background?.Hide();
+				_settings.BackgroundImage = string.Empty;
+				applied = option.Kind == BackgroundKind.Default
+					? PicoThemeService.Apply(null, null)
+					: PicoThemeService.Apply(option.Package, option.Tag);
+			}
+
+			_settings.Save();
+			RefreshThemes(applied ? option : null);
+		}
+
+		/// <summary>Rebuilds the background list and the status line shown under it.</summary>
+		void RefreshThemes(BackgroundOption applied)
+		{
+			var options = new List<BackgroundOption>
+			{
+				BackgroundOption.Default(Text(UiText.BackgroundDefault))
+			};
+
+			if (PicoThemeService.Available)
+			{
+				foreach (var scene in PicoThemeService.List())
+					options.Add(BackgroundOption.Scene(scene));
+			}
+
+			// Custom 360° images dropped into <content root>/Backgrounds.
+			try
+			{
+				if (Directory.Exists(_content.BackgroundsDirectory))
+				{
+					foreach (string file in Directory.GetFiles(_content.BackgroundsDirectory))
+					{
+						string extension = Path.GetExtension(file).ToLowerInvariant();
+						if (extension is ".png" or ".jpg" or ".jpeg")
+							options.Add(BackgroundOption.Image(Path.GetFileNameWithoutExtension(file), file));
+					}
+				}
+			}
+			catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+			{
+				Debug.LogWarning("[AstroDX] Background folder unreadable: " + error.Message);
+			}
+
+			_themes = options.ToArray();
+
+			string status;
+			if (!PicoThemeService.Available)
+				status = Text(UiText.BackgroundHint) + "\n" + Text(UiText.BackgroundBlocked, PicoThemeService.GrantCommand);
+			else if (!PicoThemeService.CanApply)
+				status = Text(UiText.BackgroundBlocked, PicoThemeService.GrantCommand);
+			else if (applied != null)
+				status = Text(UiText.BackgroundApplied, applied.Label);
+			else
+				status = Text(UiText.BackgroundHint);
+
+			_menu.SetThemes(_themes, status + "\n" + Text(UiText.BackgroundFolder, _content.BackgroundsDirectory));
+		}
+
 		void OnSkinsRequested()
 		{
 			RefreshSkinPanel();
@@ -837,6 +966,7 @@ namespace AstroDX.Runtime
 				_controllerSource.PlayMode = (ControllerPlayMode)_settings.ControllerPlayMode;
 			if (_locomotion != null)
 				_locomotion.SnapTurnEnabled = _settings.SnapTurnEnabled;
+			ApplyMenuSensitivity();
 			_boardLayoutDirty = true;
 
 			if (_clock?.Source != null)

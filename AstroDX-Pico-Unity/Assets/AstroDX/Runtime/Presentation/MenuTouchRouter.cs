@@ -26,6 +26,22 @@ namespace AstroDX.Runtime.Presentation
 	{
 		public const int TouchPointCount = 12;
 		public const int RayPointCount = 2;
+
+		/// <summary>Time for the touch loader to complete one revolution at sensitivity 1.</summary>
+		public const float DefaultSpinSeconds = 0.80f;
+
+		/// <summary>
+		///     Touch confirmation is a rotating loader: holding a fingertip on a control completes one
+		///     revolution and then clicks it. Controls marked <see cref="MenuInstantClick"/> (pause)
+		///     act on contact instead.
+		/// </summary>
+		public bool SpinToClick { get; set; } = true;
+
+		/// <summary>Seconds for one full loader revolution; lower is more sensitive.</summary>
+		public float SpinSeconds { get; set; } = DefaultSpinSeconds;
+
+		/// <summary>Optional feedback hook: (pointId, isInstant).</summary>
+		public Action<int, bool> TouchClickFeedback;
 		public const float PressDepthMetres = 0.022f;
 		public const float ReleaseDepthMetres = 0.055f;
 		public const float DefaultRayLengthMetres = 2.0f;
@@ -65,6 +81,14 @@ namespace AstroDX.Runtime.Presentation
 			public bool Held;
 			public bool Seen;
 			public GameObject Visual;
+
+			// Spin-to-confirm state (direct touch only).
+			public GameObject ChargeTarget;
+			public float Charge;
+			public bool Latched;
+			public Vector3 LastPoint;
+			public bool HasLastPoint;
+			public SpriteRenderer SpinRing;
 		}
 
 		sealed class TouchState : PointerState
@@ -142,6 +166,17 @@ namespace AstroDX.Runtime.Presentation
 				state.Dot.sharedMaterial = rayMaterial;
 			state.Dot.sortingOrder = 1001;
 			state.Dot.transform.localScale = Vector3.one * 0.014f;
+
+			var spinGo = new GameObject("SpinLoader");
+			spinGo.transform.SetParent(state.Visual.transform, false);
+			state.SpinRing = spinGo.AddComponent<SpriteRenderer>();
+			state.SpinRing.sprite = ProceduralArt.Get(ProceduralArt.Shape.SpinArc);
+			if (rayMaterial != null)
+				state.SpinRing.sharedMaterial = rayMaterial;
+			state.SpinRing.sortingOrder = 1003;
+			state.SpinRing.transform.localScale = Vector3.one * 0.040f;
+			state.SpinRing.enabled = false;
+
 			state.Visual.SetActive(false);
 		}
 
@@ -232,9 +267,11 @@ namespace AstroDX.Runtime.Presentation
 			bool contact = inPlane && (playerSide ? depth <= frontBand : depth <= BackOvershootMetres);
 
 			GameObject clickTarget = target != null ? ExecuteEvents.GetEventHandler<IPointerClickHandler>(target) : null;
+			bool selectable = clickTarget != null && CanSelect(clickTarget);
 
 			if (!contact)
 			{
+				ResetSpin(state);
 				// Pushing completely past the back of the panel cancels without clicking and disarms
 				// until the finger returns to the front side or leaves the panel rect.
 				if (!inPlane || playerSide)
@@ -248,9 +285,36 @@ namespace AstroDX.Runtime.Presentation
 					state.Armed = false;
 				}
 			}
-			else if (!state.Held && state.Armed && playerSide && clickTarget != null && CanSelect(clickTarget))
+			else if (selectable && MenuInstantClick.IsInstant(clickTarget))
+			{
+				// Pause-style controls answer on contact: no loader, no release requirement. The latch
+				// keeps one touch to one click; it clears when the finger leaves the control.
+				state.ChargeTarget = null;
+				state.Charge = 0f;
+				if (!state.Latched)
+				{
+					state.Latched = true;
+					ClickNow(state, clickTarget);
+					TouchClickFeedback?.Invoke(pointId, true);
+				}
+			}
+			else if (selectable && SpinToClick)
+			{
+				state.Armed = true;
+				if (state.ChargeTarget != clickTarget)
+				{
+					state.ChargeTarget = clickTarget;
+					state.Charge = 0f;
+					state.Latched = false;
+				}
+			}
+			else if (!state.Held && state.Armed && playerSide && selectable)
 			{
 				BeginPress(state, target, clickTarget, in result);
+			}
+			else
+			{
+				ResetSpin(state);
 			}
 
 			DrawTouch(state, worldPoint, inPlane, hit, result, depth, clickTarget != null && CanSelect(clickTarget));
@@ -602,9 +666,81 @@ namespace AstroDX.Runtime.Presentation
 			state.Held = false;
 		}
 
+		/// <summary>
+		///     Advances the spin-to-confirm loaders. Called once per frame by the application with the
+		///     frame delta; a fingertip that stays on a control completes one revolution and clicks it.
+		/// </summary>
+		public void Tick(float deltaTime)
+		{
+			if (deltaTime <= 0f)
+				return;
+
+			float step = deltaTime / Mathf.Max(0.08f, SpinSeconds);
+			for (int i = 0; i < points.Length; i++)
+			{
+				TouchState state = points[i];
+				if (state.ChargeTarget != null && !state.Latched)
+				{
+					state.Charge += step;
+					if (state.Charge >= 1f)
+					{
+						GameObject target = state.ChargeTarget;
+						state.Charge = 0f;
+						state.ChargeTarget = null;
+						state.Latched = true;
+						ClickNow(state, target);
+						TouchClickFeedback?.Invoke(i, false);
+					}
+				}
+
+				UpdateSpinVisual(state);
+			}
+		}
+
+		static void ResetSpin(PointerState state)
+		{
+			state.ChargeTarget = null;
+			state.Charge = 0f;
+			state.Latched = false;
+		}
+
+		/// <summary>Fires a click without the press/release pair (spin completion and instant controls).</summary>
+		static void ClickNow(PointerState state, GameObject target)
+		{
+			if (target == null || !CanSelect(target))
+				return;
+
+			var data = state.Event;
+			data.eligibleForClick = true;
+			ExecuteEvents.Execute(target, data, ExecuteEvents.pointerClickHandler);
+			data.eligibleForClick = false;
+		}
+
+		static void UpdateSpinVisual(PointerState state)
+		{
+			if (state.SpinRing == null)
+				return;
+
+			bool charging = state.ChargeTarget != null && state.Charge > 0.0001f;
+			state.SpinRing.enabled = charging;
+			if (!charging)
+				return;
+
+			state.SpinRing.transform.position = state.LastPoint;
+			state.SpinRing.transform.rotation = Quaternion.Euler(0f, 0f, -state.Charge * 360f);
+			state.SpinRing.color = new Color(1f, 0.88f, 0.35f, 0.95f);
+		}
+
 		void DrawTouch(TouchState state, Vector3 worldPoint, bool inPlane, bool hit, RaycastResult result, float depth,
 		               bool selectable)
 		{
+			Vector3 point = hit ? result.worldPosition : worldPoint;
+			if (Finite(point))
+			{
+				state.LastPoint = point - camera.transform.forward * 0.005f;
+				state.HasLastPoint = true;
+			}
+
 			if (state.Visual == null)
 				return;
 
@@ -613,14 +749,15 @@ namespace AstroDX.Runtime.Presentation
 			if (!visible)
 				return;
 
-			Color color = state.Held
-				? new Color(1f, 0.8f, 0.25f, 1f)
+			Color color = state.ChargeTarget != null
+				? new Color(1f, 0.88f, 0.35f, 1f)
+				: state.Held ? new Color(1f, 0.8f, 0.25f, 1f)
 				: selectable ? new Color(0.35f, 0.95f, 1f, 0.95f) : new Color(0.8f, 0.85f, 1f, 0.6f);
 			state.Dot.color = color;
 			state.Dot.enabled = hit || inPlane;
-			Vector3 point = hit ? result.worldPosition : worldPoint;
-			state.Dot.transform.position = point - camera.transform.forward * 0.005f;
+			state.Dot.transform.position = state.LastPoint;
 			state.Dot.transform.rotation = camera.transform.rotation;
+			UpdateSpinVisual(state);
 		}
 
 		static void DrawRay(
@@ -699,6 +836,9 @@ namespace AstroDX.Runtime.Presentation
 		static void Cancel(PointerState state)
 		{
 			ReleaseWithoutClick(state);
+			ResetSpin(state);
+			if (state.SpinRing != null)
+				state.SpinRing.enabled = false;
 			if (state.Hover != null)
 				ExecuteEvents.ExecuteHierarchy(state.Hover, state.Event, ExecuteEvents.pointerExitHandler);
 			state.Hover = null;

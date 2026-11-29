@@ -21,6 +21,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly AudioClip _slideClip;
 		readonly AudioClip _slideTickClip;
 		readonly AudioClip _buttonTickClip;
+		readonly AudioClip _coinClip;
 
 		public HitSoundPlayer(AudioSource source)
 		{
@@ -33,6 +34,7 @@ namespace AstroDX.Runtime.Presentation
 			_slideClip      = CreateSlideClip();
 			_slideTickClip  = CreateSlideTickClip();
 			_buttonTickClip = CreateButtonTickClip();
+			_coinClip       = CreateCoinClip();
 		}
 
 		public AudioClip TapClip        => _tapClip;
@@ -42,6 +44,7 @@ namespace AstroDX.Runtime.Presentation
 		public AudioClip SlideClip      => _slideClip;
 		public AudioClip SlideTickClip  => _slideTickClip;
 		public AudioClip ButtonTickClip => _buttonTickClip;
+		public AudioClip CoinClip       => _coinClip;
 
 		public void PlayJudgement(in Judgement judgement, float volume)
 		{
@@ -93,6 +96,15 @@ namespace AstroDX.Runtime.Presentation
 			_source.PlayOneShot(_buttonTickClip, Mathf.Clamp01(volume * 0.25f));
 		}
 
+		/// <summary>Metallic coin drop for the cabinet's centre slot.</summary>
+		public void PlayCoinInsert(float volume)
+		{
+			if (_source == null || _coinClip == null || volume <= 0.001f)
+				return;
+
+			_source.PlayOneShot(_coinClip, Mathf.Clamp01(volume * 0.7f));
+		}
+
 		public void PlaySlideTick(float volume)
 		{
 			if (_source == null || _slideTickClip == null || volume <= 0.001f)
@@ -111,6 +123,7 @@ namespace AstroDX.Runtime.Presentation
 			DestroyClip(_slideClip);
 			DestroyClip(_slideTickClip);
 			DestroyClip(_buttonTickClip);
+			DestroyClip(_coinClip);
 		}
 
 		static void DestroyClip(AudioClip clip)
@@ -271,6 +284,32 @@ namespace AstroDX.Runtime.Presentation
 			return BuildClip("ButtonTick", data);
 		}
 
+		static AudioClip CreateCoinClip()
+		{
+			// Two-stage coin drop: a bright metallic "tink" as the coin strikes the chute,
+			// then a softer second bounce 45 ms later, with a short noise tail.
+			const float duration = 0.34f;
+			int len = Mathf.CeilToInt(SampleRate * duration);
+			var data = new float[len];
+			uint rng = 0x5EED1234u;
+
+			for (int i = 0; i < len; i++)
+			{
+				float t = i / (float)SampleRate;
+				float first  = Mathf.Exp(-t * 38f);
+				float second = t >= 0.045f ? Mathf.Exp(-(t - 0.045f) * 52f) : 0f;
+				float tone =
+					(Mathf.Sin(2f * Mathf.PI * 2360f * t) * 0.55f +
+					 Mathf.Sin(2f * Mathf.PI * 3170f * t) * 0.30f +
+					 Mathf.Sin(2f * Mathf.PI * 4680f * t) * 0.15f) * first
+					+ (Mathf.Sin(2f * Mathf.PI * 1980f * t) * 0.45f +
+					   Mathf.Sin(2f * Mathf.PI * 2890f * t) * 0.22f) * second * 0.7f;
+				float clink = NextNoise(ref rng) * 0.22f * Mathf.Exp(-t * 130f);
+				data[i] = Mathf.Clamp((tone + clink) * 0.80f, -1f, 1f);
+			}
+
+			return BuildClip("CoinInsert", data);
+		}
 		static float NextNoise(ref uint state)
 		{
 			state ^= state << 13;

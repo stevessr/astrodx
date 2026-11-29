@@ -369,6 +369,7 @@ namespace AstroDX.Tests
 				camera.Render();
 				router.Process(1, Vector3.down * 3f, true);
 				router.Process(1, control.position - Vector3.forward * 0.005f, true);
+				router.Tick(router.SpinSeconds + 0.02f); // one full loader revolution confirms
 				router.Process(1, control.position - Vector3.forward * 0.12f, true);
 			}
 
@@ -466,6 +467,7 @@ namespace AstroDX.Tests
 				Vector3 center = card.Find(name).position;
 				router.Process(1, Vector3.down * 3f, true);
 				router.Process(1, center - Vector3.forward * 0.005f, true);
+				router.Tick(router.SpinSeconds + 0.02f); // one full loader revolution confirms
 				router.Process(1, center - Vector3.forward * 0.12f, true);
 			}
 			TouchButton("InlineDiff1");

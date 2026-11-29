@@ -200,6 +200,18 @@ namespace AstroDX.Runtime.Presentation
 			_kit?.TriggerCabinetPulse(in color, intensity);
 		}
 
+		/// <summary>Flashes the centre coin slot when a virtual coin is inserted.</summary>
+		public void TriggerCoinInsert(int credits, int creditCost)
+		{
+			_kit?.TriggerCoinInsert(credits, creditCost);
+		}
+
+		/// <summary>Syncs the centre coin slot's credit pips with the menu balance.</summary>
+		public void SetCredits(int credits, int creditCost)
+		{
+			_kit?.SetCredits(credits, creditCost);
+		}
+
 		/// <summary>Animates ambient 2026 cabinet LEDs and reactive button pods per frame (zero GC).</summary>
 		public void Tick(float deltaTime, ulong heldMask, bool playing)
 		{

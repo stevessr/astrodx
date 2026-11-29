@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Arcade = AstroDX.Runtime.Presentation.ArcadeMenuStyle;
 using AstroDX.Runtime;
+using AstroDX.Runtime.Content;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -17,7 +18,8 @@ namespace AstroDX.Runtime.Presentation
 		Pause,
 		Results,
 		Loading,
-		OnlineCatalog
+		OnlineCatalog,
+		Themes
 	}
 
 	/// <summary>
@@ -45,6 +47,9 @@ namespace AstroDX.Runtime.Presentation
 		readonly RectTransform _pause;
 		readonly RectTransform _results;
 		readonly RectTransform _loading;
+		readonly RectTransform _themes;
+		readonly Button[] _themeRows = new Button[ListRows];
+		readonly Text _themeStatus;
 #if UNITY_ANDROID
 		readonly RectTransform _onlineCatalog;
 		readonly OnlineCatalogPanel _onlineCatalogPanel;
@@ -127,6 +132,9 @@ namespace AstroDX.Runtime.Presentation
 		public Action HapticsToggle;
 		public Action CenterDisplayToggle;
 		public Action SnapTurnToggle;
+		public Action<float> MenuSensitivityDelta;
+		public Action ThemesRequested;
+		public Action<int> ThemeSelected;
 		public Action<int> CabinetThemeCycle;
 		public Action<int> GraphicsQualityCycle;
 		public Action<float> RenderScaleDelta;
@@ -183,6 +191,7 @@ namespace AstroDX.Runtime.Presentation
 			_results    = BuildResults(out _resultsTitle, out _resultsRank, out _resultsAchievement, out _resultsClear,
 				out _resultsDx, out _resultsCounts, out _resultsTiming);
 			_loading    = BuildLoading(out _loadingLabel);
+			_themes     = BuildThemes(out _themeStatus);
 #if UNITY_ANDROID
 			_onlineCatalog = BuildBase("OnlineCatalogPanel");
 			_onlineCatalogPanel = new OnlineCatalogPanel(_onlineCatalog, _labels,
@@ -370,7 +379,12 @@ namespace AstroDX.Runtime.Presentation
 			startButton = Button(card, "StartButton", UiText.Start, new Vector2(405f, 75f),
 				new Vector2(145f, -247f), OnStartClicked, 47);
 			var coin = Arcade.Button(card, "InsertCoin", "", new Vector2(272f, 75f), new Vector2(-210f, -247f),
-				() => { _credits = Mathf.Min(999, _credits + _coinValue); RefreshCoins(); }, 27);
+				() =>
+				{
+					_credits = Mathf.Min(999, _credits + _coinValue);
+					RefreshCoins();
+					CoinInserted?.Invoke(_credits, _coinCost);
+				}, 27);
 			_coinLabel = coin.transform.Find("Label").GetComponent<Text>();
 			RefreshCoins();
 			Arcade.Paint(startButton, Arcade.Yellow, Arcade.Ink);
@@ -439,7 +453,18 @@ namespace AstroDX.Runtime.Presentation
 		{
 			_coinLabel.text = _coinCost == 0 ? $"+{_coinValue}  FREE PLAY" : $"+{_coinValue}  CREDIT {_credits}/{_coinCost}";
 			if (_startButton != null) _startButton.interactable = _credits >= _coinCost;
+			CreditsChanged?.Invoke(_credits, _coinCost);
 		}
+
+		/// <summary>Current virtual credit balance and the cost of one play.</summary>
+		public int Credits => _credits;
+		public int CreditCost => _coinCost;
+
+		/// <summary>Raised whenever the credit balance or price changes (cabinet coin slot).</summary>
+		public Action<int, int> CreditsChanged;
+
+		/// <summary>Raised after a coin is inserted, with the new balance and the play price.</summary>
+		public Action<int, int> CoinInserted;
 		void OnStartClicked()
 		{
 			if (_libraryIndex?.Songs == null || _selectedSongIndex < 0 || _selectedSongIndex >= _libraryIndex.Songs.Length)
@@ -860,11 +885,14 @@ namespace AstroDX.Runtime.Presentation
 			Right(UiText.Haptics, "Haptics", () => HapticsToggle?.Invoke(), () => HapticsToggle?.Invoke());
 			Right(UiText.CenterHud, "Center HUD", () => CenterDisplayToggle?.Invoke(), () => CenterDisplayToggle?.Invoke());
 			Right(UiText.TurnMode, "Turn mode", () => SnapTurnToggle?.Invoke(), () => SnapTurnToggle?.Invoke());
+			Right(UiText.MenuSensitivity, "Menu sensitivity", () => MenuSensitivityDelta?.Invoke(-0.2f), () => MenuSensitivityDelta?.Invoke(0.2f));
 
 			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
 				new Vector2(1420f, 64f), new Vector2(0f, -334f), Arcade.Muted, 18);
 			Button(panel, "Back", UiText.BackToSongs, new Vector2(390f, 64f), new Vector2(-523f, -399f), () => BackRequested?.Invoke(), 32);
 			Button(panel, "Recenter", UiText.Recenter, new Vector2(390f, 64f), new Vector2(523f, -399f), () => RecenterRequested?.Invoke(), 32);
+			Arcade.Paint(Button(panel, "Background", UiText.Background, new Vector2(390f, 64f), new Vector2(0f, -399f),
+				() => ThemesRequested?.Invoke(), 32), Arcade.Cyan, Arcade.Ink);
 			return panel;
 		}
 
@@ -924,6 +952,8 @@ namespace AstroDX.Runtime.Presentation
 			Value(UiText.Haptics, Toggle(settings.HapticsEnabled));
 			Value(UiText.CenterHud, Toggle(settings.ShowCenterDisplay));
 			Value(UiText.TurnMode, _labels.Get(settings.SnapTurnEnabled ? UiText.SnapTurn : UiText.SmoothTurn));
+			Value(UiText.MenuSensitivity, settings.MenuSensitivity.ToString("F1") + "×  " +
+				settings.MenuSpinSeconds.ToString("F2") + " s");
 			Value(UiText.CabinetTheme, Cabinet2026Textures.GetColors((CabinetTheme2026)settings.CabinetTheme).DisplayName);
 			Value(UiText.MirrorRight, Toggle(settings.MirrorRightCabinet));
 			Value(UiText.Graphics, _labels.Get((GraphicsQualityPreset)settings.GraphicsQuality switch
@@ -945,6 +975,57 @@ namespace AstroDX.Runtime.Presentation
 				_ => UiText.TopHigh
 			}));
 		}
+
+
+		// ---------------------------------------------------------------- background / PICO scenes
+
+		RectTransform BuildThemes(out Text status)
+		{
+			var panel = BuildBase("ThemePanel", UiText.Background);
+			BuildTopNavTabs(panel, UiPanel.Settings);
+
+			Arcade.Panel(panel, "ThemeListSurface", Arcade.Tint, new Vector2(1180f, 560f), new Vector2(0f, 10f));
+			for (var i = 0; i < ListRows; i++)
+			{
+				var rowIndex = i;
+				var button = Arcade.Button(panel, "ThemeRow" + i, "", new Vector2(1120f, 64f),
+					new Vector2(0f, 240f - i * 72f), () => ThemeSelected?.Invoke(rowIndex), 32);
+				_themeRows[i] = button;
+			}
+
+			status = Arcade.Display(panel, "ThemeStatus", "", 24, TextAnchor.MiddleCenter,
+				new Vector2(1300f, 74f), new Vector2(0f, -306f), Arcade.Muted, 16);
+			Button(panel, "Back", UiText.BackToSongs, new Vector2(360f, 66f), new Vector2(0f, -399f),
+				() => BackRequested?.Invoke(), 32);
+			return panel;
+		}
+
+		/// <summary>Fills the background panel; index -1 is the default passthrough room.</summary>
+		public void SetThemes(System.Collections.Generic.IList<BackgroundOption> options, string statusText)
+		{
+			_themeCount = options?.Count ?? 0;
+			_themeStatus.text = statusText ?? string.Empty;
+
+			for (var i = 0; i < ListRows; i++)
+			{
+				var valid = i < _themeCount;
+				UiBuilder.SetActive(_themeRows[i].gameObject, valid);
+				if (!valid)
+					continue;
+
+				var option = options[i];
+				string suffix = option.Kind switch
+				{
+					BackgroundKind.PicoScene => option.IsSystem ? "   ·  PICO" : "   ·  " + _labels.Get(UiText.BackgroundCustom),
+					BackgroundKind.Image => "   ·  " + _labels.Get(UiText.BackgroundImage),
+					_ => string.Empty
+				};
+				UiBuilder.SetButtonLabel(_themeRows[i], option.Label + suffix);
+				Arcade.Paint(_themeRows[i], option.Kind == BackgroundKind.Default ? Arcade.Lilac : Arcade.Paper, Arcade.Ink);
+			}
+		}
+
+		int _themeCount;
 
 		// ---------------------------------------------------------------- pause
 
@@ -1100,6 +1181,7 @@ namespace AstroDX.Runtime.Presentation
 			UiBuilder.SetActive(_pause.gameObject,      panel == UiPanel.Pause);
 			UiBuilder.SetActive(_results.gameObject,    panel == UiPanel.Results);
 			UiBuilder.SetActive(_loading.gameObject,    panel == UiPanel.Loading);
+			UiBuilder.SetActive(_themes.gameObject,     panel == UiPanel.Themes);
 #if UNITY_ANDROID
 			UiBuilder.SetActive(_onlineCatalog.gameObject, panel == UiPanel.OnlineCatalog);
 #endif

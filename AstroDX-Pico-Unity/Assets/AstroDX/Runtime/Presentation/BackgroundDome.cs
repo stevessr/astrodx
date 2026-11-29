@@ -1,0 +1,180 @@
+using System;
+using System.IO;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace AstroDX.Runtime.Presentation
+{
+	/// <summary>
+	///     Optional 360° backdrop drawn behind the cabinet when the player does not want passthrough.
+	///     One inverted sphere with an unlit material; the image is decoded once per selection and
+	///     destroyed with the dome. Nothing is created per frame.
+	/// </summary>
+	public sealed class BackgroundDome : IDisposable
+	{
+		const float Radius = 9f;
+		const int Segments = 48;
+		const int Rings = 24;
+
+		readonly GameObject _root;
+		readonly Mesh _mesh;
+		readonly Material _material;
+		Texture2D _texture;
+
+		public BackgroundDome(Transform parent, Shader shader)
+		{
+			_root = new GameObject("AstroDXBackgroundDome");
+			_root.transform.SetParent(parent, false);
+
+			_mesh = BuildSphere("AstroDX.BackdropSphere", Radius, Segments, Rings);
+			_mesh.bounds = new Bounds(Vector3.zero, Vector3.one * (Radius * 2f));
+
+			var filter = _root.AddComponent<MeshFilter>();
+			filter.sharedMesh = _mesh;
+			var renderer = _root.AddComponent<MeshRenderer>();
+			renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			renderer.receiveShadows = false;
+			renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+			renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+
+			_material = new Material(shader) { name = "AstroDX.BackdropMaterial" };
+			renderer.sharedMaterial = _material;
+			_root.SetActive(false);
+		}
+
+		public bool Visible => _root.activeSelf;
+
+		/// <summary>Shows the image path, or hides the dome when the path is empty or unreadable.</summary>
+		public bool Show(string imagePath)
+		{
+			if (string.IsNullOrEmpty(imagePath) || !File.Exists(imagePath))
+			{
+				Hide();
+				return false;
+			}
+
+			Texture2D texture = Decode(imagePath);
+			if (texture == null)
+			{
+				Hide();
+				return false;
+			}
+
+			ReleaseTexture();
+			_texture = texture;
+			_material.SetTexture(ShaderProperty.MainTex, texture);
+			_material.SetColor(ShaderProperty.Color, Color.white);
+			_root.SetActive(true);
+			return true;
+		}
+
+		public void Hide()
+		{
+			_root.SetActive(false);
+			ReleaseTexture();
+		}
+
+		/// <summary>Keeps the dome centred on the player so the backdrop never shows an edge.</summary>
+		public void Follow(Transform head)
+		{
+			if (!_root.activeSelf || head == null)
+				return;
+			_root.transform.position = new Vector3(head.position.x, _root.transform.position.y, head.position.z);
+		}
+
+		static Texture2D Decode(string path)
+		{
+			try
+			{
+				byte[] bytes = File.ReadAllBytes(path);
+				var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+				if (!ImageConversion.LoadImage(texture, bytes, markNonReadable: true))
+				{
+					UnityEngine.Object.Destroy(texture);
+					return null;
+				}
+
+				texture.name = Path.GetFileName(path);
+				texture.wrapMode = TextureWrapMode.Repeat;
+				texture.filterMode = FilterMode.Bilinear;
+				return texture;
+			}
+			catch (Exception)
+			{
+				return null;
+			}
+		}
+
+		void ReleaseTexture()
+		{
+			if (_texture == null)
+				return;
+			DestroyObject(_texture);
+			_texture = null;
+		}
+
+		static void DestroyObject(Object target)
+		{
+			if (target == null)
+				return;
+			if (Application.isPlaying)
+				UnityEngine.Object.Destroy(target);
+			else
+				UnityEngine.Object.DestroyImmediate(target);
+		}
+
+		static Mesh BuildSphere(string name, float radius, int segments, int rings)
+		{
+			var vertices = new Vector3[(segments + 1) * (rings + 1)];
+			var uvs = new Vector2[vertices.Length];
+			var triangles = new int[segments * rings * 6];
+
+			for (int ring = 0; ring <= rings; ring++)
+			{
+				float v = ring / (float)rings;
+				float phi = Mathf.PI * v;
+				for (int segment = 0; segment <= segments; segment++)
+				{
+					float u = segment / (float)segments;
+					float theta = Mathf.PI * 2f * u;
+					int index = ring * (segments + 1) + segment;
+					vertices[index] = new Vector3(
+						Mathf.Sin(phi) * Mathf.Cos(theta),
+						Mathf.Cos(phi),
+						Mathf.Sin(phi) * Mathf.Sin(theta)) * radius;
+					uvs[index] = new Vector2(u, 1f - v);
+				}
+			}
+
+			int t = 0;
+			for (int ring = 0; ring < rings; ring++)
+			{
+				for (int segment = 0; segment < segments; segment++)
+				{
+					int current = ring * (segments + 1) + segment;
+					int next = current + segments + 1;
+
+					// Inward-facing winding: the camera sits inside the sphere.
+					triangles[t++] = current;
+					triangles[t++] = current + 1;
+					triangles[t++] = next;
+					triangles[t++] = current + 1;
+					triangles[t++] = next + 1;
+					triangles[t++] = next;
+				}
+			}
+
+			var mesh = new Mesh { name = name, vertices = vertices, uv = uvs, triangles = triangles };
+			mesh.RecalculateBounds();
+			return mesh;
+		}
+
+		public void Dispose()
+		{
+			ReleaseTexture();
+			DestroyObject(_root);
+			DestroyObject(_mesh);
+			DestroyObject(_material);
+		}
+	}
+}
