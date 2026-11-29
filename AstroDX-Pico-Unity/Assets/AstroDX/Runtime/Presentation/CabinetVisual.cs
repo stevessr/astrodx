@@ -200,6 +200,18 @@ namespace AstroDX.Runtime.Presentation
 			_kit?.TriggerCabinetPulse(in color, intensity);
 		}
 
+		/// <summary>Official per-note ring flash: judgement colour sweeps around the screen bezel.</summary>
+		public void TriggerRingJudgementWave(int laneIndex, in Color gradeColor)
+		{
+			_kit?.TriggerRingJudgementWave(laneIndex, in gradeColor);
+		}
+
+		/// <summary>Official full-combo / clear celebration: rainbow wave cycles around the bezel.</summary>
+		public void TriggerRingRainbow()
+		{
+			_kit?.TriggerRingRainbow();
+		}
+
 		/// <summary>Flashes the centre coin slot when a virtual coin is inserted.</summary>
 		public void TriggerCoinInsert(int credits, int creditCost)
 		{

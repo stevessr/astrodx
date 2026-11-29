@@ -53,10 +53,23 @@ namespace AstroDX.Runtime.Presentation
 		const float ButtonFlashDuration = 0.26f;
 		const float PulseDuration = 0.36f;
 		const float CoinFlashDuration = 0.55f;
+		const float RainbowWaveSeconds = 2.4f;   // official full-combo / clear celebration wave length
+		const float JudgementWaveSeconds = 0.55f; // official per-note ring flash sweep
+		const int RingSegments = 8;
 
 		float _coinFlashTimer;
 		int _credits;
 		int _creditCost = 1;
+
+		// Official ring animations: a colour sweep travels around the bezel, blending over the theme
+		// ambient. Rainbow mode cycles hue per segment (full-combo / clear), judgement mode sweeps the
+		// grade colour outward from the hit lane.
+		float _ringWaveTimer;
+		Color _ringWaveColor;
+		int _ringWaveLane = -1;
+		bool _ringRainbow;
+		float _ringWaveRainbowProgress;
+		int _rainbowTurn;
 
 		internal Cabinet2026Kit(
 			GameObject root,
@@ -139,6 +152,31 @@ namespace AstroDX.Runtime.Presentation
 			_pulseColor = color;
 		}
 
+		/// <summary>
+		///     Official per-note ring flash: the judgement colour sweeps around the bezel, starting from
+		///     the lane that was hit. Stronger for Break notes.
+		/// </summary>
+		public void TriggerRingJudgementWave(int laneIndex, in Color gradeColor)
+		{
+			_ringRainbow = false;
+			_ringWaveLane = Mathf.Clamp(laneIndex, 0, RingSegments - 1);
+			_ringWaveColor = gradeColor;
+			_ringWaveTimer = JudgementWaveSeconds;
+		}
+
+		/// <summary>Official full-combo / clear celebration: a rainbow wave cycles around the bezel.</summary>
+		public void TriggerRingRainbow(float seconds = RainbowWaveSeconds)
+		{
+			_ringRainbow = true;
+			_ringWaveTimer = seconds;
+		}
+
+		public void CancelRingAnimation()
+		{
+			_ringWaveTimer = 0f;
+			_ringRainbow = false;
+		}
+
 		/// <summary>Flashes the centre coin slot and refreshes its credit pips.</summary>
 		public void TriggerCoinInsert(int credits, int creditCost)
 		{
@@ -214,8 +252,19 @@ namespace AstroDX.Runtime.Presentation
 				_buttonWasFlashing[i] = stillFlashing;
 			}
 
+			if (_ringWaveTimer > 0f)
+			{
+				_ringWaveTimer = Mathf.Max(0f, _ringWaveTimer - dt);
+				if (_ringRainbow)
+				{
+					_ringWaveRainbowProgress = Mathf.Repeat(_ringWaveRainbowProgress + dt / RainbowWaveSeconds, 1f);
+					if (_ringWaveTimer <= 0f)
+						_rainbowTurn++;
+				}
+			}
+
 			_ambientUpdateAccum += dt;
-			if (pulsing || _pulseTimer > 0f || (!_lowPowerMode && _ambientUpdateAccum >= 1f / 30f))
+			if (pulsing || _pulseTimer > 0f || _ringWaveTimer > 0f || (!_lowPowerMode && _ambientUpdateAccum >= 1f / 30f))
 			{
 				_ambientUpdateAccum = 0f;
 				RefreshAmbientLeds(playing);
@@ -253,6 +302,8 @@ namespace AstroDX.Runtime.Presentation
 
 			Color haloP1 = Color.Lerp(c.Primary, c.Secondary, 0.25f + 0.25f * wave);
 			Color haloP2 = Color.Lerp(c.Accent, c.Primary, 0.25f + 0.25f * (1f - wave));
+			if (_ringWaveTimer > 0f)
+				RingWaveColors(c, wave, ref haloP1, ref haloP2);
 			if (_ringHaloP1Mat != null)
 				SetMaterialColor(_ringHaloP1Mat, ScaleRgb(haloP1, playing ? 1.0f : 0.80f));
 			if (_ringHaloP2Mat != null)
@@ -288,6 +339,33 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			SetMaterialColor(mat, ScaleRgb(baseCol, gain));
+		}
+
+		/// <summary>
+		///     Ring wave colour pair: rainbow mode cycles hues per turn (full-combo celebration),
+		///     judgement mode sweeps the grade colour outward from the hit lane.
+		/// </summary>
+		void RingWaveColors(in CabinetThemeColors theme, float wave, ref Color haloP1, ref Color haloP2)
+		{
+			float wave01 = _ringRainbow
+				? _ringWaveRainbowProgress
+				: Mathf.Repeat(_phaseTime / JudgementWaveSeconds, 1f);
+			float blend = Mathf.Clamp01(_ringWaveTimer / (_ringRainbow ? RainbowWaveSeconds : JudgementWaveSeconds));
+
+			for (int segment = 0; segment < RingSegments; segment++)
+			{
+				float segmentPhase = (segment + wave01) % 1f;
+				float brightness = 1f - Mathf.Abs(segmentPhase - 0.5f) * 2f;
+				Color waveColor = _ringRainbow
+					? Color.HSVToRGB((_rainbowTurn * 0.125f + segmentPhase) % 1f, 0.80f, 1f)
+					: _ringWaveColor;
+
+				// Alternate segments on each bezel so both sides read the sweep travelling around.
+				Color p1 = Color.Lerp(haloP1, waveColor, brightness * blend);
+				Color p2 = Color.Lerp(haloP2, waveColor, (1f - brightness) * blend * 0.9f);
+				haloP1 = segment % 2 == 0 ? Color.Lerp(haloP1, p1, 0.8f) : haloP1;
+				haloP2 = segment % 2 == 1 ? Color.Lerp(haloP2, p2, 0.8f) : haloP2;
+			}
 		}
 
 		static Color ScaleRgb(in Color color, float scale)

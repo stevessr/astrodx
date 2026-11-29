@@ -314,7 +314,7 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 
-		static bool SourceSearches(int source) => source != 0 && source != 3;
+		static bool SourceSearches(int source) => source != 3;
 
 		internal string SearchText => _searchText;
 

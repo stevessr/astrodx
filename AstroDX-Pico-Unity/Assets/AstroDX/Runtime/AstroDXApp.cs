@@ -1245,6 +1245,11 @@ namespace AstroDX.Runtime
 			_hud.SetVisible(false);
 
 			var score = _session.Score;
+			int totalNotes = _chart?.Notes?.Length ?? 0;
+			if (totalNotes > 0 && (score.Combo >= totalNotes || score.Achievement >= 100.0))
+				_cabinet?.TriggerRingRainbow();
+			else if (score.Achievement >= 97.0)
+				_cabinet?.TriggerRingJudgementWave(0, GradePalette.Get(NoteFlags.None, JudgeGrade.Perfect));
 			var title = _chart == null ? string.Empty
 				: $"{_chart.Title}  [{UiLocalization.DifficultyName(_settings.Language, _chart.Difficulty)} {_chart.Level}]";
 			_menu.SetResults(title, in score, score.Achievement);
@@ -1300,7 +1305,11 @@ namespace AstroDX.Runtime
 			}
 
 			if ((judgement.Flags & NoteFlags.Break) != 0 && judgement.Grade != JudgeGrade.Miss)
+			{
 				_cabinet?.TriggerCabinetPulse(GradePalette.Get(judgement.Flags, judgement.Grade), 1.0f);
+				_cabinet?.TriggerRingJudgementWave(sensorId >= 0 ? sensorId % BoardLayout.TapCount : 0,
+					GradePalette.Get(judgement.Flags, judgement.Grade));
+			}
 
 			if (_settings.HapticsEnabled && sensorId >= 0 && inputHub != null)
 				XrHaptics.PulseJudgement(in judgement, sensorId, inputHub.LeftHeldSensors, inputHub.RightHeldSensors, true);
