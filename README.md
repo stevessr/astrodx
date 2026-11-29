@@ -40,8 +40,11 @@ from the catalog. **Back** returns to the song library.
 Use the source tabs at the top of the download menu to browse **Majdata.Net**,
 [**INOTE**](https://adxdls.saop.cc/en/charts), [**AWMC-MaiArchive**](https://download.wmc.pub/en/)
 or [**TaloBot**](https://adx.talobot.top/). Every shop tab lists the shop's own catalog (the whole
-INOTE archive, AWMC's song index and TaloBot's chart list) and has a search box that filters the
-list by title or artist; touching the search box opens the headset's system keyboard.
+INOTE archive, AWMC's song index and TaloBot's chart list). The **Majdata.Net** tab browses the
+site's own directory - the whole 20,500-chart catalogue, a page at a time, not just the shipped
+recommendations - and every tab has a **Search** button in the list header: press it and an input
+bar pops up over the panel, already focused, so the headset's system keyboard opens and the list
+filters as you type. The bar clears and closes itself when you move to a tab without a list.
 
 Selecting a chart downloads it straight from the shop — TaloBot's chart repo, INOTE's per-chart
 file table and AWMC's single-song API all serve files the game fetches itself, packs as `.adx` and
@@ -85,8 +88,10 @@ used, and a device without scene data simply leaves the cabinet where it was.
 
 ### Skins on PICO
 
-**Skins** offers the original look plus two original note-color presets,
-**Aurora** and **Ember**. The presets use AstroDX's
+**Skins** offers the original look plus five note-color presets: **DX Arcade** (the cabinet's own
+pink/yellow/gold/cyan palette), **MaiDXR VR** (that clone's brighter, screen-tuned take), **FiNALE
+Classic** (the pre-DX warmer reds and green slides) and the two house designs **Aurora** and **Ember**.
+The presets use AstroDX's
 [official skin manifest fields](https://wiki.astrodx.com/en/skin-creation/manifest).
 Use **Skins ▸ Import Files** for compatible skin ZIPs placed in `AstroDX/Inbox/`,
 or place an extracted custom skin folder containing `skin.json` in
@@ -162,6 +167,19 @@ and debug songs. The virtual playfield works without the optional imported cabin
   appears inside the panel (or a controller that wakes up on it) can never phantom-click.
 - The menu and HUD share the panel plane a few centimetres in front of the board, so gameplay slides
   and menu touches use one consistent geometry; the HUD (score, pause) floats above the cabinet.
+- **Display mode** (**Settings ▸ Display**, Panel / Screen) chooses which plane the playfield lives on.
+  Panel keeps the table-top machine: the board lies in the room's plane and menus ride on the panel.
+  Screen stands the board upright 0.62 m in front of the player and 0.16 m below eye level - the
+  cabinet's stance - and raises a second menu plane with it: a console ledge under the display
+  (Songs / Skins / Settings / Back) tilted up toward the hands. Switching is a 0.42 s eased swing
+  between the two poses, scored with a procedural two-note ready chime; returning to Panel lands on
+  the pose you left.
+- Screen mode dresses the field as a display: a rim that breathes and pulses in the grade colour of
+  every judgement, a full-face wash on hits, a scan band that sweeps bottom-to-top for boot and for
+  BREAKs, and a track banner (title over difficulty) that fades in under the field and clears itself.
+- **Settings** pages its rows eight per column per page; the `‹ 1/2 ›` pager at the bottom of either
+  card flips both columns together and opening Settings starts on page one. Rows are 54 px tall with
+  33 px labels, sized for arm's-length reading.
 - The pause button lives where the player puts it: **Settings ▸ EDIT Ⅱ** opens a placement page with the
   in-play HUD drawn as a smaller board. Tap the board to drop the Ⅱ marker, drag it to fine-tune, or use
   the preset cells, the X / Y sliders and their − / + nudges; **Reset** restores the shipped bottom-right
