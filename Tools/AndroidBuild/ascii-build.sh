@@ -103,7 +103,19 @@ fi
 # Re-point an existing worktree at today HEAD, leaving untracked caches (Library) alone.
 git -C "$HEADDIR" checkout --quiet --force --detach HEAD
 git -C "$HEADDIR" reset --quiet --hard HEAD
-enable_hand_tracking "$HEADDIR/AstroDX-Pico-Unity"
+
+# A fresh Library makes the PICO SDK rewrite handTracking back to off during its
+# first import, which no amount of pre-editing the asset survives.  Let Unity
+# finish that import, then flip the switch through Unity itself and continue.
+if grep -q 'handTracking: 0' "$HEADDIR/AstroDX-Pico-Unity/Assets/Resources/PXR_ProjectSetting.asset"; then
+  echo "stage   : enabling hand tracking (fresh Library reset it)"
+  "$UNITY" -batchmode -nographics -quit -buildTarget Android \
+    -projectPath "$HEADDIR/AstroDX-Pico-Unity" \
+    -logFile "$LOG.import" \
+    -executeMethod AstroDX.Editor.ProjectCommands.EnableHandTracking
+  grep -q 'handTracking: 1' "$HEADDIR/AstroDX-Pico-Unity/Assets/Resources/PXR_ProjectSetting.asset" \
+    || { echo "error: could not enable hand tracking" >&2; exit 1; }
+fi
 
 echo "mode    : head ($(git -C "$HEADDIR" rev-parse --short HEAD))"
 echo "repo    : $REPO"

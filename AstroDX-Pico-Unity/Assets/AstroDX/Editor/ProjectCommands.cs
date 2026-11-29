@@ -88,6 +88,31 @@ namespace AstroDX.Editor
             Debug.Log("AstroDX: no local song/skin packages are present in player asset locations.");
         }
 
+        /// <summary>
+        ///     Turns the PICO SDK's hand-tracking feature on and saves the project settings asset.
+        ///     A freshly created worktree gets its Library rebuilt, and the SDK then rewrites this
+        ///     asset back to its compiled-in default (off) during the first import - which the build
+        ///     guard correctly refuses to paper over. Run this through -executeMethod before the
+        ///     build so a scripted build can consent to the feature the same way the Inspector does.
+        /// </summary>
+        public static void EnableHandTracking()
+        {
+            const string settingPath = "Assets/Resources/PXR_ProjectSetting.asset";
+            ScriptableObject setting = AssetDatabase.LoadAssetAtPath<ScriptableObject>(settingPath);
+            if (setting == null)
+                throw new BuildFailedException("PICO project settings asset is missing: " + settingPath);
+            using (var serialized = new SerializedObject(setting))
+            {
+                SerializedProperty handTracking = serialized.FindProperty("handTracking");
+                if (handTracking == null)
+                    throw new BuildFailedException("PICO project settings asset has no handTracking field.");
+                handTracking.boolValue = true;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log("AstroDX: hand tracking enabled in " + settingPath);
+        }
+
         [MenuItem("AstroDX/Build Android Development APK")]
         public static void BuildAndroid()
         {
