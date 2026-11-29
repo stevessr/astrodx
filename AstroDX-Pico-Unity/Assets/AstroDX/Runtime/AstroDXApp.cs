@@ -168,6 +168,9 @@ namespace AstroDX.Runtime
 				new[] { _menu.Canvas, _hud.Canvas }, uiParent);
 			_menuTouch.SetPlayBoard(board);
 			_menuTouch.RayFeedback = (rayId, isClick) => XrHaptics.PulseUi(rayId, isClick, _settings.HapticsEnabled);
+			// The visible controller beam is redrawn with the newest pose right before rendering,
+			// so it tracks the rendered controller model instead of trailing a frame behind.
+			_menuTouch.LatePose = ReadControllerAimRay;
 			_menuTouch.TouchClickFeedback = (pointId, isInstant) =>
 			{
 				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
@@ -255,6 +258,52 @@ namespace AstroDX.Runtime
 #endif
 		}
 
+		// ------------------------------------------------------------------ late pose
+
+		void OnEnable()
+		{
+			Application.onBeforeRender += OnBeforeRender;
+		}
+
+		void OnDisable()
+		{
+			_menuTouch?.CancelAll();
+			Application.onBeforeRender -= OnBeforeRender;
+		}
+
+		/// <summary>
+		///     Refreshes the controller beams right before the frame renders. XR providers re-pose
+		///     controller models in <c>Application.onBeforeRender</c>; without this hook the beams kept
+		///     the Update-time pose and visibly trailed the model by a frame.
+		/// </summary>
+		void OnBeforeRender()
+		{
+			if (_built)
+				_menuTouch?.LatePoseRefresh();
+		}
+
+		/// <summary>Latest controller aim ray per side, for the pre-render beam refresh.</summary>
+		(Vector3 origin, Vector3 direction, bool tracked) ReadControllerAimRay(int rayId)
+		{
+			XRNode node = rayId == 1 ? XRNode.RightHand : XRNode.LeftHand;
+			UnityEngine.XR.InputDevice device = InputDevices.GetDeviceAtXRNode(node);
+			if (!device.isValid)
+				return (default, Vector3.forward, false);
+
+			if (!device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.isTracked, out bool tracked) || !tracked ||
+			    !device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.devicePosition, out Vector3 local) ||
+			    !device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.deviceRotation, out Quaternion localRotation))
+				return (default, Vector3.forward, false);
+
+			Transform root = trackingRoot != null ? trackingRoot : sceneCamera.transform.parent;
+			if (root == null)
+				return (default, Vector3.forward, false);
+
+			Vector3 forward = (root.rotation * localRotation) * Vector3.forward;
+			return (root.TransformPoint(local), forward, true);
+		}
+
+		// ------------------------------------------------------------------ background themes
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 		System.Collections.IEnumerator SeedDebugThenScan()
 		{
@@ -560,6 +609,11 @@ namespace AstroDX.Runtime
 			if (inputHub != null && (inputHub.Frame.Pressed & 0xFFUL) != 0UL)
 				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
 
+			// Cabinet buttons are physical arcade hardware: every press ticks in menus too, not
+			// only during a chart. Edges come from InputHub so one press plays exactly one tick.
+			if (inputHub != null && (inputHub.Frame.Pressed & 0xFFUL) != 0UL)
+				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
+
 			_menuTouch.BeginFrame();
 			if (inputHub != null && !pinching && !grabbingCabinet)
 			{
@@ -680,8 +734,6 @@ namespace AstroDX.Runtime
 
 			return false;
 		}
-
-		void OnDisable() => _menuTouch?.CancelAll();
 
 		void OnDestroy()
 		{

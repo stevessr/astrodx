@@ -12,7 +12,8 @@ namespace AstroDX.Runtime.Presentation
 	///     Direct touch (<see cref="Process"/>): a tracked fingertip presses a control when it comes
 	///     within <see cref="PressDepthMetres"/> of a canvas plane inside the plane's rect, and releases
 	///     when it moves further than <see cref="ReleaseDepthMetres"/> away or its owner stops being
-	///     tracked.
+	///     tracked. Confirmation uses the spin loader (<see cref="SpinToClick"/>) except for controls
+	///     marked <see cref="MenuInstantClick"/>.
 	///     </para>
 	///     <para>
 	///     Controller ray (<see cref="ProcessRay"/>): a tracked controller ray intersects the nearest
@@ -70,6 +71,15 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Optional UI feedback hook: (rayId, isClick).</summary>
 		public Action<int, bool> RayFeedback;
 
+		/// <summary>
+		///     Optional fresh-pose provider used for the final render pass: (rayId) -> controller aim
+		///     ray in world space, or tracked=false when the controller is not tracked this frame.
+		///     Menu interaction runs during Update; the visible beam is redrawn in
+		///     <see cref="Application.onBeforeRender"/> with the newest pose so it matches the
+		///     rendered controller model instead of trailing a frame behind.
+		/// </summary>
+		public Func<int, (Vector3 origin, Vector3 direction, bool tracked)> LatePose;
+
 		public void SetPlayBoard(Transform board) => playBoard = board;
 
 		abstract class PointerState
@@ -105,12 +115,14 @@ namespace AstroDX.Runtime.Presentation
 			public Vector3 FilteredOrigin;
 			public Vector3 FilteredDir;
 			public double LastFilterTime;
+			public bool LastTriggerDown;
 		}
 
 		public MenuTouchRouter(EventSystem eventSystem, Camera camera, Canvas[] canvases, Transform visualParent)
 		{
 			this.camera = camera;
 			this.canvases = canvases ?? throw new ArgumentNullException(nameof(canvases));
+			HookBeforeRender();
 
 			if (visualParent != null)
 				rayMaterial = CreateRayMaterial();
@@ -340,6 +352,7 @@ namespace AstroDX.Runtime.Presentation
 
 			Vector3 rawDir = direction.normalized;
 			FilterRay(state, origin, rawDir, out Vector3 smoothOrigin, out Vector3 dir);
+			state.LastTriggerDown = triggerDown;
 			bool hitPanel = RaycastRay(
 				smoothOrigin, dir, out bool hitGraphic, out RaycastResult result, out Vector3 hitPoint, out Transform hitPlane, out bool hitBoard);
 			GameObject target = hitGraphic ? result.gameObject : null;
@@ -365,28 +378,37 @@ namespace AstroDX.Runtime.Presentation
 			DrawRay(state, smoothOrigin, dir, hitPanel, hitPoint, hitPlane, selectable, hitBoard, triggerDown);
 		}
 
+		/// <summary>
+		///     Light jitter filter: joints the beam to the newest pose each frame (origin snaps
+		///     immediately, so the beam never lags the hand), and smooths only the direction with a
+		///     critically-damped spring whose strength scales with angular velocity — fast flicks land
+		///     on target at once while resting hands stop the dot from swimming.
+		/// </summary>
 		static void FilterRay(RayState state, Vector3 origin, Vector3 dir, out Vector3 smoothOrigin, out Vector3 smoothDir)
 		{
 			double now = Time.realtimeSinceStartupAsDouble;
-			float dt = state.HasFiltered ? (float)(now - state.LastFilterTime) : 0f;
+			float dt = state.HasFiltered ? Mathf.Clamp((float)(now - state.LastFilterTime), 0f, 0.05f) : 0f;
 			state.LastFilterTime = now;
 
-			if (!state.HasFiltered
-			    || dt <= 1e-4f
-			    || dt > 0.2f
-			    || Vector3.Angle(state.FilteredDir, dir) >= 10f
-			    || Vector3.Distance(state.FilteredOrigin, origin) >= 0.12f)
+			float angle = state.HasFiltered ? Vector3.Angle(state.FilteredDir, dir) : 0f;
+
+			// Snap on big jumps (recenter, tracking re-acquisition) and after any pause in updates.
+			if (!state.HasFiltered || dt <= 1e-4f || angle >= 12f || (state.FilteredOrigin - origin).sqrMagnitude >= 0.0144f)
 			{
 				smoothOrigin = origin;
 				smoothDir = dir;
 			}
 			else
 			{
-				float angle = Vector3.Angle(state.FilteredDir, dir);
-				float speed = Mathf.Lerp(14f, 48f, Mathf.InverseLerp(0.4f, 6.0f, angle));
-				float alpha = 1f - Mathf.Exp(-Mathf.Min(dt, 0.05f) * speed);
-				smoothOrigin = Vector3.Lerp(state.FilteredOrigin, origin, alpha);
-				smoothDir = Vector3.Lerp(state.FilteredDir, dir, alpha).normalized;
+				smoothOrigin = origin;
+
+				// Angular velocity (deg/s) selects the response: slow drift smooths hard, fast
+				// flicks track almost 1:1 so the reticle keeps up with the hand.
+				float angularSpeed = dt > 0f ? angle / dt : 0f;
+				float blend = Mathf.Clamp01(angularSpeed / 240f);
+				float speed = Mathf.Lerp(26f, 120f, blend);
+				float alpha = 1f - Mathf.Exp(-dt * speed);
+				smoothDir = Vector3.Slerp(state.FilteredDir, dir, alpha).normalized;
 				if (smoothDir.sqrMagnitude < 1e-6f)
 					smoothDir = dir;
 			}
@@ -655,6 +677,29 @@ namespace AstroDX.Runtime.Presentation
 
 		static bool Finite(Vector3 value) => float.IsFinite(value.x) && float.IsFinite(value.y) && float.IsFinite(value.z);
 
+		bool _beforeRenderHooked;
+
+		void HookBeforeRender()
+		{
+			if (_beforeRenderHooked)
+				return;
+			Application.onBeforeRender += OnBeforeRender;
+			_beforeRenderHooked = true;
+		}
+
+		void UnhookBeforeRender()
+		{
+			if (!_beforeRenderHooked)
+				return;
+			Application.onBeforeRender -= OnBeforeRender;
+			_beforeRenderHooked = false;
+		}
+
+		void OnBeforeRender()
+		{
+			LatePoseRefresh();
+		}
+
 		static void ReleaseWithoutClick(PointerState state)
 		{
 			if (state.Press != null)
@@ -851,6 +896,36 @@ namespace AstroDX.Runtime.Presentation
 				state.Visual.SetActive(false);
 		}
 
+
+		/// <summary>
+		///     Redraws every controller beam with the freshest pose available, right before the frame
+		///     is rendered. The headset re-poses controller models in <c>Application.onBeforeRender</c>;
+		///     without this hook the beams kept the Update-time pose and visibly trailed the models.
+		///     Purely cosmetic: hover/press/click state is decided in <see cref="ProcessRay"/> and the
+		///     hit test is re-run here only to place the reticle on the right spot.
+		/// </summary>
+		public void LatePoseRefresh()
+		{
+			if (LatePose == null)
+				return;
+
+			for (int i = 0; i < rays.Length; i++)
+			{
+				RayState state = rays[i];
+				if (state.Visual == null || !state.Visual.activeSelf)
+					continue;
+
+				(Vector3 origin, Vector3 direction, bool tracked) = LatePose(i);
+				if (!tracked || !Finite(origin) || !Finite(direction) || direction.sqrMagnitude < 1e-6f)
+					continue;
+
+				Vector3 dir = direction.normalized;
+				bool hitPanel = RaycastRay(
+					origin, dir, out bool hitGraphic, out RaycastResult result, out Vector3 hitPoint, out Transform hitPlane, out bool hitBoard);
+				DrawRay(state, origin, dir, hitPanel, hitPoint, hitPlane,
+					hitGraphic && CanSelect(result.gameObject), hitBoard, state.LastTriggerDown);
+			}
+		}
 		public void CancelAll()
 		{
 			for (int i = 0; i < points.Length; i++)
@@ -861,6 +936,7 @@ namespace AstroDX.Runtime.Presentation
 
 		public void Dispose()
 		{
+			UnhookBeforeRender();
 			CancelAll();
 			for (int i = 0; i < points.Length; i++)
 				if (points[i].Visual != null)
