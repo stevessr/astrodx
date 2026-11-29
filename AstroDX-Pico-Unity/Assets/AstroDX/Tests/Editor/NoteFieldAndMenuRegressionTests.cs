@@ -1240,6 +1240,40 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void MajdataDirectoryPayloadBecomesNativeShopEntries()
+		{
+			// Shape taken from the live /api3/api/maichart/list payload: a bare JSON array of charts,
+			// seven level slots each (0 and 6 reserved and empty), descriptions that contain braces and
+			// escaped quotes, plus one unusable id that must be skipped without losing the rest.
+			string payload = "[" +
+				"{\"id\":\"3c6c9eff-2bc1-491a-a63f-eee8b72ef714\",\"title\":\"Transcend My Love\"," +
+				"\"artist\":\"Sephid feat. aria\",\"designer\":\"Dororo\",\"description\":\"a {b} \\u0022c\\u0022 d\"," +
+				"\"levels\":[\"\",\"4\",\"10\",\"11+\",\"13+\",\"\",\"\"],\"tags\":[\"DX\"],\"hash\":\"x\"}," +
+				"{\"id\":\"a794accd-3c2e-4f5f-a2ab-ec2feadcea58\",\"title\":\"Clock Island\",\"artist\":\"\"," +
+				"\"designer\":\"bbben\",\"levels\":[\"\",\"\",\"\",\"\",\"13\",\"14\",\"\"]}," +
+				"{\"id\":\"not-a-guid\",\"title\":\"Broken\",\"artist\":\"x\",\"levels\":[]}]";
+
+			var entries = CommunityChartCatalog.ParseMajdata(payload);
+
+			Assert.That(entries, Has.Length.EqualTo(2), "charts with an unusable id are skipped");
+			Assert.That(entries[0].Title, Is.EqualTo("Transcend My Love"));
+			Assert.That(entries[0].Artist, Is.EqualTo("Sephid feat. aria"));
+			Assert.That(entries[0].Id, Is.EqualTo(System.Guid.Parse("3c6c9eff-2bc1-491a-a63f-eee8b72ef714")));
+			Assert.That(entries[0].Plan, Is.EqualTo(OnlineCatalog.DownloadPlan.None),
+				"Majdata charts download through the recommendation id, not a shop plan");
+			Assert.That(entries[0].Difficulties, Has.Count.EqualTo(4), "empty level slots are not difficulties");
+			Assert.That(entries[0].Difficulties[0].Name, Is.EqualTo("Basic"));
+			Assert.That(entries[0].Difficulties[0].Level, Is.EqualTo("4"));
+			Assert.That(entries[0].Difficulties[3].Name, Is.EqualTo("Master"));
+			Assert.That(entries[0].Difficulties[3].Level, Is.EqualTo("13+"));
+			// An empty artist falls back to the charter's designer rather than an empty line.
+			Assert.That(entries[1].Artist, Is.EqualTo("bbben"));
+			Assert.That(entries[1].Difficulties[0].Name, Is.EqualTo("Master"));
+			Assert.That(entries[1].Difficulties[1].Name, Is.EqualTo("Re:Master"));
+			Assert.That(entries[1].Difficulties[1].Level, Is.EqualTo("14"));
+		}
+
+		[Test]
 		public void SettingsRowsStayInsideTheirCardsAndTheSizeShowsTheOfficialFactor()
 		{
 			var menu = new MenuUi(root.transform, camera);

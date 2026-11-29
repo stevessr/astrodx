@@ -35,6 +35,14 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button[] _sourceTabs = new Button[5];
 		readonly Text _catalogTitle;
 		readonly Dictionary<int, IReadOnlyList<OnlineCatalog.Entry>> _sourceItems = new();
+		// The Majdata.Net tab browses the site's own directory instead of the curated list:
+		// 30 charts per request, extended as the player pages past the fetched window, and
+		// searched server-side so a query reaches the whole 20k-chart catalogue.
+		readonly List<OnlineCatalog.Entry> _majdataEntries = new();
+		int _majdataNextPage;
+		bool _majdataHasMore = true;
+		bool _majdataLoading;
+		int _majdataGeneration;
 		IReadOnlyList<OnlineCatalog.Entry> _entries = OnlineCatalog.Entries;
 		int _source;
 		int _sourceRequest;
@@ -235,7 +243,14 @@ namespace AstroDX.Runtime.Presentation
 			_searchText = string.Empty;
 			_searchDirty = true;
 			if (source == 0)
-				_entries = OnlineCatalog.Entries;
+			{
+				// The curated recommendations show at once; the live directory replaces them
+				// as its first page arrives, so the tab is never empty while it loads.
+				_entries = _majdataEntries.Count != 0 ? _majdataEntries.ToArray() : OnlineCatalog.Entries;
+				RefreshPage();
+				LoadMajdataPage(_majdataEntries.Count == 0 ? 0 : _majdataNextPage);
+				return;
+			}
 			else if (source == 3)
 				_entries = WebSources;
 			else if (_sourceItems.TryGetValue(source, out var cached) && HasNativePlan(cached))
@@ -459,10 +474,67 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 
+		/// <summary>
+		///     Fetches one page of the Majdata.Net directory (30 charts) and appends it to the tab;
+		///     <paramref name="replace"/> starts over for a new query. Stale responses - a page the
+		///     player paged past, or results for a query they have since typed - are dropped.
+		/// </summary>
+		async void LoadMajdataPage(int page, bool replace = false)
+		{
+			if (!replace && (_majdataLoading || !_majdataHasMore)) return;
+			int generation = ++_majdataGeneration;
+			_majdataLoading = true;
+			if (replace)
+			{
+				_majdataEntries.Clear();
+				_majdataNextPage = 0;
+				_majdataHasMore = true;
+				_entries = _majdataEntries;
+			}
+			if (_majdataEntries.Count == 0)
+			{
+				_sourceLoading = true;
+				_sourceFailed = false;
+			}
+			RefreshPage();
+			OnlineCatalog.Entry[] items = null;
+			string failure = null;
+			try { items = await Task.Run(() => CommunityChartCatalog.LoadMajdata(page, string.Empty)); }
+			catch (Exception error) { failure = error.Message; }
+			if (generation != _majdataGeneration || _status == null) return;
+			_majdataLoading = false;
+			_sourceLoading = false;
+			if (failure != null)
+			{
+				_sourceFailed = _majdataEntries.Count == 0;
+				Debug.LogWarning("[AstroDX] Majdata directory: " + failure);
+				RefreshPage();
+				return;
+			}
+			_majdataNextPage = page + 1;
+			_majdataHasMore = items.Length != 0;
+			_majdataEntries.AddRange(items);
+			_entries = _majdataEntries.ToArray();
+			RefreshPage();
+		}
+
 		void ChangePage(int delta)
 		{
 			int page = _page + delta;
-			if (_busy || page < 0 || page >= PageCount)
+			if (_busy || page < 0)
+				return;
+			// The Majdata directory only arrives a page at a time, and its 30-chart pages never
+			// line up with the eight-row window: stepping past the fetched part asks for the next
+			// directory page instead of refusing the move.
+			if (_source == 0 && page >= PageCount && _majdataHasMore)
+			{
+				_page = page;
+				_selectedRow = 0;
+				LoadMajdataPage(_majdataNextPage);
+				RefreshPage();
+				return;
+			}
+			if (page >= PageCount)
 				return;
 
 			_page = page;

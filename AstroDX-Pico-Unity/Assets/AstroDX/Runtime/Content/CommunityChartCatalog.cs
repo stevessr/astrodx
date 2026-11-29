@@ -438,6 +438,115 @@ namespace AstroDX.Runtime.Content
 			return songs;
 		}
 
+		// ---------------------------------------------------------------- majdata.net
+		//
+		// The Majdata.Net tab, backed by the site's own catalogue API instead of the curated
+		// recommendation list: 20,500 charts, 30 per page, searched server-side. Chart and track
+		// downloads keep using MajdataOnlineDownload, which talks to the same origin.
+
+		const string MajdataListUrl = "https://majdata.net/api3/api/maichart/list?sort=&page=";
+		const string MajdataSearchUrl = "https://majdata.net/api3/api/maichart/list?sort=&search=";
+
+		[Serializable]
+		sealed class MajdataChart
+		{
+			public string id;
+			public string title;
+			public string artist;
+			public string designer;
+			public string[] levels;
+		}
+
+		// The site reports seven level slots per chart; indexes 1..5 are the playable
+		// difficulties and 0 / 6 are reserved, always empty on the payloads seen so far.
+		static readonly string[] MajdataLevelNames =
+			{ string.Empty, "Basic", "Advanced", "Expert", "Master", "Re:Master", string.Empty };
+
+		/// <summary>
+		///     One page of the Majdata.Net chart directory (30 charts; the last page may be shorter or
+		///     empty). The site searches server-side, so a query travels as its search parameter and the
+		///     paging starts over from page zero.
+		/// </summary>
+		internal static OnlineCatalog.Entry[] LoadMajdata(int page, string search)
+		{
+			string url = string.IsNullOrWhiteSpace(search)
+				? MajdataListUrl + Mathf.Max(0, page)
+				: MajdataSearchUrl + Uri.EscapeDataString(search.Trim()) + "&page=" + Mathf.Max(0, page);
+			return ParseMajdata(Fetch(url));
+		}
+
+		/// <summary>Splits the directory payload into entries; the network-free half, for tests.</summary>
+		internal static OnlineCatalog.Entry[] ParseMajdata(string json)
+		{
+			var entries = new List<OnlineCatalog.Entry>();
+			foreach (string item in EnumerateObjects(json))
+			{
+				MajdataChart chart;
+				try { chart = JsonUtility.FromJson<MajdataChart>(item); }
+				catch (ArgumentException) { continue; }
+				if (chart == null || string.IsNullOrWhiteSpace(chart.id) || string.IsNullOrWhiteSpace(chart.title))
+					continue;
+				if (!Guid.TryParse(chart.id, out Guid id))
+					continue;
+				entries.Add(new OnlineCatalog.Entry(id.ToString("D"), chart.title.Trim(),
+					(string.IsNullOrWhiteSpace(chart.artist) ? chart.designer : chart.artist)?.Trim(),
+					MajdataLevels(chart.levels)));
+			}
+			return entries.ToArray();
+		}
+
+		static OnlineCatalog.Difficulty[] MajdataLevels(string[] levels)
+		{
+			if (levels == null)
+				return Array.Empty<OnlineCatalog.Difficulty>();
+			var result = new List<OnlineCatalog.Difficulty>(levels.Length);
+			for (int i = 0; i < levels.Length && i < MajdataLevelNames.Length; i++)
+			{
+				if (string.IsNullOrWhiteSpace(levels[i]) || string.IsNullOrWhiteSpace(MajdataLevelNames[i]))
+					continue;
+				result.Add(new OnlineCatalog.Difficulty(MajdataLevelNames[i], levels[i].Trim()));
+			}
+			return result.ToArray();
+		}
+
+		/// <summary>
+		///     Yields each top-level object literal of a JSON array so JsonUtility can read one chart at
+		///     a time - it cannot parse a bare array.
+		/// </summary>
+		static IEnumerable<string> EnumerateObjects(string json)
+		{
+			if (json == null)
+				yield break;
+			int depth = 0;
+			int start = -1;
+			bool inString = false;
+			for (int i = 0; i < json.Length; i++)
+			{
+				char c = json[i];
+				if (inString)
+				{
+					if (c == '\\') i++;
+					else if (c == Quote) inString = false;
+					continue;
+				}
+				if (c == Quote) { inString = true; continue; }
+				if (c == '{')
+				{
+					if (depth == 0) start = i;
+					depth++;
+				}
+				else if (c == '}')
+				{
+					depth--;
+					if (depth == 0 && start >= 0)
+					{
+						yield return json.Substring(start, i - start + 1);
+						start = -1;
+					}
+				}
+			}
+		}
+
 		static IReadOnlyList<OnlineCatalog.Entry> RequireSongs(IReadOnlyList<OnlineCatalog.Entry> songs) =>
 			songs.Count > 0 ? songs : throw new InvalidDataException("No charts found in the source catalog.");
 	}
