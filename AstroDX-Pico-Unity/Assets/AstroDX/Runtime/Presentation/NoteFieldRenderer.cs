@@ -149,6 +149,12 @@ namespace AstroDX.Runtime.Presentation
 			}
 		}
 
+		// Motion styles, after the various maimai DX recreations. The official cabinet grows a
+		// note 30% on approach; MaiDXR keeps a lighter pulse because the whole display is a screen
+		// rather than a head-sized ring; some players prefer none at all for a clean read.
+		/// <summary>0 = official pulse (30%), 1 = subtle (12%), 2 = flat (no motion).</summary>
+		float _motionGrow = 0.30f;
+
 		public void SetSpeed(float noteSpeed, float touchSpeed)
 		{
 			float ns = Mathf.Clamp(noteSpeed, 1f, 10f);
@@ -159,6 +165,10 @@ namespace AstroDX.Runtime.Presentation
 			_touchFadeInSeconds   = _touchApproachSeconds * 0.25f;
 			_spawnLeadSeconds     = Mathf.Max(_approachSeconds + _fadeInSeconds, _touchApproachSeconds + _touchFadeInSeconds);
 		}
+
+		/// <summary>Sets the approach-motion style: 0 official, 1 subtle, 2 flat.</summary>
+		public void SetMotionStyle(int style) =>
+			_motionGrow = style switch { 1 => 0.12f, 2 => 0f, _ => 0.30f };
 
 		// ------------------------------------------------------------------ prepare
 
@@ -369,7 +379,7 @@ namespace AstroDX.Runtime.Presentation
 
 				if (view.Head != null && view.Head.enabled)
 				{
-					var s = view.BaseHeadScale * (1f + t * 0.30f);
+					var s = view.BaseHeadScale * (1f + t * _motionGrow);
 					view.Head.transform.localScale = new Vector3(s, s, 1f);
 					if (view.Outline != null && view.Outline.enabled)
 					{

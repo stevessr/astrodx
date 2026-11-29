@@ -40,6 +40,7 @@ namespace AstroDX.Runtime.Presentation
 		const string KeySnapTurn       = "astrodx.snapTurnEnabled";
 		const string KeyCabinetTheme   = "astrodx.cabinetTheme";
 		const string KeyMenuSensitivity = "astrodx.menuSensitivity";
+		const string KeyNoteMotion = "astrodx.noteMotion";
 		const string KeyWideWindow = "astrodx.wideWindow";
 		const string KeyBackgroundImage = "astrodx.backgroundImage";
 		const string KeyBuiltInTheme = "astrodx.builtinTheme";
@@ -158,6 +159,12 @@ namespace AstroDX.Runtime.Presentation
 
 		/// <summary>True while wide-window mode is on, so the HUD can say so.</summary>
 		public bool WideWindowEnabled => WideWindow > 0;
+
+		/// <summary>Approach motion for notes: 0 official pulse (30%), 1 subtle (12%), 2 flat.</summary>
+		public int NoteMotion = 0;
+
+		/// <summary>Values 0..2 map to grow factors 30%, 12%, 0% used by the note renderer.</summary>
+		public const int NoteMotionSteps = 2;
 
 		/// <summary>Step 0..<see cref="WideWindowSteps"/> to a multiplier: 1, 2, 4 or 8 times.</summary>
 		public static double WideWindowScaleFor(int step) =>
@@ -280,6 +287,7 @@ namespace AstroDX.Runtime.Presentation
 			SnapTurnEnabled       = PlayerPrefs.GetInt(KeySnapTurn, 0) != 0;
 			CabinetTheme          = Mathf.Clamp(PlayerPrefs.GetInt(KeyCabinetTheme, 0), 0, 2);
 			MenuSensitivity       = Mathf.Clamp(PlayerPrefs.GetFloat(KeyMenuSensitivity, 1f), 0.4f, 2.5f);
+			NoteMotion            = Mathf.Clamp(PlayerPrefs.GetInt(KeyNoteMotion, 0), 0, NoteMotionSteps);
 			WideWindow            = Mathf.Clamp(PlayerPrefs.GetInt(KeyWideWindow, 0), 0, WideWindowSteps);
 			BackgroundImage       = PlayerPrefs.GetString(KeyBackgroundImage, string.Empty);
 			BuiltInTheme          = PlayerPrefs.GetString(KeyBuiltInTheme, string.Empty);
@@ -317,6 +325,7 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetInt(KeySnapTurn, SnapTurnEnabled ? 1 : 0);
 			PlayerPrefs.SetInt(KeyCabinetTheme, CabinetTheme);
 			PlayerPrefs.SetFloat(KeyMenuSensitivity, MenuSensitivity);
+			PlayerPrefs.SetInt(KeyNoteMotion, NoteMotion);
 			PlayerPrefs.SetInt(KeyWideWindow, WideWindow);
 			PlayerPrefs.SetString(KeyBackgroundImage, BackgroundImage ?? string.Empty);
 			PlayerPrefs.SetString(KeyBuiltInTheme, BuiltInTheme ?? string.Empty);

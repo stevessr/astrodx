@@ -182,6 +182,7 @@ namespace AstroDX.Runtime
 			_boardVisual.SetCenterDisplayVisible(_settings.ShowCenterDisplay);
 			_field       = new NoteFieldRenderer(board, _skin, UiTheme.Font, materials);
 			_field.SetSpeed(_settings.NoteSpeed, _settings.TouchSpeed);
+			_field.SetMotionStyle(_settings.NoteMotion);
 
 			// UI.
 			var uiParent = new GameObject("AstroDXUiRoot").transform;
@@ -560,6 +561,12 @@ namespace AstroDX.Runtime
 			{
 				_settings.MenuSensitivity = Mathf.Clamp(_settings.MenuSensitivity + delta, 0.4f, 2.5f);
 				ApplyMenuSensitivity();
+				SettingsChanged();
+			};
+			_menu.NoteMotionCycle = delta =>
+			{
+				_settings.NoteMotion = Mathf.Clamp(_settings.NoteMotion + delta, 0, AstroDXSettings.NoteMotionSteps);
+				_field?.SetMotionStyle(_settings.NoteMotion);
 				SettingsChanged();
 			};
 			_menu.MirrorRightToggle = () =>
@@ -1221,6 +1228,7 @@ namespace AstroDX.Runtime
 			_settings.Save();
 			_calibration.ApplyScale();
 			_field?.SetSpeed(_settings.NoteSpeed, _settings.TouchSpeed);
+			_field?.SetMotionStyle(_settings.NoteMotion);
 			_boardVisual?.SetBackgroundDim(_settings.BackgroundDim);
 			_boardVisual?.SetCenterDisplayVisible(_settings.ShowCenterDisplay);
 			if (_controllerSource != null)

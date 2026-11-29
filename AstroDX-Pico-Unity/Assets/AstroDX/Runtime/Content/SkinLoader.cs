@@ -217,10 +217,17 @@ namespace AstroDX.Runtime.Content
 
         internal static SkinRecord[] WithBuiltInPresets(SkinRecord[] external)
         {
-            var all = new SkinRecord[2 + external.Length];
-            all[0] = new SkinRecord { BuiltInId = "Aurora", Name = "Aurora", Designer = "AstroDX PICO" };
-            all[1] = new SkinRecord { BuiltInId = "Ember", Name = "Ember", Designer = "AstroDX PICO" };
-            Array.Copy(external, 0, all, 2, external.Length);
+            SkinRecord[] builtIn =
+            {
+                new SkinRecord { BuiltInId = "DXArcade", Name = "DX Arcade", Designer = "after maimai DX" },
+                new SkinRecord { BuiltInId = "MaiDXR", Name = "MaiDXR VR", Designer = "after MaiDXR" },
+                new SkinRecord { BuiltInId = "FinaleClassic", Name = "FiNALE Classic", Designer = "after maimai FiNALE" },
+                new SkinRecord { BuiltInId = "Aurora", Name = "Aurora", Designer = "AstroDX PICO" },
+                new SkinRecord { BuiltInId = "Ember", Name = "Ember", Designer = "AstroDX PICO" },
+            };
+            var all = new SkinRecord[builtIn.Length + external.Length];
+            builtIn.CopyTo(all, 0);
+            Array.Copy(external, 0, all, builtIn.Length, external.Length);
             return all;
         }
 

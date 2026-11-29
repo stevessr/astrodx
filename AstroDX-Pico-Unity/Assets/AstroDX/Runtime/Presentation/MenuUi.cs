@@ -164,6 +164,7 @@ namespace AstroDX.Runtime.Presentation
 		public Action CenterDisplayToggle;
 		public Action SnapTurnToggle;
 		public Action<float> MenuSensitivityDelta;
+		public Action<int> NoteMotionCycle;
 		public Action<int> WideWindowCycle;
 		public Action ThemesRequested;
 		public Action<int> ThemeSelected;
@@ -934,6 +935,7 @@ namespace AstroDX.Runtime.Presentation
 			Right(UiText.CenterHud, "Center HUD", () => CenterDisplayToggle?.Invoke(), () => CenterDisplayToggle?.Invoke());
 			Right(UiText.TurnMode, "Turn mode", () => SnapTurnToggle?.Invoke(), () => SnapTurnToggle?.Invoke());
 			Right(UiText.MenuSensitivity, "Menu sensitivity", () => MenuSensitivityDelta?.Invoke(-0.2f), () => MenuSensitivityDelta?.Invoke(0.2f));
+			Right(UiText.NoteMotion, "Note motion", () => NoteMotionCycle?.Invoke(-1), () => NoteMotionCycle?.Invoke(1));
 			ApplySettingsPage(rowsPerPage);
 
 			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
@@ -1275,6 +1277,13 @@ namespace AstroDX.Runtime.Presentation
 			Value(UiText.TurnMode, _labels.Get(settings.SnapTurnEnabled ? UiText.SnapTurn : UiText.SmoothTurn));
 			Value(UiText.MenuSensitivity, settings.MenuSensitivity.ToString("F1") + "×  " +
 				settings.MenuDoubleTapSeconds.ToString("F2") + " s");
+			Value(UiText.NoteMotion, _labels.Get(settings.NoteMotion switch
+			{
+				1 => UiText.MotionSubtle,
+				2 => UiText.MotionFlat,
+				_ => UiText.MotionOfficial,
+			}));
+
 			Value(UiText.WideWindow, settings.WideWindow <= 0
 				? _labels.Get(UiText.WideWindowOff)
 				: "×" + settings.WideWindowScale.ToString("0") + "  " +

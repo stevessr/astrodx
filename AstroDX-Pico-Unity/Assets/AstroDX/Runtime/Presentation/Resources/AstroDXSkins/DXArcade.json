@@ -1,0 +1,9 @@
+{
+  "name": "DX Arcade",
+  "designer": "after maimai DX cabinet palette",
+  "tap_color": "#FF4D88",
+  "each_color": "#FFE042",
+  "break_color": "#FFD34E",
+  "mine_color": "#A64DFF",
+  "slide_color": "#3EC7E0"
+}
