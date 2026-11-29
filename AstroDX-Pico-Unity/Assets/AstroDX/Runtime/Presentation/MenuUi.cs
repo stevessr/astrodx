@@ -855,15 +855,15 @@ namespace AstroDX.Runtime.Presentation
 
 			const float leftX = -371f;
 			const float rightX = 371f;
-			Arcade.Panel(panel, "PlaySettingsCard", Arcade.Tint, new Vector2(713f, 606f), new Vector2(leftX, -3f));
-			Arcade.Panel(panel, "CabinetSettingsCard", Arcade.Tint, new Vector2(713f, 606f), new Vector2(rightX, -3f));
+			Arcade.Panel(panel, "PlaySettingsCard", Arcade.Tint, new Vector2(713f, 620f), new Vector2(leftX, 8f));
+			Arcade.Panel(panel, "CabinetSettingsCard", Arcade.Tint, new Vector2(713f, 620f), new Vector2(rightX, 8f));
 			Label(panel, "PlaySettingsTitle", UiText.PlaySettings, 33, TextAnchor.MiddleLeft,
 				new Vector2(628f, 45f), new Vector2(leftX, 275f), Arcade.Ink);
 			Label(panel, "CabinetSettingsTitle", UiText.CabinetSettings, 33, TextAnchor.MiddleLeft,
 				new Vector2(628f, 45f), new Vector2(rightX, 275f), Arcade.Ink);
 
 			const float topY = 229f;
-			const float step = 50f;
+			const float step = 46f;
 			int leftRow = 0;
 			int rightRow = 0;
 			void Left(UiText key, string id, Action minus, Action plus) =>
@@ -907,7 +907,7 @@ namespace AstroDX.Runtime.Presentation
 
 		void BuildSettingRowAt(RectTransform panel, UiText key, string id, float centerX, float y, Action minus, Action plus)
 		{
-			Arcade.Panel(panel, id + "Surface", Arcade.Paper, new Vector2(650f, 46f), new Vector2(centerX, y));
+			Arcade.Panel(panel, id + "Surface", Arcade.Paper, new Vector2(650f, 44f), new Vector2(centerX, y));
 			Label(panel, id + "Label", key, 27, TextAnchor.MiddleLeft,
 				new Vector2(268f, 44f), new Vector2(centerX - 179f, y), Arcade.Ink, 18);
 			var previous = Arcade.Button(panel, id + "Minus", "−", new Vector2(76f, 43f), new Vector2(centerX + 3f, y), minus, 32);
@@ -947,7 +947,10 @@ namespace AstroDX.Runtime.Presentation
 				? Toggle(false) : Percent(settings.HitSoundVolume));
 			Value(UiText.ButtonSound, settings.ButtonSoundVolume <= 0.001f ? Toggle(false) : Percent(settings.ButtonSoundVolume));
 			Value(UiText.ScreenDim, Percent(settings.BackgroundDim));
-			Value(UiText.BoardRadius, settings.BoardRadius.ToString("F2") + " m");
+			// Shown as both the playfield radius and the factor against the real cabinet's button
+			// ring, because that factor is the number a player reads as "bigger" or "smaller".
+			Value(UiText.BoardRadius, settings.BoardRadius.ToString("F2") + " m · " +
+				(settings.BoardRadius / CabinetVisual.ModelButtonRingRadius).ToString("F2") + "×");
 			Value(UiText.BoardDistance, settings.BoardDistance.ToString("F2") + " m");
 			Value(UiText.BoardHeight, settings.BoardVerticalOffset.ToString("F2") + " m");
 			Value(UiText.CabinetLight, settings.CabinetLightIntensity == 0f ? Toggle(false) : settings.CabinetLightIntensity.ToString("F2"));

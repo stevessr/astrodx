@@ -1125,6 +1125,44 @@ namespace AstroDX.Tests
 			Assert.That(fovDelta, Is.EqualTo(1));
 		}
 
+		[Test]
+		public void SettingsRowsStayInsideTheirCardsAndTheSizeShowsTheOfficialFactor()
+		{
+			var menu = new MenuUi(root.transform, camera);
+			menu.ShowPanel(UiPanel.Settings);
+
+			// Every stepper row is laid out from one y per column; a row that grows past the
+			// card's lower edge silently overlaps the status text underneath it.
+			var card = (RectTransform)menu.Root.Find("SettingsPanel/CabinetSettingsCard");
+			Rect cardBox = card.rect;
+			cardBox.position += card.anchoredPosition;
+			int rows = 0;
+			foreach (Transform child in menu.Root.Find("SettingsPanel"))
+			{
+				if (!child.name.EndsWith("Surface", StringComparison.Ordinal))
+					continue;
+				var row = (RectTransform)child;
+				Rect box = row.rect;
+				box.position += row.anchoredPosition;
+				rows++;
+				Assert.That(box.yMin, Is.GreaterThanOrEqualTo(cardBox.yMin),
+					$"row {child.name} hangs below the settings card");
+				Assert.That(box.yMax, Is.LessThanOrEqualTo(cardBox.yMax),
+					$"row {child.name} pokes above the settings card");
+			}
+			Assert.That(rows, Is.GreaterThan(0), "no setting rows were built");
+
+			var settings = new AstroDXSettings { BoardRadius = 0.5f };
+			menu.SetSettingsValues(settings, "ok");
+			string size = menu.Root.Find("SettingsPanel/Board radiusValue").GetComponent<UnityEngine.UI.Text>().text;
+			// Metres plus the factor against the real cabinet: 0.5 m / 0.3226 m ~= 1.55.
+			Assert.That(size, Does.Contain("m").And.Contain("×"));
+			Assert.That(size, Does.Contain("1.55"));
+			Assert.That(menu.Root.Find("SettingsPanel/Board radiusMinus"), Is.Not.Null);
+			Assert.That(menu.Root.Find("SettingsPanel/Board radiusPlus"), Is.Not.Null);
+		}
+
+
 		static int CountActiveArrows(Transform noteFieldRoot)
 		{
 			int count = 0;

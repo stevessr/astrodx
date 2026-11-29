@@ -143,13 +143,18 @@ and debug songs. The virtual playfield works without the optional imported cabin
   game's playfield (Tap ring = playfield radius 1) landing on the cabinet's P1 panel (model button ring
   radius 0.3226 m, panel lean-back 20°). Board defaults match the model 1:1 (radius 0.32 m,
   distance 0.80 m, vertical −0.45 m, tilt 20°); any other board radius scales the cabinet by the same
-  factor, so playfield and cabinet always agree. Model provenance and local edits:
+  factor, so playfield and cabinet always agree. **Settings ▸ Cabinet size** is that knob: it shows the
+  playfield radius in metres plus the factor against the real cabinet (1.00× is a 1:1 cabinet), so
+  pressing − or + zooms the whole cabinet in the room without ever pulling the notes off the panel.
+  Model provenance and local edits:
   [`AstroDX-Pico-Unity/Assets/AstroDX/Art/Cabinet/SOURCE.md`](AstroDX-Pico-Unity/Assets/AstroDX/Art/Cabinet/SOURCE.md).
 - **Direct touch, no rays:** a fingertip (all ten joints) or a controller body ("hand ball") presses a
   panel control when it comes within 2.2 cm of the panel plane while inside a control's rect, and
   releases when it moves past 5.5 cm or leaves the control. A click fires only when a press is released
   over the same control. Hand tracking must be active on the headset for hands to work.
 - **Desktop:** mouse clicks the world-space canvas through the Input System UI module.
+- **Grip** (either controller, while no chart is running) re-seats the cabinet on the surface the
+  player faces -- see *Snapping the cabinet to a real surface* above.
 - Every touch point must observe a clean, non-touching frame before it can press; tracking loss,
   disabled controls, hidden panels and missing sources cancel presses without clicks, so a hand that
   appears inside the panel (or a controller that wakes up on it) can never phantom-click.

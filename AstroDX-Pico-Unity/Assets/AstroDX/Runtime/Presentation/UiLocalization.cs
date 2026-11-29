@@ -232,7 +232,7 @@ namespace AstroDX.Runtime.Presentation
 				UiText.CabinetTheme => ("Cabinet theme", "机台主题", "筐体テーマ"),
 				UiText.MirrorRight => ("Mirror right cabinet", "镜像右侧机台", "右側筐体をミラー表示"),
 				UiText.CabinetLight => ("Cabinet light", "机台灯光", "筐体照明"),
-				UiText.BoardRadius => ("Board radius", "游玩区半径", "プレイエリア半径"),
+				UiText.BoardRadius => ("Cabinet size", "街机尺寸", "筐体サイズ"),
 				UiText.BoardDistance => ("Board distance", "游玩区距离", "プレイエリア距離"),
 				UiText.BoardHeight => ("Board height", "游玩区高度", "プレイエリアの高さ"),
 				UiText.Controller => ("Controller", "控制器", "コントローラー"),
