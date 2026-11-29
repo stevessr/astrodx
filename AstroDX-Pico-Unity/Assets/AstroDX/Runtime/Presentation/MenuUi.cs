@@ -101,6 +101,10 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _startSummary;
 		CoverArtLoader _coverLoader;
 		ScoreRecords  _records;
+		readonly System.Collections.Generic.List<RectTransform> _settingRowsLeft = new System.Collections.Generic.List<RectTransform>();
+		readonly System.Collections.Generic.List<RectTransform> _settingRowsRight = new System.Collections.Generic.List<RectTransform>();
+		readonly System.Collections.Generic.List<Text> _settingsPageLabels = new System.Collections.Generic.List<Text>();
+		int _settingsPage;
 
 		readonly Text _difficultyTitle;
 		readonly Button[] _difficultyRows = new Button[ListRows];
@@ -882,14 +886,29 @@ namespace AstroDX.Runtime.Presentation
 			Label(panel, "CabinetSettingsTitle", UiText.CabinetSettings, 33, TextAnchor.MiddleLeft,
 				new Vector2(628f, 45f), new Vector2(rightX, 275f), Arcade.Ink);
 
-			const float topY = 229f;
-			const float step = 46f;
+			const float topY = SettingsTopY;
+			const float step = SettingsStep;
+			const int rowsPerPage = 8;
 			int leftRow = 0;
 			int rightRow = 0;
 			void Left(UiText key, string id, Action minus, Action plus) =>
-				BuildSettingRowAt(panel, key, id, leftX, topY - leftRow++ * step, minus, plus);
+				_settingRowsLeft.Add(BuildSettingRowAt(panel, key, id, leftX, topY - leftRow++ * step, minus, plus));
 			void Right(UiText key, string id, Action minus, Action plus) =>
-				BuildSettingRowAt(panel, key, id, rightX, topY - rightRow++ * step, minus, plus);
+				_settingRowsRight.Add(BuildSettingRowAt(panel, key, id, rightX, topY - rightRow++ * step, minus, plus));
+
+			// Page navigation, mirrored on both cards: one shared page index flips both columns
+			// together, so a setting's page only depends on its column and row.
+			void PageNav(float cardX)
+			{
+				Arcade.Button(panel, "SettingsPagePrev" + cardX, "‹", new Vector2(90f, 52f), new Vector2(cardX - 250f, -272f),
+					() => ChangeSettingsPage(-1), 40);
+				_settingsPageLabels.Add(Arcade.Display(panel, "SettingsPageLabel" + cardX, "", 30, TextAnchor.MiddleCenter,
+					new Vector2(180f, 52f), new Vector2(cardX, -272f), Arcade.Ink, 22));
+				Arcade.Button(panel, "SettingsPageNext" + cardX, "›", new Vector2(90f, 52f), new Vector2(cardX + 250f, -272f),
+					() => ChangeSettingsPage(1), 40);
+			}
+			PageNav(leftX);
+			PageNav(rightX);
 
 			Left(UiText.Language, "Language", () => LanguageCycle?.Invoke(-1), () => LanguageCycle?.Invoke(1));
 			Left(UiText.TimingOffset, "Timing offset", () => TimingOffsetDelta?.Invoke(-0.005), () => TimingOffsetDelta?.Invoke(0.005));
@@ -915,6 +934,7 @@ namespace AstroDX.Runtime.Presentation
 			Right(UiText.CenterHud, "Center HUD", () => CenterDisplayToggle?.Invoke(), () => CenterDisplayToggle?.Invoke());
 			Right(UiText.TurnMode, "Turn mode", () => SnapTurnToggle?.Invoke(), () => SnapTurnToggle?.Invoke());
 			Right(UiText.MenuSensitivity, "Menu sensitivity", () => MenuSensitivityDelta?.Invoke(-0.2f), () => MenuSensitivityDelta?.Invoke(0.2f));
+			ApplySettingsPage(rowsPerPage);
 
 			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
 				new Vector2(1420f, 64f), new Vector2(0f, -334f), Arcade.Muted, 18);
@@ -1146,19 +1166,67 @@ namespace AstroDX.Runtime.Presentation
 			WideWindowCycle?.Invoke(delta);
 			RefreshSettingsValues();
 		}
-		void BuildSettingRowAt(RectTransform panel, UiText key, string id, float centerX, float y, Action minus, Action plus)
+		/// <summary>Rows per column on one settings page.</summary>
+		const int SettingsRowsPerPage = 8;
+
+		/// <summary>First settings row's centre, and the row pitch — shared by the builder and the pager.</summary>
+		const float SettingsTopY = 229f;
+		const float SettingsStep = 58f;
+
+		int SettingsPageCount => Mathf.Max(1,
+			Mathf.Max(
+				Mathf.CeilToInt(_settingRowsLeft.Count / (float)SettingsRowsPerPage),
+				Mathf.CeilToInt(_settingRowsRight.Count / (float)SettingsRowsPerPage)));
+
+		/// <summary>Shows one page of rows per column and refreshes both page labels.</summary>
+		void ApplySettingsPage(int rowsPerPage)
 		{
-			Arcade.Panel(panel, id + "Surface", Arcade.Paper, new Vector2(650f, 44f), new Vector2(centerX, y));
-			Label(panel, id + "Label", key, 27, TextAnchor.MiddleLeft,
-				new Vector2(268f, 44f), new Vector2(centerX - 179f, y), Arcade.Ink, 18);
-			var previous = Arcade.Button(panel, id + "Minus", "−", new Vector2(76f, 43f), new Vector2(centerX + 3f, y), minus, 32);
+			ApplySettingsPageSide(_settingRowsLeft, rowsPerPage);
+			ApplySettingsPageSide(_settingRowsRight, rowsPerPage);
+			string label = (_settingsPage + 1) + " / " + SettingsPageCount;
+			for (int i = 0; i < _settingsPageLabels.Count; i++)
+				_settingsPageLabels[i].text = label;
+		}
+
+		void ApplySettingsPageSide(System.Collections.Generic.List<RectTransform> rows, int rowsPerPage)
+		{
+			// Active rows re-flow from the top of the card; inactive ones park at the card centre so
+			// no row ever sits outside the card, whichever page is up.
+			int shown = 0;
+			for (int i = 0; i < rows.Count; i++)
+			{
+				bool onPage = i / rowsPerPage == _settingsPage;
+				rows[i].gameObject.SetActive(onPage);
+				Vector2 pos = rows[i].anchoredPosition;
+				pos.y = onPage ? SettingsTopY - shown * SettingsStep : 8f;
+				rows[i].anchoredPosition = pos;
+				if (onPage) shown++;
+			}
+		}
+
+		void ChangeSettingsPage(int delta)
+		{
+			int page = Mathf.Clamp(_settingsPage + delta, 0, SettingsPageCount - 1);
+			if (page == _settingsPage)
+				return;
+			_settingsPage = page;
+			ApplySettingsPage(SettingsRowsPerPage);
+		}
+
+		RectTransform BuildSettingRowAt(RectTransform panel, UiText key, string id, float centerX, float y, Action minus, Action plus)
+		{
+			RectTransform surface = Arcade.Panel(panel, id + "Surface", Arcade.Paper, new Vector2(650f, 54f), new Vector2(centerX, y)).rectTransform;
+			Label(panel, id + "Label", key, 33, TextAnchor.MiddleLeft,
+				new Vector2(300f, 54f), new Vector2(centerX - 170f, y), Arcade.Ink, 24);
+			var previous = Arcade.Button(panel, id + "Minus", "−", new Vector2(84f, 48f), new Vector2(centerX + 10f, y), minus, 38);
 			Arcade.Paint(previous, Arcade.Lilac, Arcade.Ink);
 
-			_settingValues[key] = Arcade.Display(panel, id + "Value", "", 27, TextAnchor.MiddleCenter,
-				new Vector2(170f, 44f), new Vector2(centerX + 132f, y), Arcade.Blue, 17);
+			_settingValues[key] = Arcade.Display(panel, id + "Value", "", 31, TextAnchor.MiddleCenter,
+				new Vector2(180f, 54f), new Vector2(centerX + 132f, y), Arcade.Blue, 22);
 
-			var next = Arcade.Button(panel, id + "Plus", "+", new Vector2(76f, 43f), new Vector2(centerX + 261f, y), plus, 32);
+			var next = Arcade.Button(panel, id + "Plus", "+", new Vector2(84f, 48f), new Vector2(centerX + 258f, y), plus, 38);
 			Arcade.Paint(next, Arcade.Cyan, Arcade.Ink);
+			return surface;
 		}
 
 		public void SetSettingsValues(AstroDXSettings settings, string statusText)
@@ -1453,6 +1521,11 @@ namespace AstroDX.Runtime.Presentation
 			UiBuilder.SetActive(_difficulty.gameObject, panel == UiPanel.Difficulty);
 			UiBuilder.SetActive(_skins.gameObject,      panel == UiPanel.Skins);
 			UiBuilder.SetActive(_settings.gameObject,   panel == UiPanel.Settings);
+			if (panel == UiPanel.Settings && _settingsPage != 0)
+			{
+				_settingsPage = 0;
+				ApplySettingsPage(SettingsRowsPerPage);
+			}
 			UiBuilder.SetActive(_pause.gameObject,      panel == UiPanel.Pause);
 			UiBuilder.SetActive(_results.gameObject,    panel == UiPanel.Results);
 			UiBuilder.SetActive(_loading.gameObject,    panel == UiPanel.Loading);

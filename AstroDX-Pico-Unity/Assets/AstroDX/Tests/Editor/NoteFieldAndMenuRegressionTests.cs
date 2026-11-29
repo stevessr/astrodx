@@ -501,14 +501,10 @@ namespace AstroDX.Tests
 				Vector3 b = panel.InverseTransformPoint(corners[2]);
 				return Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
 			}
-			Rect searchBounds = LocalRect((RectTransform)panel.Find("SearchBox"));
-			Rect titleBounds = LocalRect((RectTransform)panel.Find("Title"));
-			Rect sourceBounds = LocalRect((RectTransform)panel.Find("ChartSources"));
-			Rect listBounds = LocalRect((RectTransform)panel.Find("SongListSurface"));
-			Assert.That(searchBounds.Overlaps(titleBounds), Is.False, "the search field covers the page title");
-			Assert.That(searchBounds.Overlaps(sourceBounds), Is.False, "the search field covers the source tabs");
-			Assert.That(searchBounds.Overlaps(listBounds), Is.False, "the search field covers the chart list");
-			Assert.That(searchBounds.yMax, Is.LessThanOrEqualTo(sourceBounds.yMin), "the search field belongs under the source tabs");
+			// The search bar is a popup now: it floats above the panel content by design, so instead of
+			// the old non-overlap assertions it must simply be the last sibling (drawn on top).
+			Assert.That(panel.Find("SearchPopup").GetSiblingIndex(),
+				Is.EqualTo(panel.childCount - 1), "the search popup must draw above the panel content");
 
 			Transform card = panel.Find("TrackCard");
 			var title = card.Find("TrackTitle").GetComponent<UnityEngine.UI.Text>();
@@ -544,19 +540,23 @@ namespace AstroDX.Tests
 			Assert.That(Button(sources, "TaloBot").interactable, Is.True);
 
 			// The search box exists, is localized, and filters the shop list live.
-			var search = panel.Find("SearchBox").GetComponent<UnityEngine.UI.InputField>();
+			Assert.That(panel.Find("SearchButton").gameObject.activeSelf, Is.True);
+			Assert.That(panel.Find("SearchPopup").gameObject.activeSelf, Is.False, "the popup starts closed");
+			panel.Find("SearchButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(panel.Find("SearchPopup").gameObject.activeSelf, Is.True, "the button opens the popup");
+			var search = panel.Find("SearchPopup/SearchBox").GetComponent<UnityEngine.UI.InputField>();
 			Assert.That(search, Is.Not.Null);
 			Assert.That(search.placeholder.GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("Search charts…"));
 			search.text = "Ex-AID";
 			Assert.That(panel.Find("SongRow0/Label").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("EX-AID"));
-			Assert.That(panel.Find("SearchClear").gameObject.activeSelf, Is.True);
-			panel.Find("SearchClear").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+			Assert.That(panel.Find("SearchPopup/SearchClear").gameObject.activeSelf, Is.True);
+			panel.Find("SearchPopup/SearchClear").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 			Assert.That(search.text, Is.Empty);
-			Assert.That(panel.Find("SearchClear").gameObject.activeSelf, Is.False);
+			Assert.That(panel.Find("SearchPopup/SearchClear").gameObject.activeSelf, Is.False);
 
-			// The More sources tab hides the search box (no list to filter).
+			// The More sources tab hides the whole search popup (no list to filter).
 			Button(sources, "WebSources").onClick.Invoke();
-			Assert.That(search.gameObject.activeSelf, Is.False);
+			Assert.That(panel.Find("SearchPopup").gameObject.activeInHierarchy, Is.False);
 
 			Button(panel, "Back").onClick.Invoke();
 			Assert.That(menu.Current, Is.EqualTo(UiPanel.Library));

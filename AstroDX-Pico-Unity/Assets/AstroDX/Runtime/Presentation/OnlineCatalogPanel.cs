@@ -47,6 +47,8 @@ namespace AstroDX.Runtime.Presentation
 		long _total;
 
 		readonly InputField _search;
+		Button _searchButton;
+		RectTransform _searchPopup;
 		readonly Button _searchClear;
 		string _searchText = string.Empty;
 		bool _searchDirty;
@@ -100,19 +102,27 @@ namespace AstroDX.Runtime.Presentation
 			_sourceTabs[3] = SourceButton(sources, "WebSources", 375f, () => SelectSource(3));
 			BindButton(_sourceTabs[3], UiText.MoreSources);
 
-			// Search box, in its own row under the header: the shops list thousands of charts, so the left
-			// column filters on this text. Clicking the field focuses it, and the headset opens its system
-			// keyboard for the focused text control (PICO: system keyboard). It used to sit at y=397, where
-			// it covered the title and the lower half of the source tabs and swallowed their touches.
-			_search = CreateSearchField(panel, 296f);
+			// Search is a button, not a permanent box: the shops list thousands of charts, but the
+			// filter is used intermittently and a permanent field ate a whole row of the panel.
+			// Pressing it pops an input bar over the list; the headset opens its system keyboard
+			// for the focused field (PICO: system keyboard).
+			_searchButton = Arcade.Button(panel, "SearchButton", "", new Vector2(300f, 54f), new Vector2(-356f, 296f),
+				ToggleSearchPopup, 30);
+			BindButton(_searchButton, UiText.Search);
+			_searchPopup = Arcade.Panel(panel, "SearchPopup", Arcade.Paper, new Vector2(820f, 96f), new Vector2(-356f, 296f)).rectTransform;
+			_searchPopup.GetComponent<Image>().raycastTarget = true;
+			_search = CreateSearchField(_searchPopup, 0f);
+			((RectTransform)_search.transform).sizeDelta = new Vector2(560f, 50f);
 			_labels.Bind(_search.placeholder as Text ?? _search.transform.Find("Placeholder").GetComponent<Text>(), UiText.SearchCharts);
 			_search.onValueChanged.AddListener(ApplySearch);
 			var sync = _search.gameObject.AddComponent<SearchSync>();
 			sync.Owner = this;
 			sync.Field = _search;
-			_searchClear = Arcade.Button(panel, "SearchClear", "", new Vector2(54f, 46f), new Vector2(-748f, 296f),
-				ClearSearch, 26);
+			_searchClear = Arcade.Button(_searchPopup, "SearchClear", "", new Vector2(72f, 56f), new Vector2(330f, 0f),
+				() => { ClearSearch(); ToggleSearchPopup(); }, 30);
 			BindButton(_searchClear, UiText.SearchClear);
+			_searchPopup.SetAsLastSibling();
+			_searchPopup.gameObject.SetActive(false);
 
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(798f, 588f), new Vector2(-356f, -48f));
 			_catalogTitle = Arcade.Display(panel, "CatalogTitle", string.Empty, 34, TextAnchor.MiddleLeft,
@@ -180,6 +190,9 @@ namespace AstroDX.Runtime.Presentation
 			_progressFill = Arcade.Panel(_progressTrack.transform, "ProgressFill", Arcade.Cyan, new Vector2(1440f, 8f), Vector2.zero);
 			_progressFill.type = Image.Type.Filled;
 			_progressFill.fillMethod = Image.FillMethod.Horizontal;
+			// Every other child of the panel was created after the popup, so re-assert the
+			// popup's place at the end of the sibling order: it must draw above the content.
+			_searchPopup.SetAsLastSibling();
 			RefreshPage();
 			SetStatus(string.Empty, false);
 		}
@@ -368,6 +381,23 @@ namespace AstroDX.Runtime.Presentation
 			}
 		}
 
+		/// <summary>Opens or closes the search bar. Opening focuses the field, which summons the system keyboard.</summary>
+		public void ToggleSearchPopup()
+		{
+			bool show = !_searchPopup.gameObject.activeSelf;
+			_searchPopup.gameObject.SetActive(show);
+			if (show)
+			{
+				_searchPopup.SetAsLastSibling();
+				_search.ActivateInputField();
+			}
+			else
+			{
+				_search.DeactivateInputField();
+			}
+			RefreshControls();
+		}
+
 		void ClearSearch()
 		{
 			if (_search != null && _search.text.Length != 0)
@@ -546,9 +576,13 @@ namespace AstroDX.Runtime.Presentation
 					(_source == 0 && _request != null && !IsInstalled(SelectedEntry)));
 
 			bool search = SourceSearches(_source) && !_sourceLoading && !_sourceFailed && _entries.Count != 0;
-			UiBuilder.SetActive(_search.gameObject, search);
-			_search.interactable = !_busy && search;
-			_searchClear.gameObject.SetActive(search && _search.text.Length != 0);
+			_searchButton.gameObject.SetActive(search);
+			_searchButton.interactable = !_busy;
+			// The popup hides whenever it loses its reason to exist: a source without a list
+			// or a reload.
+			if (!search && _searchPopup.gameObject.activeSelf)
+				_searchPopup.gameObject.SetActive(false);
+			_searchClear.gameObject.SetActive(_searchPopup.gameObject.activeSelf && _search.text.Length != 0);
 		}
 	}
 }
