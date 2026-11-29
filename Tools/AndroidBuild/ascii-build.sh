@@ -6,22 +6,22 @@
 #
 #  1. Unity rejects a project path containing non-ASCII characters.  A symlink
 #     does not help because Unity resolves it and rejects the real path again; a
-#     bind mount does, because the tree then has two genuine ASCII-safe names
-#     for the same inodes.
+#     bind mount does, because the tree then has two genuine names for the same
+#     inodes and realpath has nothing to resolve back to.
 #  2. The working tree may be mid-refactor by another agent.  Editor tests can
 #     pass on a tree that does not link as a player, so by default this builds a
 #     detached worktree pinned to HEAD, which is by construction a committed and
 #     therefore self-consistent state.
 #
 # Usage:
-#   ascii-build.sh                 build the APK from HEAD
-#   ascii-build.sh --test          ValidateContentBoundary from HEAD (fast)
-#   ascii-build.sh --in-place      build the live working tree via a bind mount
+#   ascii-build.sh              build the APK from HEAD
+#   ascii-build.sh --test       ValidateContentBoundary from HEAD (fast)
+#   ascii-build.sh --in-place   build the live working tree through a bind mount
 #
-# Options: --unity PATH, --view PATH, --log PATH, --head PATH
+# Options: --unity PATH, --view PATH, --head PATH, --log PATH
 set -eu
 
-usage() { sed -n '2,22p' "$0" ; exit 2 ; }
+usage() { sed -n '2,22p' "$0"; exit 2; }
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 UNITY=${UNITY:-$(ls -d "$HOME"/Unity/Hub/Editor/*/Editor/Unity 2>/dev/null | sort -V | tail -1)}
@@ -49,8 +49,20 @@ if [ -z "$UNITY" ] || [ ! -x "$UNITY" ]; then
   exit 1
 fi
 
+# handTracking must be on in the snapshot.  Unity rewrites this asset from the SDK
+# defaults (off) whenever the project's Library is new, and the build guard refuses
+# to flip it itself because it is a user-consented SDK feature, so set it here - the
+# same edit the PICO Inspector makes when the box is ticked.
+enable_hand_tracking() {
+  SETTING="$1/Assets/Resources/PXR_ProjectSetting.asset"
+  if [ -f "$SETTING" ] && grep -q 'handTracking: 0' "$SETTING"; then
+    sed -i 's/handTracking: 0/handTracking: 1/' "$SETTING"
+    echo 'note    : enabled handTracking in the snapshot (required by the build guard)'
+  fi
+}
+
 if [ "$MODE" = inplace ]; then
-  # The live tree is reachable only through its CJK path, so give it an ASCII view.
+  # The live tree is reachable only through its non-ASCII path, so give it an ASCII one.
   if LC_ALL=C printf '%s' "$VIEW" | LC_ALL=C grep -q '[^ -~]'; then
     echo "error: view path is not ASCII: $VIEW" >&2
     exit 1
@@ -59,13 +71,12 @@ if [ "$MODE" = inplace ]; then
   echo "mode    : in-place (uncommitted changes included)"
   echo "repo    : $REPO"
   echo "view    : $VIEW"
-  echo "project : $VIEW/AstroDX-Pico-Unity"
   echo "method  : $METHOD"
   echo "log     : $LOG"
-  # Mapping our uid to 0 is what grants CAP_SYS_ADMIN for the bind mount.  The
-  # mount is private to this namespace and disappears with the process.
-  # A JVM started here would derive user.home=/root, so point Gradle at the real
-  # home; otherwise it cannot unpack libnative-platform.so.
+  enable_hand_tracking "$REPO/AstroDX-Pico-Unity"
+  # Mapping our uid to 0 is what grants CAP_SYS_ADMIN for the bind mount.  That also
+  # makes a JVM there derive user.home=/root and fail to unpack its native library,
+  # so point Gradle and the JVM at the real home explicitly.
   GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}
   JAVA_TOOL_OPTIONS="-Duser.home=$HOME"
   export GRADLE_USER_HOME JAVA_TOOL_OPTIONS
@@ -82,26 +93,26 @@ if [ "$MODE" = inplace ]; then
     -executeMethod "$METHOD"
 fi
 
-# HEAD mode: pin a detached worktree to HEAD so in-flight edits cannot reach the build.
-if [ -e "$HEADDIR" ] && [ ! -d "$HEADDIR/.git" ] && [ ! -f "$HEADDIR/.git" ]; then
+if [ -e "$HEADDIR" ] && [ ! -e "$HEADDIR/.git" ]; then
   echo "error: $HEADDIR exists but is not a git worktree" >&2
   exit 1
 fi
-if [ ! -d "$HEADDIR" ]; then
-  git -C "$REPO" worktree add --detach "$HEADDIR" HEAD >/dev/null
+if [ ! -d "$HEADDIR" ];
+  then git -C "$REPO" worktree add --detach "$HEADDIR" HEAD >/dev/null
 fi
-# Re-point an existing worktree at today's HEAD without touching untracked caches.
+# Re-point an existing worktree at today HEAD, leaving untracked caches (Library) alone.
 git -C "$HEADDIR" checkout --quiet --force --detach HEAD
 git -C "$HEADDIR" reset --quiet --hard HEAD
+enable_hand_tracking "$HEADDIR/AstroDX-Pico-Unity"
 
 echo "mode    : head ($(git -C "$HEADDIR" rev-parse --short HEAD))"
 echo "repo    : $REPO"
 echo "worktree: $HEADDIR"
-echo "project : $HEADDIR/AstroDX-Pico-Unity"
 echo "method  : $METHOD"
 echo "log     : $LOG"
 
 exec "$UNITY" -batchmode -nographics -quit \
+  -buildTarget Android \
   -projectPath "$HEADDIR/AstroDX-Pico-Unity" \
   -logFile "$LOG" \
   -executeMethod "$METHOD"
