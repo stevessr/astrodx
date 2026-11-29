@@ -772,6 +772,9 @@ namespace AstroDX.Runtime
 			{
 				SurfaceSnapRequest.Invoke(null, new object[] { head });
 				_surfaceSnapRequested = true;
+				// Sampling takes a few frames off-thread, so say so rather than
+				// leaving the player pressing a button that looks inert.
+				_menu?.SetLibraryStatus(Text(UiText.SnapSearching));
 			}
 			catch (Exception error)
 			{
@@ -802,13 +805,22 @@ namespace AstroDX.Runtime
 			_surfaceSnapRequested = false;
 			int surface = (int)arguments[0];
 			if (surface == 0 || board == null)
+			{
+				// The sample finished but saw no usable plane: say so instead of
+				// silently leaving the cabinet where it was.
+				_menu?.SetLibraryStatus(Text(UiText.SnapNotFound));
 				return;
+			}
 
 			board.position = (Vector3)arguments[1];
 			board.rotation = (Quaternion)arguments[2];
 			_boardLayoutDirty = true;
-			string name = surface == 1 ? "wall" : surface == 2 ? "floor" : "ceiling";
-			Debug.Log("[AstroDX] Snapped the board to the " + name + ".");
+			// Release builds never show the log, so the confirmation goes where the player
+			// can actually see it: the status line under the board.
+			UiText where = surface == 1 ? UiText.SnapFoundWall
+				: surface == 2 ? UiText.SnapFoundFloor : UiText.SnapFoundCeiling;
+			_menu?.SetLibraryStatus(Text(where));
+			Debug.Log("[AstroDX] " + Text(where));
 		}
 
 		/// <summary>
