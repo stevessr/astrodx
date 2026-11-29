@@ -37,6 +37,9 @@ namespace AstroDX.Runtime
 #endif
 		const float ContactRadiusMetres = 0.020f;
 
+		/// <summary>Input wiring handed to <see cref="inputHub"/>; the wide-window radius is re-applied here.</summary>
+		InputContext _inputContext;
+
 		[Header("Scene references (assigned by the scene builder; serialized so the saved scene survives)")]
 		[SerializeField] Camera    sceneCamera;
 		[SerializeField] Transform trackingRoot;
@@ -447,17 +450,18 @@ namespace AstroDX.Runtime
 
 			var root = sceneCamera.transform.parent != null ? sceneCamera.transform.parent : trackingRoot;
 
-			var context = new InputContext
+			_inputContext = new InputContext
 			{
 				Board        = board,
 				TrackingRoot = root,
 				Camera       = sceneCamera,
 				PressDepth   = 0.018f,
 				ReleaseDepth = 0.045f,
-				ContactRadius = ContactRadiusMetres
+				ContactRadius = ContactRadiusMetres,
+				ContactRadiusScale = (float)_settings.WideWindowScale
 			};
 
-			inputHub.Configure(context);
+			inputHub.Configure(_inputContext);
 		}
 
 		void SetupEventSystem()
@@ -551,6 +555,12 @@ namespace AstroDX.Runtime
 			_menu.HapticsToggle       = () => { _settings.HapticsEnabled = !_settings.HapticsEnabled; SettingsChanged(); };
 			_menu.CenterDisplayToggle = () => { _settings.ShowCenterDisplay = !_settings.ShowCenterDisplay; SettingsChanged(); };
 			_menu.SnapTurnToggle      = () => { _settings.SnapTurnEnabled = !_settings.SnapTurnEnabled; SettingsChanged(); };
+			_menu.WideWindowCycle = delta =>
+			{
+				_settings.WideWindow = Mathf.Clamp(_settings.WideWindow + delta, 0, AstroDXSettings.WideWindowSteps);
+				SettingsChanged();
+				_menu.SetSettingsValues(_settings, InputStatusText());
+			};
 			_menu.MenuSensitivityDelta = delta =>
 			{
 				_settings.MenuSensitivity = Mathf.Clamp(_settings.MenuSensitivity + delta, 0.4f, 2.5f);
@@ -600,6 +610,24 @@ namespace AstroDX.Runtime
 				ApplyGraphicsQuality();
 				SettingsChanged();
 			};
+		}
+
+		/// <summary>Input status line, flagged while the developer wide-window aid is on.</summary>
+		string PlayStatusText()
+		{
+			string status = inputHub != null ? inputHub.Status : string.Empty;
+			if (!_settings.WideWindowEnabled)
+				return status;
+			string badge = Text(UiText.WideWindowBadge, _settings.WideWindowScale.ToString("0"));
+			return string.IsNullOrEmpty(status) ? badge : status + "  ·  " + badge;
+		}
+
+		void ApplyWideWindow()
+		{
+			if (_inputContext == null || inputHub == null)
+				return;
+			_inputContext.ContactRadiusScale = (float)_settings.WideWindowScale;
+			inputHub.Configure(_inputContext);
 		}
 
 		void ApplyMenuSensitivity()
@@ -745,7 +773,7 @@ namespace AstroDX.Runtime
 
 			_field.Tick(chartTime, engine.States, Time.deltaTime);
 			_hud.ApplyScore(_session.Score);
-			_hud.SetStatus(inputHub != null ? inputHub.Status : string.Empty);
+			_hud.SetStatus(PlayStatusText());
 
 			if (_session.Finished)
 				ShowResults();
@@ -1207,6 +1235,7 @@ namespace AstroDX.Runtime
 			if (_locomotion != null)
 				_locomotion.SnapTurnEnabled = _settings.SnapTurnEnabled;
 			ApplyMenuSensitivity();
+			ApplyWideWindow();
 			_boardLayoutDirty = true;
 
 			if (_clock?.Source != null)
@@ -1273,7 +1302,11 @@ namespace AstroDX.Runtime
 			PlaceAgainstBoard();
 
 			_session.Teardown();
-			_session.Start(_chart, new GameplayOptions { TimingOffsetSeconds = _settings.TimingOffsetSeconds });
+			_session.Start(_chart, new GameplayOptions
+			{
+				TimingOffsetSeconds = _settings.TimingOffsetSeconds,
+				WideWindowScale     = _settings.WideWindowScale
+			});
 
 			_field.Prepare(_chart);
 			_hud.Reset(_chart.Title, _chart.Difficulty, _chart.Level);

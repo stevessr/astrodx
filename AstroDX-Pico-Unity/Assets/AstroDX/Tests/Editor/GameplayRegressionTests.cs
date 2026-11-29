@@ -184,6 +184,67 @@ namespace AstroDX.Tests
             Assert.That(engine.Score.Perfect, Is.EqualTo(2));
         }
 
+
+        [Test]
+        public void WideWindowStretchesTheTapLadderAndLeavesTheStandardLadderAlone()
+        {
+            // 0.200 s is outside the shipped 0.150 s Good window, so it misses without the aid.
+            GameplayEngine standard = Engine(Tap(1.0, 0));
+            standard.Tick(1.2, Press(0));
+            Assert.That(standard.States[0].Grade, Is.EqualTo(JudgeGrade.Miss));
+
+            // The same hit with the wide-window multiplier lands inside the stretched window.
+            GameplayEngine wide = Engine(new GameplayOptions { WideWindowScale = 2.0 }, Tap(1.0, 0));
+            wide.Tick(1.2, Press(0));
+            Assert.That(wide.States[0].Grade, Is.EqualTo(JudgeGrade.Good));
+            Assert.That(wide.Score.JudgedNotes, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void WideWindowKeepsTheGradeOrderInsideTheStretchedWindow()
+        {
+            GameplayEngine wide = Engine(new GameplayOptions { WideWindowScale = 4.0 }, Tap(1.0, 0));
+            wide.Tick(1.0 + 0.04, Press(0));
+            // 0.04 s is Perfect at the shipped width; only the outer edge moves, so it stays Perfect.
+            Assert.That(wide.States[0].Grade, Is.EqualTo(JudgeGrade.Perfect));
+
+            GameplayEngine far = Engine(new GameplayOptions { WideWindowScale = 4.0 }, Tap(1.0, 0));
+            far.Tick(1.0 + 0.40, Press(0));
+            Assert.That(far.States[0].Grade, Is.EqualTo(JudgeGrade.Good),
+                "0.40 s is inside 0.150 s x 4 but outside every tighter band");
+
+            GameplayEngine tight = Engine(new GameplayOptions { WideWindowScale = 4.0 }, Tap(1.0, 0));
+            tight.Tick(1.0 + 0.08, Press(0));
+            Assert.That(tight.States[0].Grade, Is.EqualTo(JudgeGrade.Great),
+                "0.08 s keeps the shipped Great band even with the wide outer edge");
+        }
+
+        [Test]
+        public void WideWindowOffReproducesTheShippedJudgement()
+        {
+            foreach (double offset in new[] { 0.0, 0.025, 0.075, 0.125, 0.200 })
+            {
+                GameplayEngine plain = Engine(Tap(1.0, 0));
+                GameplayEngine off  = Engine(new GameplayOptions { WideWindowScale = 1.0 }, Tap(1.0, 0));
+                plain.Tick(1.0 + offset, Press(0));
+                off.Tick(1.0 + offset, Press(0));
+                Assert.That(off.States[0].Grade, Is.EqualTo(plain.States[0].Grade),
+                    "scale 1 must be byte-for-byte the shipped ladder at offset " + offset);
+            }
+        }
+
+        private static GameplayEngine Engine(GameplayOptions options, params NoteDefinition[] notes)
+        {
+            double end = 0.0;
+            for (int i = 0; i < notes.Length; i++)
+            {
+                notes[i].Id = i;
+                end = Math.Max(end, notes[i].EndTime);
+            }
+
+            var chart = new RhythmChart { Notes = notes, EndTime = end };
+            return new GameplayEngine(chart, options);
+        }
         private static GameplayEngine Engine(params NoteDefinition[] notes)
         {
             double end = 0.0;

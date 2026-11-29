@@ -144,6 +144,14 @@ namespace AstroDX.Runtime
         public double SlideGoodWindow = 0.250;
         public double HoldReleaseGrace = 0.080;
         public int SlideSkipTolerance = 1;
+
+        /// <summary>
+        ///     Developer "wide window" multiplier (1 = the shipped judgement). It stretches every
+        ///     timing window, hold grace and slide tolerance the engine compares against, so a
+        ///     developer on a slow machine can still clear notes while debugging. It never changes the
+        ///     charts themselves: turning it off restores the standard judgement exactly.
+        /// </summary>
+        public double WideWindowScale = 1.0;
     }
 
     public readonly struct SensorFrame
@@ -215,6 +223,12 @@ namespace AstroDX.Runtime
         public float PressDepth = 0.018f;
         public float ReleaseDepth = 0.045f;
         public float ContactRadius = 0.015f;
+
+        /// <summary>
+        ///     Developer "wide window" multiplier for the physical touch target (1 = shipped size).
+        ///     A larger radius lets a fingertip land near a sensor and still register it.
+        /// </summary>
+        public float ContactRadiusScale = 1f;
     }
 
     public interface IContactSource

@@ -76,6 +76,12 @@ namespace AstroDX.Runtime
 		public event Action<int, int, int> SlideCheckpointAdvanced;
 
 		private readonly GameplayOptions _options;
+
+		/// <summary>
+		///     Developer wide-window multiplier (1 = shipped judgement). Applied to every timing window the
+		///     engine compares against; the chart and the score weights stay untouched.
+		/// </summary>
+		private readonly double _wide;
 		private readonly NoteDefinition[] _notes;
 		private readonly int _count;
 
@@ -114,6 +120,7 @@ namespace AstroDX.Runtime
 		{
 			Chart   = chart ?? throw new ArgumentNullException(nameof(chart));
 			_options = options ?? new GameplayOptions();
+			_wide    = Math.Clamp(_options.WideWindowScale, 1.0, 16.0);
 
 			_notes = chart.Notes ?? Array.Empty<NoteDefinition>();
 			_count = _notes.Length;
@@ -179,7 +186,7 @@ namespace AstroDX.Runtime
 				_maxCount[partition]++;
 
 				var scale = (style & StyleTouchScale) != 0 ? _options.TouchWindowMultiplier : 1.0;
-				_bestWindow[i] = _options.GoodWindow * scale;
+				_bestWindow[i] = _options.GoodWindow * scale * _wide;
 
 				if (note.Kind == NoteKind.Slide)
 				{
@@ -193,7 +200,7 @@ namespace AstroDX.Runtime
 						throw new ArgumentException($"Slide note {note.Id} baked no checkpoints.");
 
 					_slideStart[i] = note.Time + note.SlideDelay;
-					_slideLead[i]  = Math.Min(_options.SlideGoodWindow, note.Duration * 0.5);
+					_slideLead[i]  = Math.Min(_options.SlideGoodWindow * _wide, note.Duration * 0.5);
 					_slideLead[i]  = Math.Max(0.0, _slideLead[i]);
 				}
 			}
@@ -202,7 +209,7 @@ namespace AstroDX.Runtime
 				_totalPoints += _maxCount[p] * PartitionWeights[p];
 
 			_leadHorizon = Math.Max(_options.GoodWindow * Math.Max(1.0, _options.TouchWindowMultiplier),
-			                        _options.SlideGoodWindow);
+			                        _options.SlideGoodWindow) * _wide;
 
 			RefreshScore();
 		}
@@ -354,7 +361,7 @@ namespace AstroDX.Runtime
 			{
 				_holdLastCovered[index] = now;
 			}
-			else if (now < end && now - _holdLastCovered[index] > _options.HoldReleaseGrace)
+			else if (now < end && now - _holdLastCovered[index] > _options.HoldReleaseGrace * _wide)
 			{
 				Finalize(index, JudgeGrade.Miss, now - end);
 				return;
@@ -373,7 +380,7 @@ namespace AstroDX.Runtime
 
 			if (now >= end)
 			{
-				var coveredToEnd = end - _holdLastCovered[index] <= _options.HoldReleaseGrace;
+				var coveredToEnd = end - _holdLastCovered[index] <= _options.HoldReleaseGrace * _wide;
 				Finalize(index,
 				         coveredToEnd ? state.Grade : JudgeGrade.Miss,
 				         coveredToEnd ? state.OffsetSeconds : now - end);
@@ -403,7 +410,8 @@ namespace AstroDX.Runtime
 			if (current < count && now >= start + checkpoints[current].Progress * duration - lead)
 				seen |= held & checkpoints[current].Sensors;
 
-			var tolerance = _options.SlideSkipTolerance;
+			// Wide-window mode also forgives skipped checkpoints: a slow developer drag still traverses.
+			var tolerance = _options.SlideSkipTolerance * (int)_wide;
 			var newIndex  = current;
 			var k         = current;
 
@@ -419,7 +427,7 @@ namespace AstroDX.Runtime
 				{
 					newIndex  = k + 1;
 					k++;
-					tolerance = _options.SlideSkipTolerance;
+					tolerance = _options.SlideSkipTolerance * (int)_wide;
 					continue;
 				}
 
@@ -459,8 +467,8 @@ namespace AstroDX.Runtime
 				return;
 			}
 
-			if (now > end + _options.SlideGoodWindow)
-				Finalize(index, JudgeGrade.Miss, _options.SlideGoodWindow);
+			if (now > end + _options.SlideGoodWindow * _wide)
+				Finalize(index, JudgeGrade.Miss, _options.SlideGoodWindow * _wide);
 		}
 
 		private JudgeGrade TapLadder(double offset, byte style)
@@ -471,12 +479,14 @@ namespace AstroDX.Runtime
 			// simai EX notes: judged Critical Perfect when hit inside the Good window or better
 			// (simai notation reference, "EX Notes").
 			if ((style & StyleEx) != 0)
-				return abs <= _options.GoodWindow * scale ? JudgeGrade.CriticalPerfect : JudgeGrade.Miss;
+				return abs <= _options.GoodWindow * scale * _wide ? JudgeGrade.CriticalPerfect : JudgeGrade.Miss;
 
+			// Wide-window mode only moves the outer edge: a hit that would have missed becomes Good, while
+			// the tighter bands keep their shipped offsets so grades still mean what they mean.
 			if (abs <= _options.CriticalPerfectWindow * scale) return JudgeGrade.CriticalPerfect;
 			if (abs <= _options.PerfectWindow * scale) return JudgeGrade.Perfect;
 			if (abs <= _options.GreatWindow * scale) return JudgeGrade.Great;
-			if (abs <= _options.GoodWindow * scale) return JudgeGrade.Good;
+			if (abs <= _options.GoodWindow * scale * _wide) return JudgeGrade.Good;
 			return JudgeGrade.Miss;
 		}
 
@@ -487,7 +497,7 @@ namespace AstroDX.Runtime
 			if (abs <= _options.SlideCriticalPerfectWindow) return JudgeGrade.CriticalPerfect;
 			if (abs <= _options.SlidePerfectWindow) return JudgeGrade.Perfect;
 			if (abs <= _options.SlideGreatWindow) return JudgeGrade.Great;
-			if (abs <= _options.SlideGoodWindow) return JudgeGrade.Good;
+			if (abs <= _options.SlideGoodWindow * _wide) return JudgeGrade.Good;
 			return JudgeGrade.Miss;
 		}
 

@@ -40,6 +40,7 @@ namespace AstroDX.Runtime.Presentation
 		const string KeySnapTurn       = "astrodx.snapTurnEnabled";
 		const string KeyCabinetTheme   = "astrodx.cabinetTheme";
 		const string KeyMenuSensitivity = "astrodx.menuSensitivity";
+		const string KeyWideWindow = "astrodx.wideWindow";
 		const string KeyBackgroundImage = "astrodx.backgroundImage";
 		const string KeyBuiltInTheme = "astrodx.builtinTheme";
 		const string KeySceneThemePackage = "astrodx.sceneThemePackage";
@@ -131,6 +132,27 @@ namespace AstroDX.Runtime.Presentation
 
 		/// <summary>Seconds for one full touch-loader revolution derived from <see cref="MenuSensitivity"/>.</summary>
 		public float MenuSpinSeconds => 0.80f / Mathf.Clamp(MenuSensitivity, 0.4f, 2.5f);
+
+		/// <summary>Highest <see cref="WideWindow"/> step: 8x the standard judgement window.</summary>
+		public const int WideWindowSteps = 3;
+
+		/// <summary>
+		///     Wide-window mode (developer aid, hidden behind the last settings page). Multiplies every
+		///     judgement window the player meets - note timing windows used for judgement, slide skip
+		///     tolerance, hold release grace and the physical contact radius. Charts are still judged with
+		///     the standard windows, so nothing learned while debugging leaks into the shipped score rules.
+		/// </summary>
+		public int WideWindow = 0;
+
+		/// <summary>Window multiplier for the play engine and the input contact radius (1 = off).</summary>
+		public double WideWindowScale => WideWindowScaleFor(WideWindow);
+
+		/// <summary>True while wide-window mode is on, so the HUD can say so.</summary>
+		public bool WideWindowEnabled => WideWindow > 0;
+
+		/// <summary>Step 0..<see cref="WideWindowSteps"/> to a multiplier: 1, 2, 4 or 8 times.</summary>
+		public static double WideWindowScaleFor(int step) =>
+			System.Math.Pow(2.0, Mathf.Clamp(step, 0, WideWindowSteps));
 
 		/// <summary>Absolute path of the selected 360° background image; empty keeps passthrough.</summary>
 		public string BackgroundImage = string.Empty;
@@ -249,6 +271,7 @@ namespace AstroDX.Runtime.Presentation
 			SnapTurnEnabled       = PlayerPrefs.GetInt(KeySnapTurn, 0) != 0;
 			CabinetTheme          = Mathf.Clamp(PlayerPrefs.GetInt(KeyCabinetTheme, 0), 0, 2);
 			MenuSensitivity       = Mathf.Clamp(PlayerPrefs.GetFloat(KeyMenuSensitivity, 1f), 0.4f, 2.5f);
+			WideWindow            = Mathf.Clamp(PlayerPrefs.GetInt(KeyWideWindow, 0), 0, WideWindowSteps);
 			BackgroundImage       = PlayerPrefs.GetString(KeyBackgroundImage, string.Empty);
 			BuiltInTheme          = PlayerPrefs.GetString(KeyBuiltInTheme, string.Empty);
 			SceneThemePackage     = PlayerPrefs.GetString(KeySceneThemePackage, string.Empty);
@@ -285,6 +308,7 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetInt(KeySnapTurn, SnapTurnEnabled ? 1 : 0);
 			PlayerPrefs.SetInt(KeyCabinetTheme, CabinetTheme);
 			PlayerPrefs.SetFloat(KeyMenuSensitivity, MenuSensitivity);
+			PlayerPrefs.SetInt(KeyWideWindow, WideWindow);
 			PlayerPrefs.SetString(KeyBackgroundImage, BackgroundImage ?? string.Empty);
 			PlayerPrefs.SetString(KeyBuiltInTheme, BuiltInTheme ?? string.Empty);
 			PlayerPrefs.SetString(KeySceneThemePackage, SceneThemePackage ?? string.Empty);

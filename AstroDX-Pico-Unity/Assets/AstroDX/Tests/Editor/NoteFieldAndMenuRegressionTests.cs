@@ -54,7 +54,7 @@ namespace AstroDX.Tests
 				var surface = menu.Root.Find("SettingsPanel/LayoutEditor").GetComponent<PausePlacementSurface>();
 				Assert.IsTrue(surface.gameObject.activeInHierarchy);
 				var local = new Vector3(-312, 221, 0);
-				var pixels = camera.WorldToScreenPoint(surface.transform.TransformPoint(local));
+				var pixels = camera.WorldToScreenPoint(surface.Content.TransformPoint(local));
 				// A click is a press and release that never travel: the router reports it on pointer up.
 				surface.OnPointerUp(new PointerEventData(null) { position = pixels });
 				surface.transform.Find("Done").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
@@ -102,7 +102,7 @@ namespace AstroDX.Tests
 				Canvas.ForceUpdateCanvases();
 				camera.Render();
 				var router = new MenuTouchRouter(events, camera, new[] { menu.Canvas }, null);
-				Vector3 WorldAt(Vector2 anchor) => surface.transform.TransformPoint(new Vector3(anchor.x, anchor.y, 0f));
+				Vector3 WorldAt(Vector2 anchor) => surface.Content.TransformPoint(new Vector3(anchor.x, anchor.y, 0f));
 
 				router.Process(1, new Vector3(0f, -3f, 0f), true);                      // arm far from the panel
 				router.Process(1, WorldAt(before) - Vector3.forward * 0.005f, true);    // press on the preview
@@ -125,6 +125,65 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void PausePresetsSlidersAndResetAllMoveTheSameButton()
+		{
+			const string x = "AstroDX.PauseX", y = "AstroDX.PauseY";
+			bool hx = PlayerPrefs.HasKey(x), hy = PlayerPrefs.HasKey(y);
+			float ox = PlayerPrefs.GetFloat(x), oy = PlayerPrefs.GetFloat(y);
+			try
+			{
+				PlayerPrefs.SetFloat(x, PausePlacement.Default.x);
+				PlayerPrefs.SetFloat(y, PausePlacement.Default.y);
+				var menu = new MenuUi(root.transform, camera);
+				menu.ShowPanel(UiPanel.Settings);
+				menu.Root.position = camera.transform.position + camera.transform.forward * 2;
+				menu.Root.localScale = Vector3.one * 0.001f;
+				Canvas.ForceUpdateCanvases();
+				camera.Render();
+
+				var editor = menu.Root.Find("SettingsPanel/LayoutEditor");
+				menu.Root.Find("SettingsPanel/EditPause").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+				var surface = editor.GetComponent<PausePlacementSurface>();
+				var marker = (RectTransform)surface.Marker;
+
+				// A preset cell snaps the marker to its corner and is remembered at once.
+				editor.Find("Preset0").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+				Assert.Less(Vector2.Distance(marker.anchoredPosition, PausePlacement.Presets[0]), 1f);
+				Assert.AreEqual(PausePlacement.Presets[0].x, PlayerPrefs.GetFloat(x), 1f);
+				Assert.AreEqual(PausePlacement.Presets[0].y, PlayerPrefs.GetFloat(y), 1f);
+
+				// The plus beside a track nudges that axis by one step.
+				editor.Find("PauseXTrackPlus").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+				Assert.AreEqual(PausePlacement.Presets[0].x + PausePlacement.NudgeStep,
+					marker.anchoredPosition.x, 0.5f);
+
+				// Dragging the X track to its right edge puts the button on the HUD's right edge.
+				var track = (RectTransform)editor.Find("PauseXTrack");
+				var slider = track.GetComponent<PausePlacementSlider>();
+				Assert.IsNotNull(slider, "the X track carries the drag slider");
+				Vector3 rightEdge = camera.WorldToScreenPoint(
+					track.TransformPoint(new Vector3(track.rect.xMax, 0f, 0f)));
+				slider.OnPointerDown(new PointerEventData(null) { position = rightEdge });
+				Assert.AreEqual(PausePlacement.HorizontalLimit, marker.anchoredPosition.x, 1f);
+				slider.OnPointerUp(new PointerEventData(null));
+				Assert.AreEqual(PausePlacement.HorizontalLimit, PlayerPrefs.GetFloat(x), 1f);
+
+				// Reset returns the button to where it ships, for the editor and for the HUD.
+				editor.Find("PauseReset").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+				Assert.Less(Vector2.Distance(marker.anchoredPosition, PausePlacement.Default), 1f);
+				var hud = new HudUi(root.transform, camera);
+				hud.SetVisible(true);
+				var pause = hud.Root.Find("PauseButton").GetComponent<RectTransform>();
+				Assert.Less(Vector2.Distance(pause.anchoredPosition, PausePlacement.Default), 1f);
+			}
+			finally
+			{
+				if (hx) PlayerPrefs.SetFloat(x, ox); else PlayerPrefs.DeleteKey(x);
+				if (hy) PlayerPrefs.SetFloat(y, oy); else PlayerPrefs.DeleteKey(y);
+				PlayerPrefs.Save();
+			}
+		}
+
 		public void PaidStartConsumesOnlyWhenEnoughCoinsAreAvailable()
 		{
 			const string key = "AstroDX.CoinCost";

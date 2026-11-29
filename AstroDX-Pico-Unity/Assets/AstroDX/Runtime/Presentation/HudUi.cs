@@ -15,8 +15,6 @@ namespace AstroDX.Runtime.Presentation
 		public readonly RectTransform Root;
 
 		readonly RectTransform _pauseRect;
-		internal static Vector2 PausePosition => new Vector2(
-			PlayerPrefs.GetFloat("AstroDX.PauseX", 640f), PlayerPrefs.GetFloat("AstroDX.PauseY", -413f));
 		readonly Text _title;
 		readonly Text _achievement;
 		readonly Text _rank;
@@ -74,8 +72,8 @@ namespace AstroDX.Runtime.Presentation
 			_status = UiBuilder.CreateLabel(Root, "Status", "", 30, TextAnchor.MiddleCenter,
 				new Vector2(1500f, 50f), new Vector2(0f, -420f), UiTheme.TextSecondary);
 
-			var pauseButton = UiBuilder.CreateButton(Root, "PauseButton", string.Empty, new Vector2(240f, 72f),
-				new Vector2(640f, -413f), () => PauseRequested?.Invoke(), 34);
+			var pauseButton = UiBuilder.CreateButton(Root, "PauseButton", string.Empty, PausePlacement.ButtonSize,
+				PausePlacement.Default, () => PauseRequested?.Invoke(), 34);
 			_pauseRect = (RectTransform)pauseButton.transform;
 			// Touching the pause button pauses at once; it never waits for the spin loader.
 			pauseButton.gameObject.AddComponent<MenuInstantClick>();
@@ -148,7 +146,7 @@ namespace AstroDX.Runtime.Presentation
 
 		public void SetVisible(bool visible)
 		{
-			if (visible) _pauseRect.anchoredPosition = PausePosition;
+			if (visible) _pauseRect.anchoredPosition = PausePlacement.Current;
 			if (Canvas.gameObject.activeSelf != visible)
 				Canvas.gameObject.SetActive(visible);
 		}

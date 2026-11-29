@@ -19,7 +19,9 @@ namespace AstroDX.Runtime.Presentation
 		Results,
 		Loading,
 		OnlineCatalog,
-		Themes
+		Themes,
+		/// <summary>Hidden developer page behind the last settings page (wide-window debugging).</summary>
+		DeveloperSettings
 	}
 
 	/// <summary>
@@ -37,6 +39,14 @@ namespace AstroDX.Runtime.Presentation
 		const int ListRows = 7;
 		const int MaxInlineDiffs = 5;
 
+		/// <summary>Pause board: the HUD canvas at 0.6625 scale, leaving a control card column on the right.</summary>
+		const float PauseBoardScale = 0.6625f;
+		static readonly Vector2 PauseBoardPosition = new(-140f, 16f);
+		static readonly Vector2 PauseBoardSize = new(UiTheme.DesignWidth * PauseBoardScale,
+			UiTheme.DesignHeight * PauseBoardScale);
+		static readonly Vector2 PauseCardPosition = new(610f, 74f);
+		static readonly Vector2 PauseCardSize = new(360f, 480f);
+
 		public readonly Canvas Canvas;
 		public readonly RectTransform Root;
 
@@ -48,8 +58,20 @@ namespace AstroDX.Runtime.Presentation
 		readonly RectTransform _results;
 		readonly RectTransform _loading;
 		readonly RectTransform _themes;
+		readonly RectTransform _developer;
 		readonly Button[] _themeRows = new Button[ListRows];
 		readonly Text _themeStatus;
+
+		// Pause placement editor (see BuildPauseEditor).
+		RectTransform _pauseEditor;
+		RectTransform _pauseMarker;
+		PausePlacementSurface _pauseSurface;
+		PausePlacementSlider _pauseHorizontal;
+		PausePlacementSlider _pauseVertical;
+		Text _pauseHorizontalValue;
+		Text _pauseVerticalValue;
+		readonly Button[] _pausePresetCells = new Button[PausePlacement.Presets.Length];
+		readonly Image[] _pausePresetBars = new Image[PausePlacement.Presets.Length];
 #if UNITY_ANDROID
 		readonly RectTransform _onlineCatalog;
 		readonly OnlineCatalogPanel _onlineCatalogPanel;
@@ -138,6 +160,7 @@ namespace AstroDX.Runtime.Presentation
 		public Action CenterDisplayToggle;
 		public Action SnapTurnToggle;
 		public Action<float> MenuSensitivityDelta;
+		public Action<int> WideWindowCycle;
 		public Action ThemesRequested;
 		public Action<int> ThemeSelected;
 		public Action<int> CabinetThemeCycle;
@@ -197,6 +220,7 @@ namespace AstroDX.Runtime.Presentation
 				out _resultsDx, out _resultsCounts, out _resultsTiming, out _resultsRecord, out _resultsBest);
 			_loading    = BuildLoading(out _loadingLabel);
 			_themes     = BuildThemes(out _themeStatus);
+			_developer  = BuildDeveloperSettings();
 #if UNITY_ANDROID
 			_onlineCatalog = BuildBase("OnlineCatalogPanel");
 			_onlineCatalogPanel = new OnlineCatalogPanel(_onlineCatalog, _labels,
@@ -826,25 +850,9 @@ namespace AstroDX.Runtime.Presentation
 		{
 			var panel = BuildBase("SettingsPanel");
 			BuildTopNavTabs(panel, UiPanel.Settings);
-			var editor = Arcade.Panel(panel, "LayoutEditor", Arcade.Tint, new Vector2(UiTheme.DesignWidth, UiTheme.DesignHeight), Vector2.zero).rectTransform;
-			editor.GetComponent<Image>().raycastTarget = true;
-			var preview = Arcade.Display(editor, "Preview", "Ⅱ", 36, TextAnchor.MiddleCenter, new Vector2(240,72),
-				HudUi.PausePosition, Arcade.Ink);
-			editor.gameObject.AddComponent<PausePlacementSurface>().Marker = preview.rectTransform;
-			var guide = Label(editor, "Guide", UiText.ArcadeGuide, 32, TextAnchor.UpperCenter,
-				new Vector2(1440, 275), new Vector2(0, 215), Arcade.Ink);
-			guide.raycastTarget = false;
-			preview.raycastTarget = false;
-			preview.transform.SetAsLastSibling();
-			Arcade.Button(editor, "Done", "OK", new Vector2(200,65), new Vector2(320,-390),
-				() => editor.gameObject.SetActive(false), 30);
-			editor.gameObject.SetActive(false);
+			BuildPauseEditor(panel);
 			Button(panel, "EditPause", UiText.LayoutGuide, new Vector2(220,62), new Vector2(-170,367),
-				() => {
-					editor.SetAsLastSibling();
-					preview.transform.SetAsLastSibling(); // the marker must stay above the guide text and OK for touches
-					editor.gameObject.SetActive(true);
-				}, 28);
+				OpenPauseEditor, 28);
 			Button price = null;
 			string PriceText() => $"COINS / PLAY: {_coinCost}";
 			price = Arcade.Button(panel, "CoinCost", PriceText(), new Vector2(260,62), new Vector2(-145,-399), () => {
@@ -914,9 +922,230 @@ namespace AstroDX.Runtime.Presentation
 			Button(panel, "Recenter", UiText.Recenter, new Vector2(390f, 64f), new Vector2(523f, -399f), () => RecenterRequested?.Invoke(), 32);
 			Arcade.Paint(Button(panel, "Background", UiText.Background, new Vector2(390f, 64f), new Vector2(0f, -399f),
 				() => ThemesRequested?.Invoke(), 32), Arcade.Cyan, Arcade.Ink);
+			// Hidden page entry: the discreet "..." in the bottom-right corner opens the developer page.
+			Arcade.Paint(Arcade.Button(panel, "DeveloperPage", "...", new Vector2(56f, 40f),
+				new Vector2(752f, -430f), () => ShowPanel(UiPanel.DeveloperSettings), 20), Arcade.Lilac, Arcade.Muted);
 			return panel;
 		}
 
+		// ---------------------------------------------------------------- pause placement
+
+		/// <summary>
+		///     Pause placement page: the in-play HUD drawn as a smaller board so the pause button can be
+		///     tapped into place or dragged there, next to its preset cells, per-axis sliders, − / + nudges
+		///     and reset. Built once at startup; the board takes the saved position when the page opens.
+		/// </summary>
+		RectTransform BuildPauseEditor(RectTransform panel)
+		{
+			var editor = Arcade.Panel(panel, "LayoutEditor", Arcade.Tint,
+				new Vector2(UiTheme.DesignWidth, UiTheme.DesignHeight), Vector2.zero).rectTransform;
+			editor.GetComponent<Image>().raycastTarget = true;
+			_pauseEditor = editor;
+
+			Label(editor, "PauseTitle", UiText.PausePlacement, 46, TextAnchor.MiddleLeft,
+				new Vector2(760f, 56f), new Vector2(-390f, 400f), Arcade.Ink);
+			var hint = Label(editor, "PauseHint", UiText.PausePlacementHint, 26, TextAnchor.MiddleLeft,
+				new Vector2(1000f, 56f), new Vector2(-270f, 344f), Arcade.Muted, 18);
+			hint.raycastTarget = false;
+
+			// The board is the gameplay HUD at 0.6625 scale, so the marker's anchoredPosition is already the
+			// position the pause button uses: what is placed here is where it lands in play.
+			Arcade.Panel(editor, "BoardFrame", Arcade.Lilac, PauseBoardSize + new Vector2(16f, 16f),
+				PauseBoardPosition);
+			var board = Arcade.Panel(editor, "Board", Arcade.Paper, PauseBoardSize, PauseBoardPosition).rectTransform;
+			board.GetComponent<Image>().raycastTarget = true;
+
+			var content = UiBuilder.CreateRect(board, "HudContent");
+			content.sizeDelta  = new Vector2(UiTheme.DesignWidth, UiTheme.DesignHeight);
+			content.localScale = Vector3.one * PauseBoardScale;
+
+			var marker = Arcade.Panel(content, "Preview", Arcade.Ink, PausePlacement.ButtonSize,
+				PausePlacement.Current);
+			marker.raycastTarget = false;
+			var glyph = Arcade.Display(marker.transform, "Glyph", "Ⅱ", 36, TextAnchor.MiddleCenter,
+				PausePlacement.ButtonSize, Vector2.zero, Arcade.White);
+			glyph.raycastTarget = false;
+			_pauseMarker = marker.rectTransform;
+			_pauseMarker.SetAsLastSibling();
+
+			_pauseSurface = editor.gameObject.AddComponent<PausePlacementSurface>();
+			_pauseSurface.Marker = _pauseMarker;
+			_pauseSurface.Content = content;
+			_pauseSurface.PositionChanged = OnPausePositionChanged;
+
+			BuildPauseControls(editor);
+			OnPausePositionChanged(PausePlacement.Current);
+			editor.gameObject.SetActive(false);
+			return editor;
+		}
+
+		/// <summary>Preset cells, the two position sliders, reset and OK beside the pause board.</summary>
+		void BuildPauseControls(RectTransform editor)
+		{
+			Arcade.Panel(editor, "PauseControls", Arcade.Paper, PauseCardSize, PauseCardPosition);
+
+			var presets = Label(editor, "PausePresets", UiText.PausePresets, 26, TextAnchor.MiddleLeft,
+				new Vector2(200f, 34f), new Vector2(550f, 290f), Arcade.Muted);
+			presets.raycastTarget = false;
+
+			for (var i = 0; i < PausePlacement.Presets.Length; i++)
+			{
+				var index = i;
+				var cell = Arcade.Button(editor, "Preset" + i, string.Empty, new Vector2(100f, 68f),
+					PausePresetCellPosition(i), () => ApplyPausePreset(index), 20);
+				_pausePresetCells[i] = cell;
+				// The bar inside a cell is the pause button at that preset, so the grid reads as a board.
+				_pausePresetBars[i] = Arcade.Panel(cell.transform, "Bar", Arcade.Ink, new Vector2(34f, 11f),
+					PausePresetBarOffset(i));
+			}
+
+			Arcade.Panel(editor, "PauseDivider", Arcade.Lilac, new Vector2(320f, 3f), new Vector2(610f, 104f));
+
+			Arcade.Display(editor, "PauseXLabel", "X", 26, TextAnchor.MiddleLeft,
+				new Vector2(40f, 34f), new Vector2(460f, 72f), Arcade.Muted);
+			_pauseHorizontalValue = Arcade.Display(editor, "PauseXValue", "", 26, TextAnchor.MiddleRight,
+				new Vector2(170f, 34f), new Vector2(700f, 72f), Arcade.Blue, 18);
+			Arcade.Display(editor, "PauseYLabel", "Y", 26, TextAnchor.MiddleLeft,
+				new Vector2(40f, 34f), new Vector2(460f, -14f), Arcade.Muted);
+			_pauseVerticalValue = Arcade.Display(editor, "PauseYValue", "", 26, TextAnchor.MiddleRight,
+				new Vector2(170f, 34f), new Vector2(700f, -14f), Arcade.Blue, 18);
+
+			_pauseHorizontal = BuildPauseTrack(editor, "PauseXTrack", new Vector2(614f, 30f),
+				new Vector2(-PausePlacement.NudgeStep, 0f), new Vector2(PausePlacement.NudgeStep, 0f),
+				PausePlacement.HorizontalLimit);
+			_pauseVertical = BuildPauseTrack(editor, "PauseYTrack", new Vector2(614f, -52f),
+				new Vector2(0f, -PausePlacement.NudgeStep), new Vector2(0f, PausePlacement.NudgeStep),
+				PausePlacement.VerticalLimit);
+
+			Arcade.Paint(Button(editor, "PauseReset", UiText.PauseReset, new Vector2(300f, 58f),
+				new Vector2(610f, -118f), ResetPause, 30), Arcade.Lilac, Arcade.Ink);
+
+			Arcade.Paint(Arcade.Button(editor, "Done", "OK", new Vector2(280f, 64f),
+				new Vector2(610f, -360f), () => editor.gameObject.SetActive(false), 32), Arcade.Cyan, Arcade.Ink);
+
+			var guide = Label(editor, "Guide", UiText.ArcadeGuide, 24, TextAnchor.UpperLeft,
+				new Vector2(960f, 100f), new Vector2(-290f, -360f), Arcade.Muted, 16);
+			guide.raycastTarget = false;
+
+			_pauseHorizontal.ValueChanged = value =>
+				_pauseSurface.SetPosition(new Vector2(value, _pauseSurface.Position.y), commit: false);
+			_pauseVertical.ValueChanged = value =>
+				_pauseSurface.SetPosition(new Vector2(_pauseSurface.Position.x, value), commit: false);
+		}
+
+		/// <summary>A drag track with a − and a + nudge at its ends; the knob follows the value.</summary>
+		PausePlacementSlider BuildPauseTrack(RectTransform editor, string id, Vector2 position,
+			Vector2 minusStep, Vector2 plusStep, float limit)
+		{
+			Arcade.Paint(Arcade.Button(editor, id + "Minus", "−", new Vector2(60f, 44f),
+				position + new Vector2(-144f, 0f), () => NudgePause(-minusStep), 30), Arcade.Lilac, Arcade.Ink);
+			Arcade.Paint(Arcade.Button(editor, id + "Plus", "+", new Vector2(60f, 44f),
+				position + new Vector2(144f, 0f), () => NudgePause(plusStep), 30), Arcade.Cyan, Arcade.Ink);
+
+			Image track = Arcade.Panel(editor, id, Arcade.Lilac, new Vector2(220f, 22f), position);
+			track.raycastTarget = true;
+
+			Image fill = Arcade.Panel(track.rectTransform, "Fill", Arcade.Blue, new Vector2(2f, 14f), Vector2.zero);
+			var fillRect = fill.rectTransform;
+			fillRect.anchorMin = new Vector2(0f, 0.5f);
+			fillRect.anchorMax = new Vector2(0f, 0.5f);
+			fillRect.pivot = new Vector2(0f, 0.5f);
+			fillRect.anchoredPosition = Vector2.zero;
+
+			var knob = Arcade.Circle(track.rectTransform, "Knob", Arcade.Ink, 30f, Vector2.zero);
+
+			var slider = track.gameObject.AddComponent<PausePlacementSlider>();
+			slider.Knob = knob.rectTransform;
+			slider.Fill = fillRect;
+			slider.Min = -limit;
+			slider.Max = limit;
+			slider.Committed = PausePlacement.Commit;
+			return slider;
+		}
+
+		/// <summary>Jumps the preview to one of the preset cells and remembers it.</summary>
+		void ApplyPausePreset(int index)
+		{
+			_pauseSurface.SetPosition(PausePlacement.Presets[index]);
+		}
+
+		void NudgePause(Vector2 step) => _pauseSurface.Nudge(step);
+
+		void ResetPause() => _pauseSurface.ResetPosition();
+
+		/// <summary>Opens the page over the settings with the saved position instead of a stale preview.</summary>
+		void OpenPauseEditor()
+		{
+			_pauseSurface.Load();
+			_pauseEditor.SetAsLastSibling();
+			_pauseMarker.SetAsLastSibling(); // above the guide and the controls, for touches
+			_pauseEditor.gameObject.SetActive(true);
+		}
+
+		/// <summary>Moves the sliders, the X / Y readout and the lit preset cell to the marker's position.</summary>
+		void OnPausePositionChanged(Vector2 position)
+		{
+			if (_pauseHorizontal != null)
+				_pauseHorizontal.SetValue(position.x);
+			if (_pauseVertical != null)
+				_pauseVertical.SetValue(position.y);
+			if (_pauseHorizontalValue != null)
+				_pauseHorizontalValue.text = Mathf.RoundToInt(position.x).ToString("+0;-0;0");
+			if (_pauseVerticalValue != null)
+				_pauseVerticalValue.text = Mathf.RoundToInt(position.y).ToString("+0;-0;0");
+
+			for (var i = 0; i < _pausePresetCells.Length; i++)
+			{
+				bool selected = (PausePlacement.Presets[i] - position).sqrMagnitude < 1f;
+				Arcade.SetSelected(_pausePresetCells[i], selected);
+				if (_pausePresetBars[i] != null)
+					_pausePresetBars[i].color = selected ? Arcade.White : Arcade.Ink;
+			}
+		}
+
+		/// <summary>Preset cell centre: the 3 x 2 grid that mirrors <see cref="PausePlacement.Presets" />.</summary>
+		static Vector2 PausePresetCellPosition(int index) => new(
+			500f + index % 3 * 110f, index < 3 ? 232f : 156f);
+
+		/// <summary>Bar offset inside a preset cell: the HUD position normalised to the board's limits.</summary>
+		static Vector2 PausePresetBarOffset(int index) => new(
+			PausePlacement.Presets[index].x / PausePlacement.HorizontalLimit * 30f,
+			PausePlacement.Presets[index].y / PausePlacement.VerticalLimit * 22f);
+		/// <summary>
+		///     Hidden developer page reached from the discreet button in the settings page corner. It holds
+		///     the wide-window switch used to debug charts on a slow machine; nothing here changes the
+		///     shipped judgement, which stays the standard ladder.
+		/// </summary>
+		RectTransform BuildDeveloperSettings()
+		{
+			var panel = BuildBase("DeveloperPanel", UiText.DeveloperTools);
+			BuildTopNavTabs(panel, UiPanel.Settings);
+
+			var card = Arcade.Panel(panel, "DeveloperCard", Arcade.Tint, new Vector2(1100f, 420f), new Vector2(0f, 40f));
+			Label(panel, "WideWindowLabel", UiText.WideWindow, 34, TextAnchor.MiddleLeft,
+				new Vector2(420f, 50f), new Vector2(-300f, 150f), Arcade.Ink);
+			Arcade.Paint(Arcade.Button(panel, "WideWindowMinus", "−", new Vector2(84f, 52f),
+				new Vector2(120f, 150f), () => CycleWideWindow(-1), 34), Arcade.Lilac, Arcade.Ink);
+			_settingValues[UiText.WideWindow] = Arcade.Display(panel, "WideWindowValue", "", 30,
+				TextAnchor.MiddleCenter, new Vector2(190f, 52f), new Vector2(250f, 150f), Arcade.Blue, 18);
+			Arcade.Paint(Arcade.Button(panel, "WideWindowPlus", "+", new Vector2(84f, 52f),
+				new Vector2(380f, 150f), () => CycleWideWindow(1), 34), Arcade.Cyan, Arcade.Ink);
+
+			var hint = Label(panel, "WideWindowHint", UiText.WideWindowHint, 28, TextAnchor.UpperLeft,
+				new Vector2(940f, 150f), new Vector2(0f, -20f), Arcade.Muted, 18);
+			hint.raycastTarget = false;
+			card.raycastTarget = false;
+
+			Button(panel, "Back", UiText.Back, new Vector2(390f, 64f), new Vector2(0f, -399f),
+				() => SettingsRequested?.Invoke(), 32);
+			return panel;
+		}
+
+		void CycleWideWindow(int delta)
+		{
+			WideWindowCycle?.Invoke(delta);
+			RefreshSettingsValues();
+		}
 		void BuildSettingRowAt(RectTransform panel, UiText key, string id, float centerX, float y, Action minus, Action plus)
 		{
 			Arcade.Panel(panel, id + "Surface", Arcade.Paper, new Vector2(650f, 44f), new Vector2(centerX, y));
@@ -978,6 +1207,10 @@ namespace AstroDX.Runtime.Presentation
 			Value(UiText.TurnMode, _labels.Get(settings.SnapTurnEnabled ? UiText.SnapTurn : UiText.SmoothTurn));
 			Value(UiText.MenuSensitivity, settings.MenuSensitivity.ToString("F1") + "×  " +
 				settings.MenuSpinSeconds.ToString("F2") + " s");
+			Value(UiText.WideWindow, settings.WideWindow <= 0
+				? _labels.Get(UiText.WideWindowOff)
+				: "×" + settings.WideWindowScale.ToString("0") + "  " +
+				  settings.WideWindow + "/" + AstroDXSettings.WideWindowSteps);
 			Value(UiText.CabinetTheme, Cabinet2026Textures.GetColors((CabinetTheme2026)settings.CabinetTheme).DisplayName);
 			Value(UiText.MirrorRight, Toggle(settings.MirrorRightCabinet));
 			Value(UiText.Graphics, _labels.Get((GraphicsQualityPreset)settings.GraphicsQuality switch
@@ -1224,6 +1457,7 @@ namespace AstroDX.Runtime.Presentation
 			UiBuilder.SetActive(_results.gameObject,    panel == UiPanel.Results);
 			UiBuilder.SetActive(_loading.gameObject,    panel == UiPanel.Loading);
 			UiBuilder.SetActive(_themes.gameObject,     panel == UiPanel.Themes);
+			UiBuilder.SetActive(_developer.gameObject,  panel == UiPanel.DeveloperSettings);
 #if UNITY_ANDROID
 			UiBuilder.SetActive(_onlineCatalog.gameObject, panel == UiPanel.OnlineCatalog);
 #endif

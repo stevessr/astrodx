@@ -194,7 +194,12 @@ namespace AstroDX.Runtime
                 if (releaseDepth < pressDepth)
                     releaseDepth = pressDepth;
                 float backDisarmDepth = Mathf.Max(releaseDepth, 0.080f);
-                float contactRadius = _context.ContactRadius / planeScale;
+                // Wide-window mode widens the physical target as well, so a fingertip that lands
+                // near a sensor still counts while a developer debugs on a slow machine.
+                float radiusScale = _context.ContactRadiusScale;
+                if (radiusScale < 1f)
+                    radiusScale = 1f;
+                float contactRadius = _context.ContactRadius * radiusScale / planeScale;
                 if (contactRadius < 0f)
                     contactRadius = 0f;
 
