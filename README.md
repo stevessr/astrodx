@@ -160,6 +160,10 @@ and debug songs. The virtual playfield works without the optional imported cabin
   appears inside the panel (or a controller that wakes up on it) can never phantom-click.
 - The menu and HUD share the panel plane a few centimetres in front of the board, so gameplay slides
   and menu touches use one consistent geometry; the HUD (score, pause) floats above the cabinet.
+- The pause button lives where the player puts it: **Settings ▸ EDIT Ⅱ** opens a placement page with the
+  in-play HUD drawn as a smaller board. Tap the board to drop the Ⅱ marker, drag it to fine-tune, or use
+  the preset cells, the X / Y sliders and their − / + nudges; **Reset** restores the shipped bottom-right
+  corner. **OK** closes the page, and the HUD opens with that position next time.
 - Existing saved scenes automatically gain the controller touch source at startup. No XR provider,
   package, controller prefab or gameplay fingertip gate is changed.
 
