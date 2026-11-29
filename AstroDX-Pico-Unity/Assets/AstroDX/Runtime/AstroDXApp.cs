@@ -1381,76 +1381,76 @@ namespace AstroDX.Runtime
 		// Downloads a shop chart straight from that shop and imports it without the browser.
 		void RequestCommunitySong(OnlineCatalog.Entry entry)
 		{
-		    if (entry == null || entry.Key == null) return;
-		    if (_downloadingCommunity == entry.Key) return;
-		    foreach (var queued in _pendingCommunity)
-		        if (queued.Key == entry.Key) return;
-		    if (_pendingCommunity.Count >= 8)
-		    {
-		        SetOnlineCatalogStatus(Text(UiText.CatalogQueueFull));
-		        return;
-		    }
-		    _pendingCommunity.Enqueue(entry);
-		    SetOnlineCatalogStatus(Text(UiText.CatalogWaiting));
-		    Debug.Log("[AstroDX] PICO community download requested: " + entry.Key);
-		    StartNextCommunityDownload();
+			if (entry == null || entry.Key == null) return;
+			if (_downloadingCommunity == entry.Key) return;
+			foreach (var queued in _pendingCommunity)
+				if (queued.Key == entry.Key) return;
+			if (_pendingCommunity.Count >= 8)
+			{
+				SetOnlineCatalogStatus(Text(UiText.CatalogQueueFull));
+				return;
+			}
+			_pendingCommunity.Enqueue(entry);
+			SetOnlineCatalogStatus(Text(UiText.CatalogWaiting));
+			Debug.Log("[AstroDX] PICO community download requested: " + entry.Key);
+			StartNextCommunityDownload();
 		}
 
 		void StartNextCommunityDownload()
 		{
-		    if (_phase.Current != AppPhase.Library || _contentBusy || _pendingCommunity.Count == 0) return;
+			if (_phase.Current != AppPhase.Library || _contentBusy || _pendingCommunity.Count == 0) return;
 
-		    var entry = _pendingCommunity.Dequeue();
-		    _downloadingCommunity = entry.Key;
-		    _contentBusy = true;
-		    SetOnlineCatalogStatus(Text(UiText.CatalogDownloading));
-		    StartBackground(() =>
-		    {
-		        try
-		        {
-		            CommunityChartDownload.Queue(Path.Combine(_contentRoot, "Inbox", "Online"), entry,
-		                (stage, received, total) => Post(() => ReportOnlineProgress(stage, received, total)));
-		            var report = _content.ImportOnlineInbox();
-		            var index = _content.Scan();
-		            index.Skins = SkinLoader.WithBuiltInPresets(index.Skins);
-		            var installed = ContentStorage.InstalledOnlineSongs(index);
-		            var community = ContentStorage.InstalledCommunitySongs(index);
-		            Post(() =>
-		            {
-		                _downloadingCommunity = null;
-		                _contentBusy = false;
-		                _index = index;
-		                foreach (var diagnostic in report.Diagnostics)
-		                    Debug.LogWarning("[AstroDX] " + diagnostic);
-		                _menu.SetInstalledOnlineSongs(installed);
-		                _menu.SetInstalledCommunitySongs(community);
-		                SetOnlineCatalogStatus(Text(report.Installed.Length > 0
-		                    ? UiText.CatalogDownloaded : UiText.CatalogImportFailed));
-		                RefreshLibraryText();
-		                if (report.Installed.Length > 0)
-		                {
-		                    string directory = Path.Combine(_contentRoot, report.Installed[report.Installed.Length - 1]);
-		                    int selected = Array.FindIndex(index.Songs, song => song.Directory == directory);
-		                    if (selected >= 0)
-		                    {
-		                        _menu.SelectSong(selected);
-		                        Debug.Log("[AstroDX] Community import ready: " + index.Songs[selected].Title);
-		                    }
-		                }
-		                StartNextCommunityDownload();
-		            });
-		        }
-		        catch (Exception error)
-		        {
-		            Post(() =>
-		            {
-		                _downloadingCommunity = null;
-		                _contentBusy = false;
-		                SetOnlineCatalogStatus(Text(UiText.OnlineImportError, error.Message));
-		                StartNextCommunityDownload();
-		            });
-		        }
-		    });
+			var entry = _pendingCommunity.Dequeue();
+			_downloadingCommunity = entry.Key;
+			_contentBusy = true;
+			SetOnlineCatalogStatus(Text(UiText.CatalogDownloading));
+			StartBackground(() =>
+			{
+				try
+				{
+					CommunityChartDownload.Queue(Path.Combine(_contentRoot, "Inbox", "Online"), entry,
+						(stage, received, total) => Post(() => ReportOnlineProgress(stage, received, total)));
+					var report = _content.ImportOnlineInbox();
+					var index = _content.Scan();
+					index.Skins = SkinLoader.WithBuiltInPresets(index.Skins);
+					var installed = ContentStorage.InstalledOnlineSongs(index);
+					var community = ContentStorage.InstalledCommunitySongs(index);
+					Post(() =>
+					{
+						_downloadingCommunity = null;
+						_contentBusy = false;
+						_index = index;
+						foreach (var diagnostic in report.Diagnostics)
+							Debug.LogWarning("[AstroDX] " + diagnostic);
+						_menu.SetInstalledOnlineSongs(installed);
+						_menu.SetInstalledCommunitySongs(community);
+						SetOnlineCatalogStatus(Text(report.Installed.Length > 0
+							? UiText.CatalogDownloaded : UiText.CatalogImportFailed));
+						RefreshLibraryText();
+						if (report.Installed.Length > 0)
+						{
+							string directory = Path.Combine(_contentRoot, report.Installed[report.Installed.Length - 1]);
+							int selected = Array.FindIndex(index.Songs, song => song.Directory == directory);
+							if (selected >= 0)
+							{
+								_menu.SelectSong(selected);
+								Debug.Log("[AstroDX] Community import ready: " + index.Songs[selected].Title);
+							}
+						}
+						StartNextCommunityDownload();
+					});
+				}
+				catch (Exception error)
+				{
+					Post(() =>
+					{
+						_downloadingCommunity = null;
+						_contentBusy = false;
+						SetOnlineCatalogStatus(Text(UiText.OnlineImportError, error.Message));
+						StartNextCommunityDownload();
+					});
+				}
+			});
 		}
 		void EnqueueOnlineSong(Guid id)
 		{

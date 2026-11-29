@@ -52,6 +52,7 @@ namespace AstroDX.Runtime.Content
 		sealed class TaloSong
 		{
 			public string title, type, _chartFile;
+			public bool _isOrphan;
 			public TaloInfo basic_info;
 		}
 		[Serializable]
@@ -356,7 +357,8 @@ namespace AstroDX.Runtime.Content
 			var seen = new HashSet<string>(StringComparer.Ordinal);
 			foreach (var song in feed?.songs ?? Array.Empty<TaloSong>())
 			{
-				if (song == null || string.IsNullOrWhiteSpace(song.title)) continue;
+				// Orphan entries are index rows without a chart file on the repo; they 404.
+				if (song == null || song._isOrphan || string.IsNullOrWhiteSpace(song.title)) continue;
 				string file = string.IsNullOrWhiteSpace(song._chartFile) ? song.title.Trim() : song._chartFile;
 				if (!seen.Add(file)) continue;
 				string artist = (song.type + " " + song.basic_info?.artist).Trim();

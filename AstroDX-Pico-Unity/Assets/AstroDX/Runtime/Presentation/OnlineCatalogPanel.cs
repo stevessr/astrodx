@@ -292,8 +292,9 @@ namespace AstroDX.Runtime.Presentation
 			if (_source != 0)
 				_status.text = _sourceLoading ? _labels.Get(UiText.SourceLoading) :
 					_sourceFailed ? _labels.Get(UiText.SourceFailed) : string.Empty;
-			bool determinate = _source == 0 && _busy && (_stage == 0 || _stage == 1) && _total > 0;
-			if (_source == 0 && _busy && _stage >= 0)
+			bool progressVisible = _source != 3 && _busy && _stage >= 0;
+			bool determinate = progressVisible && (_stage == 0 || _stage == 1) && _total > 0;
+			if (progressVisible)
 			{
 				string phase = _labels.Get(_stage == 0 ? UiText.ChartTransfer :
 					_stage == 1 ? UiText.AudioTransfer : UiText.CheckingChart);
@@ -304,8 +305,12 @@ namespace AstroDX.Runtime.Presentation
 			UiBuilder.SetActive(_statusRail, _status.text.Length > 0);
 			UiBuilder.SetActive(_progressTrack.gameObject, determinate);
 			_progressFill.fillAmount = determinate ? (float)_received / _total : 0f;
-			UiBuilder.SetButtonLabel(_download, _labels.Get(_source != 0 ? UiText.OpenChartPage : IsInstalled(SelectedEntry) ?
-				UiText.CatalogDownloaded : _busy ? UiText.ImportInProgress : UiText.DownloadImport));
+			UiBuilder.SetButtonLabel(_download, _labels.Get(
+				SelectedEntry != null && SelectedEntry.Plan != OnlineCatalog.DownloadPlan.None
+					? IsInstalled(SelectedEntry) ? UiText.CatalogDownloaded :
+						_busy ? UiText.ImportInProgress : UiText.DownloadImport
+					: _source != 0 ? UiText.OpenChartPage : IsInstalled(SelectedEntry) ?
+						UiText.CatalogDownloaded : _busy ? UiText.ImportInProgress : UiText.DownloadImport));
 		}
 
 
