@@ -648,7 +648,14 @@ namespace AstroDX.Runtime.Presentation
 				SpriteMeshType.FullRect);
 
 			_coverRenderer.sprite = _coverSprite;
-			_coverRenderer.transform.localScale = new Vector3(CoverSize, CoverSize, 1f);
+			// Fit the art inside the square slot instead of stretching it to fill: shop covers are not
+			// all square (PV stills and wide jackets are common), and a stretched jacket reads as a
+			// rendering bug. The tall side keeps CoverSize and the other follows the source aspect,
+			// so the art looks like the original does.
+			float aspect = h > 0 ? (float)w / h : 1f;
+			float fittedHeight = aspect >= 1f ? CoverSize / aspect : CoverSize;
+			float fittedWidth = aspect >= 1f ? CoverSize : CoverSize * aspect;
+			_coverRenderer.transform.localScale = new Vector3(fittedWidth, fittedHeight, 1f);
 			_coverRoot.SetActive(true);
 		}
 

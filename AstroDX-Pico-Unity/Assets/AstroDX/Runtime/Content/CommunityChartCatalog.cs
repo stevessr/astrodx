@@ -38,6 +38,9 @@ namespace AstroDX.Runtime.Content
 		internal const string Talo = "https://adx.talobot.top/";
 
 		const string WmcFeedUrl = "https://download.wmc.pub/cdn/v1/data/songs";
+		// The download endpoint is mounted at the host root, not under the localized page prefix
+		// that builds the browsing URLs (/en/...): asking /en/api/download/... answers 404.
+		const string WmcApi = "https://download.wmc.pub/";
 		const int Limit = 32 * 1024 * 1024;
 		const int TotalTimeoutMilliseconds = 45000;
 		const int SocketTimeoutMilliseconds = 12000;
@@ -403,7 +406,7 @@ namespace AstroDX.Runtime.Content
 				string folder = Uri.EscapeDataString(First(entry.versionFolder) ?? "");
 				string name = Uri.EscapeDataString(First(entry.folderName) ?? "");
 				string download = folder.Length > 0 && name.Length > 0
-					? Wmc + "api/download/" + folder + "/" + name + "/adx"
+					? WmcApi + "api/download/" + folder + "/" + name + "/adx"
 					: null;
 				songs.Add(download == null
 					? new OnlineCatalog.Entry(title, First(entry.artist) ?? "", Wmc + "song/" + entry.shortid)

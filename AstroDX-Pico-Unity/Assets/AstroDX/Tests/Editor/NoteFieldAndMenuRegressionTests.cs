@@ -524,7 +524,7 @@ namespace AstroDX.Tests
 				"charts absent from specs.json stay browser-only");
 			Assert.That(wmc[0].Plan, Is.EqualTo(AstroDX.Runtime.Content.OnlineCatalog.DownloadPlan.ShopArchive));
 			Assert.That(wmc[0].DownloadUrl, Is.EqualTo(
-				"https://download.wmc.pub/en/api/download/BUDDiES/1000%20%5BDX%5D/adx"));
+				"https://download.wmc.pub/api/download/BUDDiES/1000%20%5BDX%5D/adx"));
 		}
 #endif
 
@@ -727,6 +727,27 @@ namespace AstroDX.Tests
 
 				visual.ClearCoverArt();
 				Assert.That(cover.gameObject.activeSelf, Is.False);
+			}
+			finally
+			{
+				UnityEngine.Object.DestroyImmediate(tex);
+			}
+		}
+
+		[Test]
+		public void BoardVisualFitsWideCoverArtWithoutStretchingIt()
+		{
+			var materials = new VisualMaterialCache();
+			var visual = new BoardVisual(board, materials);
+
+			var tex = new Texture2D(128, 64, TextureFormat.RGBA32, false);
+			try
+			{
+				visual.SetCoverArt(tex);
+				var art = visual.Root.Find("BottomCoverArt/Art").GetComponent<SpriteRenderer>();
+				Vector3 scale = art.transform.localScale;
+				// A 2:1 jacket keeps its proportion: the wide side stays square-sized, the tall side halves.
+				Assert.That(scale.x / scale.y, Is.EqualTo(2f).Within(0.01f));
 			}
 			finally
 			{
