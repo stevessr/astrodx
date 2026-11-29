@@ -139,7 +139,6 @@ namespace AstroDX.Runtime
 			// Transparent clear enables hardware passthrough (MR) on PICO when VST is active.
 			sceneCamera.clearFlags = CameraClearFlags.SolidColor;
 			sceneCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
-			AstroDX.Pico.PassthroughController.SetPassthrough(_settings.PassthroughEnabled);
 
 			_headTracker = sceneCamera.GetComponentInParent<HeadPoseTracker>();
 
@@ -244,7 +243,22 @@ namespace AstroDX.Runtime
 			PlaceAgainstBoard();
 			_hud.SetVisible(false);
 
-			if (!string.IsNullOrEmpty(_settings.BackgroundImage))
+			if (!string.IsNullOrEmpty(_settings.BuiltInTheme))
+			{
+				_background.ShowBuiltIn(BuiltInThemes.Find(_settings.BuiltInTheme));
+			}
+			else if (!string.IsNullOrEmpty(_settings.SceneThemePackage))
+			{
+				// The theme may have been uninstalled since; only a successful render keeps it.
+				string apk = PicoThemeService.ApkPath(_settings.SceneThemePackage);
+				ScenePanorama panorama = string.IsNullOrEmpty(apk)
+					? null
+					: SceneAssetExtractor.ExtractBest(apk, _settings.SceneThemePackage);
+				if (panorama == null || (_background != null && !_background.ShowPanorama(panorama.Png)))
+					_settings.SceneThemePackage = string.Empty;
+			}
+
+			if (!_background.Visible && !string.IsNullOrEmpty(_settings.BackgroundImage))
 				_background.Show(_settings.BackgroundImage);
 
 			_phase.Set(AppPhase.Library);
@@ -881,29 +895,68 @@ namespace AstroDX.Runtime
 
 		void OnThemeSelected(int index)
 		{
-			if (!PicoThemeService.Available)
-				return;
-
 			BackgroundOption option = index >= 0 && index < _themes.Length ? _themes[index] : null;
 			if (option == null)
 				return;
 
 			bool applied;
-			if (option.Kind == BackgroundKind.Image)
+			if (option.Kind == BackgroundKind.BuiltIn)
 			{
+				// App-rendered: covers the room itself, so the OS passthrough/scene decision is irrelevant.
+				_background?.Hide();
+				_settings.BackgroundImage = string.Empty;
+				_settings.BuiltInTheme = option.BuiltInId;
+				applied = _background != null && _background.ShowBuiltIn(BuiltInThemes.Find(option.BuiltInId));
+				if (!applied)
+					_settings.BuiltInTheme = string.Empty;
+			}
+			else if (option.Kind == BackgroundKind.Image)
+			{
+				_background?.Hide();
+				_settings.BuiltInTheme = string.Empty;
 				applied = _background != null && _background.Show(option.Path);
 				_settings.BackgroundImage = applied ? option.Path : string.Empty;
+			}
+			else if (option.Kind == BackgroundKind.PicoScene)
+			{
+				// Preferred: reuse the scene package's own panorama and render it here — no
+				// secure-settings grant, no passthrough fight, works on any OS update.
+				_settings.BackgroundImage = string.Empty;
+				_settings.BuiltInTheme = string.Empty;
+				_settings.SceneThemePackage = string.Empty;
+				string apk = PicoThemeService.ApkPath(option.Package);
+				ScenePanorama panorama = string.IsNullOrEmpty(apk) ? null : SceneAssetExtractor.ExtractBest(apk, option.Package);
+				if (panorama != null && _background != null && _background.ShowPanorama(panorama.Png))
+				{
+					applied = true;
+					_settings.SceneThemePackage = option.Package;
+				}
+				else
+				{
+					// Fallback: the settings-based room switch needs the permission grant.
+					_background?.Hide();
+					applied = PicoThemeService.Apply(option.Package, option.Tag);
+				}
 			}
 			else
 			{
 				_background?.Hide();
 				_settings.BackgroundImage = string.Empty;
-				applied = option.Kind == BackgroundKind.Default
-					? PicoThemeService.Apply(null, null)
-					: PicoThemeService.Apply(option.Package, option.Tag);
+				_settings.BuiltInTheme = string.Empty;
+				applied = PicoThemeService.Available && PicoThemeService.Apply(null, null);
 			}
 
-			_settings.Save();
+			// A settings-switched PICO scene shows through only when the camera passthrough layer is
+			// gone; the "passthrough room" default needs it back. Domes (built-in, image, or a reused
+			// scene panorama) cover the room with their own pixels, so they never touch the decision.
+			bool sceneSwitched = applied && option.Kind == BackgroundKind.PicoScene
+				&& string.IsNullOrEmpty(_settings.SceneThemePackage);
+			if (applied && (sceneSwitched || option.Kind == BackgroundKind.Default) && PicoThemeService.Available)
+			{
+				_settings.PassthroughEnabled = option.Kind != BackgroundKind.PicoScene;
+				ApplyGraphicsQuality();
+			}
+			SettingsChanged();
 			RefreshThemes(applied ? option : null);
 		}
 
@@ -914,6 +967,10 @@ namespace AstroDX.Runtime
 			{
 				BackgroundOption.Default(Text(UiText.BackgroundDefault))
 			};
+
+			// Built-in rendered themes: always available, no OS permission, no passthrough dependency.
+			foreach (var option in BuiltInThemes.Options())
+				options.Add(option);
 
 			if (PicoThemeService.Available)
 			{
@@ -947,7 +1004,9 @@ namespace AstroDX.Runtime
 			else if (!PicoThemeService.CanApply)
 				status = Text(UiText.BackgroundBlocked, PicoThemeService.GrantCommand);
 			else if (applied != null)
-				status = Text(UiText.BackgroundApplied, applied.Label);
+				status = Text(UiText.BackgroundApplied, applied.Label)
+					+ (applied.Kind == BackgroundKind.PicoScene && string.IsNullOrEmpty(_settings.SceneThemePackage)
+						? "\n" + Text(UiText.BackgroundPassthroughOff) : string.Empty);
 			else
 				status = Text(UiText.BackgroundHint);
 

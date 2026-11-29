@@ -154,6 +154,32 @@ namespace AstroDX.Runtime.Content
 			return Apply(theme.Package, theme.Tag);
 		}
 
+		/// <summary>
+		///     Resolves an installed scene package's APK path (world-readable public source dir), so the
+		///     panorama inside can be rendered by the app itself without touching secure settings.
+		/// </summary>
+		public static string ApkPath(string package)
+		{
+#if UNITY_ANDROID && !UNITY_EDITOR
+			if (string.IsNullOrEmpty(package))
+				return string.Empty;
+			try
+			{
+				using var activity = CurrentActivity();
+				using var manager = activity.Call<AndroidJavaObject>("getPackageManager");
+				using var info = manager.Call<AndroidJavaObject>("getApplicationInfo", package, 0);
+				return info.Get<string>("publicSourceDir") ?? string.Empty;
+			}
+			catch (Exception error)
+			{
+				Debug.LogWarning("[AstroDX] Scene APK lookup failed for " + package + ": " + error.Message);
+				return string.Empty;
+			}
+#else
+			return string.Empty;
+#endif
+		}
+
 		/// <summary>Switches the PICO environment, or restores the default room when tag is empty.</summary>
 		public static bool Apply(string package, string tag)
 		{

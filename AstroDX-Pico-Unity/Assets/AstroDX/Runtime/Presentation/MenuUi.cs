@@ -1018,6 +1018,7 @@ namespace AstroDX.Runtime.Presentation
 				{
 					BackgroundKind.PicoScene => option.IsSystem ? "   ·  PICO" : "   ·  " + _labels.Get(UiText.BackgroundCustom),
 					BackgroundKind.Image => "   ·  " + _labels.Get(UiText.BackgroundImage),
+					BackgroundKind.BuiltIn => "   ·  " + _labels.Get(UiText.BackgroundBuiltIn),
 					_ => string.Empty
 				};
 				UiBuilder.SetButtonLabel(_themeRows[i], option.Label + suffix);

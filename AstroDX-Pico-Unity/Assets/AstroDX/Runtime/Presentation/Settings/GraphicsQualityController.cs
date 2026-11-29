@@ -12,6 +12,9 @@ namespace AstroDX.Runtime.Presentation
 	public static class XrGraphicsHook
 	{
 		public static Action<int> ApplyFoveationLevel;
+
+		/// <summary>Enables or disables camera passthrough as the XR display background.</summary>
+		public static Action<bool> SetPassthrough;
 	}
 
 	/// <summary>
@@ -36,6 +39,7 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			XrGraphicsHook.ApplyFoveationLevel?.Invoke(settings.FoveationLevel);
+			XrGraphicsHook.SetPassthrough?.Invoke(settings.PassthroughEnabled);
 			cabinet?.SetLowPowerMode(settings.GraphicsQuality == (int)GraphicsQualityPreset.Low);
 		}
 

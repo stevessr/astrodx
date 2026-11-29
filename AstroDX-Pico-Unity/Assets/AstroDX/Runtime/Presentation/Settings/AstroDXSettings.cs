@@ -41,6 +41,9 @@ namespace AstroDX.Runtime.Presentation
 		const string KeyCabinetTheme   = "astrodx.cabinetTheme";
 		const string KeyMenuSensitivity = "astrodx.menuSensitivity";
 		const string KeyBackgroundImage = "astrodx.backgroundImage";
+		const string KeyBuiltInTheme = "astrodx.builtinTheme";
+		const string KeySceneThemePackage = "astrodx.sceneThemePackage";
+		const string KeyPassthrough = "astrodx.passthrough";
 		const string KeyGraphicsQuality = "astrodx.graphicsQuality";
 		const string KeyRenderScale    = "astrodx.renderScale";
 		const string KeyMsaaLevel      = "astrodx.msaaLevel";
@@ -131,6 +134,18 @@ namespace AstroDX.Runtime.Presentation
 
 		/// <summary>Absolute path of the selected 360° background image; empty keeps passthrough.</summary>
 		public string BackgroundImage = string.Empty;
+
+		/// <summary>Id of the selected built-in rendered theme; empty means none.</summary>
+		public string BuiltInTheme = string.Empty;
+
+		/// <summary>Package of the scene theme whose panorama the app renders itself; empty means none.</summary>
+		public string SceneThemePackage = string.Empty;
+
+		/// <summary>
+		///     Whether the camera room (video passthrough) is the requested display background. A PICO
+		///     scene theme needs it off so the compositor shows that scene behind the cabinet.
+		/// </summary>
+		public bool PassthroughEnabled = true;
 
 		/// <summary>Graphics preset index: 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom.</summary>
 		public int GraphicsQuality = (int)GraphicsQualityPreset.High;
@@ -235,6 +250,9 @@ namespace AstroDX.Runtime.Presentation
 			CabinetTheme          = Mathf.Clamp(PlayerPrefs.GetInt(KeyCabinetTheme, 0), 0, 2);
 			MenuSensitivity       = Mathf.Clamp(PlayerPrefs.GetFloat(KeyMenuSensitivity, 1f), 0.4f, 2.5f);
 			BackgroundImage       = PlayerPrefs.GetString(KeyBackgroundImage, string.Empty);
+			BuiltInTheme          = PlayerPrefs.GetString(KeyBuiltInTheme, string.Empty);
+			SceneThemePackage     = PlayerPrefs.GetString(KeySceneThemePackage, string.Empty);
+			PassthroughEnabled    = PlayerPrefs.GetInt(KeyPassthrough, 1) != 0;
 			GraphicsQuality       = Mathf.Clamp(PlayerPrefs.GetInt(KeyGraphicsQuality, (int)GraphicsQualityPreset.High), 0, (int)GraphicsQualityPreset.Custom);
 			RenderScale           = Mathf.Clamp(PlayerPrefs.GetFloat(KeyRenderScale, 1.00f), 0.75f, 1.25f);
 			MsaaLevel             = NormalizeMsaa(PlayerPrefs.GetInt(KeyMsaaLevel, 4));
@@ -268,6 +286,9 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetInt(KeyCabinetTheme, CabinetTheme);
 			PlayerPrefs.SetFloat(KeyMenuSensitivity, MenuSensitivity);
 			PlayerPrefs.SetString(KeyBackgroundImage, BackgroundImage ?? string.Empty);
+			PlayerPrefs.SetString(KeyBuiltInTheme, BuiltInTheme ?? string.Empty);
+			PlayerPrefs.SetString(KeySceneThemePackage, SceneThemePackage ?? string.Empty);
+			PlayerPrefs.SetInt(KeyPassthrough, PassthroughEnabled ? 1 : 0);
 			PlayerPrefs.SetInt(KeyGraphicsQuality, GraphicsQuality);
 			PlayerPrefs.SetFloat(KeyRenderScale, RenderScale);
 			PlayerPrefs.SetInt(KeyMsaaLevel, MsaaLevel);

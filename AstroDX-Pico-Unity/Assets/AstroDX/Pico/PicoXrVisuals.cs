@@ -169,7 +169,8 @@ namespace AstroDX.Pico
 
 #if !PICO_OPENXR_SDK
             XrGraphicsHook.ApplyFoveationLevel = FoveationHook;
-            EnablePassthrough(cam);
+            PassthroughController.Apply();
+            KeepTransparentEyeBuffer(cam);
             ActiveInputDevice reported = PXR_HandTracking.GetActiveInputDevice();
             ActiveInputDevice device = reported == ActiveInputDevice.HeadActive
                 ? ResolveEffectiveInputDevice(reported, IsAnyHandActive(), IsAnyControllerTracked())
@@ -179,7 +180,7 @@ namespace AstroDX.Pico
             ApplyVisibility(device);
             UpdateActiveVisualState();
             Debug.Log("[AstroDX] PicoXrVisuals: initialized. activeInputDevice=" + device +
-                      " (reported=" + reported + ") passthrough=on");
+                      " (reported=" + reported + ") passthrough=" + PassthroughController.Enabled);
 #endif
         }
 
@@ -187,22 +188,20 @@ namespace AstroDX.Pico
         private void OnApplicationPause(bool pause)
         {
             if (!pause && IsDeviceRuntime())
-            {
-                PXR_Manager.EnableVideoSeeThrough = true;
-                PXR_Plugin.Boundary.UPxr_SetSeeThroughBackground(true);
-            }
+                PassthroughController.Apply();
         }
 
-        private static void EnablePassthrough(Camera cam)
+        /// <summary>
+        ///     Keeps the eye buffer transparent so either background works: the camera room when
+        ///     passthrough is on, the PICO scene composited underneath when a theme is selected.
+        /// </summary>
+        private static void KeepTransparentEyeBuffer(Camera cam)
         {
             if (cam != null)
             {
                 cam.clearFlags = CameraClearFlags.SolidColor;
                 cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
             }
-
-            PXR_Manager.EnableVideoSeeThrough = true;
-            PXR_Plugin.Boundary.UPxr_SetSeeThroughBackground(true);
         }
 #endif
 

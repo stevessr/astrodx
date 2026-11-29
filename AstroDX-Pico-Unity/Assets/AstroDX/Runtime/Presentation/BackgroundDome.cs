@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using AstroDX.Runtime.Content;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -68,6 +69,136 @@ namespace AstroDX.Runtime.Presentation
 			return true;
 		}
 
+		/// <summary>Renders a panorama from raw PNG/JPG bytes (e.g. extracted from a scene package).</summary>
+		public bool ShowPanorama(byte[] imageBytes)
+		{
+			if (imageBytes == null || imageBytes.Length == 0)
+			{
+				Hide();
+				return false;
+			}
+
+			Texture2D texture = DecodeBytes(imageBytes);
+			if (texture == null)
+			{
+				Hide();
+				return false;
+			}
+
+			ReleaseTexture();
+			_texture = texture;
+			_material.SetTexture(ShaderProperty.MainTex, texture);
+			_material.SetColor(ShaderProperty.Color, Color.white);
+			_root.SetActive(true);
+			return true;
+		}
+
+		/// <summary>
+		///     Renders a built-in theme: an equirectangular gradient panorama (sky → horizon → ground)
+		///     with optional stars, painted once into a modest texture. No files, no permissions.
+		/// </summary>
+		public bool ShowBuiltIn(BuiltInTheme theme)
+		{
+			if (theme == null)
+			{
+				Hide();
+				return false;
+			}
+
+			ReleaseTexture();
+			_texture = Render(theme);
+			if (_texture == null)
+			{
+				Hide();
+				return false;
+			}
+
+			_material.SetTexture(ShaderProperty.MainTex, _texture);
+			_material.SetColor(ShaderProperty.Color, Color.white);
+			_root.SetActive(true);
+			return true;
+		}
+
+		/// <summary>Paints the panorama for a built-in theme; deterministic, no per-frame cost.</summary>
+		static Texture2D Render(BuiltInTheme theme)
+		{
+			const int width = 1024;
+			const int height = 512;
+
+			try
+			{
+				var texture = new Texture2D(width, height, TextureFormat.RGBA32, false, true)
+				{
+					name = "AstroDX.BuiltIn." + theme.Id,
+					wrapMode = TextureWrapMode.Clamp,
+					filterMode = FilterMode.Bilinear
+				};
+
+				var sky = theme.Sky.ToColor();
+				var horizon = theme.Horizon.ToColor();
+				var ground = theme.Ground.ToColor();
+				var pixels = new Color32[width * height];
+				int horizonY = (int)(height * 0.52f);
+				int groundY = (int)(height * 0.62f);
+
+				for (int y = 0; y < height; y++)
+				{
+					Color32 row;
+					if (y < horizonY)
+					{
+						float t = Mathf.SmoothStep(0f, 1f, y / (float)horizonY);
+						row = Color32.Lerp(sky, horizon, t);
+					}
+					else if (y < groundY)
+					{
+						float t = Mathf.SmoothStep(0f, 1f, (y - horizonY) / (float)(groundY - horizonY));
+						row = Color32.Lerp(horizon, ground, t);
+					}
+					else
+					{
+						float t = Mathf.Clamp01((y - groundY) / (float)(height - groundY));
+						row = Color32.Lerp(ground, new Color32(0, 0, 0, 255), t * 0.6f);
+					}
+
+					int rowStart = y * width;
+					for (int x = 0; x < width; x++)
+						pixels[rowStart + x] = row;
+				}
+
+				// Stars only in the sky band, hashed per cell so the pattern is stable per theme.
+				if (theme.Stars > 0)
+				{
+					var rng = new System.Random(HashSeed(theme.Id));
+					for (int i = 0; i < theme.Stars; i++)
+					{
+						int x = rng.Next(width);
+						int y = rng.Next(Mathf.Max(1, horizonY));
+						byte brightness = (byte)Mathf.Clamp(160f + 95f * theme.StarBrightness, 0f, 255f);
+						pixels[y * width + x] = new Color32(brightness, brightness, brightness, 255);
+					}
+				}
+
+				texture.SetPixels32(pixels);
+				texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+				return texture;
+			}
+			catch (Exception)
+			{
+				return null;
+			}
+		}
+
+		static int HashSeed(string id)
+		{
+			unchecked
+			{
+				int hash = 17;
+				foreach (char c in id)
+					hash = hash * 31 + c;
+				return hash;
+			}
+		}
+
 		public void Hide()
 		{
 			_root.SetActive(false);
@@ -86,7 +217,18 @@ namespace AstroDX.Runtime.Presentation
 		{
 			try
 			{
-				byte[] bytes = File.ReadAllBytes(path);
+				return DecodeBytes(File.ReadAllBytes(path));
+			}
+			catch (Exception)
+			{
+				return null;
+			}
+		}
+
+		static Texture2D DecodeBytes(byte[] bytes)
+		{
+			try
+			{
 				var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
 				if (!ImageConversion.LoadImage(texture, bytes, markNonReadable: true))
 				{
@@ -94,7 +236,7 @@ namespace AstroDX.Runtime.Presentation
 					return null;
 				}
 
-				texture.name = Path.GetFileName(path);
+				texture.name = "AstroDX.Panorama";
 				texture.wrapMode = TextureWrapMode.Repeat;
 				texture.filterMode = FilterMode.Bilinear;
 				return texture;
