@@ -4,18 +4,23 @@ using UnityEngine.XR;
 namespace AstroDX.Runtime.Presentation
 {
 	/// <summary>
-	///     Lets the player grab and reposition the entire cabinet (<c>board</c>, which drives
-	///     <see cref="CabinetVisual"/>, <see cref="MenuUi"/>, and <see cref="HudUi"/>) using controller
-	///     Grip outside active song playback.
-	///     <para>
-	///     While Grip is held:
+	///     Lets the player reposition the entire cabinet (<c>board</c>, which drives
+	///     <see cref="CabinetVisual"/>, <see cref="MenuUi"/>, and <see cref="HudUi"/>) two ways, both
+	///     disabled during active song playback (a grabbed handle must never steal a hand mid-chart):
 	///     <list type="bullet">
-	///         <item>Sweeping the controller moves the cabinet smoothly in 3D without an initial jump.</item>
-	///         <item>Pushing that controller's thumbstick up/down adjusts distance (closer / further).</item>
-	///         <item>Pushing that controller's thumbstick left/right rotates the cabinet's facing yaw.</item>
+	///         <item>
+	///             <b>Move handles</b> — physical handles rendered on the cabinet's front and four sides
+	///             (<see cref="CabinetHandleRig"/>). A controller Grip or hand pinch inside a handle's
+	///             grab volume moves the cabinet with the hand; sweeping moves it smoothly without an
+	///             initial jump, thumbstick up/down adjusts distance. A two-handed grip moves and yaw-
+	///             rotates together, as before.
+	///         </item>
+	///         <item>
+	///             <b>Turn handle</b> — a dedicated vertical wheel on the right side, plus controller
+	///             grip on it: turning rotates the cabinet's yaw only. Exposed as
+	///             <see cref="TickTurnHandle"/> so the app can give it priority over the move handles.
+	///         </item>
 	///     </list>
-	///     </para>
-	/// </summary>
 	public sealed class CabinetGrabController
 	{
 		const float MinGrabDistance = 0.35f;
@@ -84,6 +89,13 @@ namespace AstroDX.Runtime.Presentation
 
 		bool _pinching;
 		Vector3 _handMid, _handSpan;
+
+		bool _turning;
+		Vector3 _turnPrevious;
+		Vector3 _turnHand;
+		bool _turnHasHand;
+		long _turnStamp = -1;
+
 		public bool TickPinches(Transform board, MenuTouchSample[] samples, int count, bool allowed)
 		{
 			Vector3 lt = default, li = default, rt = default, ri = default;
@@ -104,6 +116,81 @@ namespace AstroDX.Runtime.Presentation
 			bool held = mask == 15 && Vector3.Distance(lt, li) < threshold && Vector3.Distance(rt, ri) < threshold;
 			if (held) MovePair(board, (lt + li) * 0.5f, (rt + ri) * 0.5f, _pinching, ref _handMid, ref _handSpan);
 			return _pinching = held;
+		}
+
+
+		/// <summary>
+		///     Advances the dedicated turn handle: while a controller grip or a hand pinch is held
+		///     inside the wheel's volume on the cabinet's right side, moving the hand around the
+		///     cabinet's vertical axis rotates its yaw only - position and tilt never change.
+		///     Returns true while the handle is actively turning so the app can suppress locomotion.
+		/// </summary>
+		public bool TickTurnHandle(Transform board, Transform trackingRoot, float deltaTime, bool allowed, Vector3? pinchPoint = null)
+		{
+			Vector3 hand;
+			bool touched = TryReadTurnHand(trackingRoot, out hand);
+			if (pinchPoint.HasValue)
+			{
+				hand = pinchPoint.Value;
+				touched = true;
+			}
+
+			bool active = allowed && touched && board != null &&
+				InTurnHandleVolume(board, hand) && deltaTime > 0f;
+			if (!active)
+			{
+				_turning = false;
+				return false;
+			}
+
+			if (_turning)
+			{
+				Vector3 centre = board.position;
+				Vector2 previous = new Vector2(_turnPrevious.x - centre.x, _turnPrevious.z - centre.z);
+				Vector2 current = new Vector2(hand.x - centre.x, hand.z - centre.z);
+				if (previous.sqrMagnitude > 0.0016f && current.sqrMagnitude > 0.0016f)
+				{
+					float yaw = Mathf.Atan2(previous.x * current.y - previous.y * current.x,
+					previous.x * current.x + previous.y * current.y) * Mathf.Rad2Deg;
+					board.rotation = Quaternion.AngleAxis(yaw, Vector3.up) * board.rotation;
+				}
+			}
+
+			_turnPrevious = hand;
+			_turning = true;
+			return true;
+		}
+
+		/// <summary>Latest grip-holding controller tip in world space; false when no grip is held.</summary>
+		bool TryReadTurnHand(Transform trackingRoot, out Vector3 hand)
+		{
+			long stamp = Time.frameCount;
+			if (_turnStamp != stamp)
+			{
+				_turnStamp = stamp;
+				_turnHasHand = false;
+				if (TryReadGripController(XRNode.RightHand, trackingRoot, out Vector3 right, out _, out _, out bool rightGrip) && rightGrip)
+				{
+					_turnHand = right;
+					_turnHasHand = true;
+				}
+				else if (TryReadGripController(XRNode.LeftHand, trackingRoot, out Vector3 left, out _, out _, out bool leftGrip) && leftGrip)
+				{
+					_turnHand = left;
+					_turnHasHand = true;
+				}
+			}
+
+			hand = _turnHand;
+			return _turnHasHand;
+		}
+
+
+		/// <summary>True when a world point is inside the turn wheel's grab volume (right side of the cabinet).</summary>
+		public static bool InTurnHandleVolume(Transform board, Vector3 worldPoint)
+		{
+			Vector3 local = board.InverseTransformPoint(worldPoint);
+			return CabinetHandleRig.InTurnWheelVolume(local);
 		}
 
 		static void MovePair(Transform board, Vector3 l, Vector3 r, bool active, ref Vector3 prevMid, ref Vector3 prevSpan)

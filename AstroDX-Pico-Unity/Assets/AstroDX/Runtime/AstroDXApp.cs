@@ -64,6 +64,7 @@ namespace AstroDX.Runtime
 		MenuTouchRouter    _menuTouch;
 		XrJoystickLocomotion _locomotion;
 		CabinetGrabController _cabinetGrab;
+		CabinetHandleRig _handleRig;
 		XrControllerTouchSource _controllerSource;
 		CabinetVisual      _cabinet;
 		EventSystem        _eventSystem;
@@ -138,6 +139,7 @@ namespace AstroDX.Runtime
 			// Transparent clear enables hardware passthrough (MR) on PICO when VST is active.
 			sceneCamera.clearFlags = CameraClearFlags.SolidColor;
 			sceneCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
+			AstroDX.Pico.PassthroughController.SetPassthrough(_settings.PassthroughEnabled);
 
 			_headTracker = sceneCamera.GetComponentInParent<HeadPoseTracker>();
 
@@ -198,6 +200,10 @@ namespace AstroDX.Runtime
 				_cabinet.ApplyTheme((CabinetTheme2026)_settings.CabinetTheme);
 			}
 			_cabinet.SetRightMirror(_settings.MirrorRightCabinet, board);
+
+			// Physical move handles on the cabinet's front and four sides; hidden while a song plays
+			// so a grabbed handle can never interfere with gameplay input.
+			_handleRig = new CabinetHandleRig(transform, materials.Solid);
 			_cabinet.SetCredits(_menu.Credits, _menu.CreditCost);
 
 			// Audio.
@@ -584,10 +590,15 @@ namespace AstroDX.Runtime
 			float dt = Mathf.Min(Time.deltaTime, 0.05f);
 			var activeTrackingRoot = sceneCamera.transform.parent != null ? sceneCamera.transform.parent : trackingRoot;
 			bool controllerActive = _controllerSource == null || _controllerSource.RaysEnabled;
+			// Grabbing the cabinet is allowed in every phase EXCEPT active song playback: the
+			// handles must never steal a hand mid-chart ("握手移动失效" while playing).
+			bool grabAllowed = _phase.Current != AppPhase.Playing && controllerActive;
 			bool grabbingCabinet = _cabinetGrab != null &&
-				_cabinetGrab.Tick(board, activeTrackingRoot, dt, _phase.Current != AppPhase.Playing && controllerActive);
+				_cabinetGrab.Tick(board, activeTrackingRoot, dt, grabAllowed);
+			bool turningCabinet = _cabinetGrab != null &&
+				_cabinetGrab.TickTurnHandle(board, activeTrackingRoot, dt, grabAllowed && !grabbingCabinet);
 			_locomotion?.Tick(activeTrackingRoot, sceneCamera, dt,
-				controllerActive && !grabbingCabinet);
+				controllerActive && !grabbingCabinet && !turningCabinet);
 
 			if (_controllerSource != null)
 				_controllerSource.GameplayRaySweepEnabled = _phase.Current == AppPhase.Playing;
@@ -604,11 +615,6 @@ namespace AstroDX.Runtime
 
 			bool pinching = inputHub != null && _cabinetGrab.TickPinches(board, inputHub.MenuTouches, inputHub.MenuTouchCount,
 				_phase.Current != AppPhase.Playing && !grabbingCabinet);
-			// Cabinet buttons are physical arcade hardware: every press ticks in menus too, not
-			// only during a chart. Edges come from InputHub so one press plays exactly one tick.
-			if (inputHub != null && (inputHub.Frame.Pressed & 0xFFUL) != 0UL)
-				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
-
 			// Cabinet buttons are physical arcade hardware: every press ticks in menus too, not
 			// only during a chart. Edges come from InputHub so one press plays exactly one tick.
 			if (inputHub != null && (inputHub.Frame.Pressed & 0xFFUL) != 0UL)
@@ -1134,6 +1140,7 @@ namespace AstroDX.Runtime
 			_hud.SetVisible(true);
 			_menu.ShowPanel(UiPanel.None);
 			_phase.Set(AppPhase.Playing);
+			_handleRig?.Follow(board, visible: false);
 		}
 
 		void ReleaseClip()
@@ -1563,6 +1570,7 @@ namespace AstroDX.Runtime
 			var radius = Mathf.Max(0.2f, _settings.BoardRadius);
 
 			_cabinet?.Align(board, radius);
+			_handleRig?.Follow(board, _phase.Current != AppPhase.Playing);
 
 			if (_hud != null)
 			{
