@@ -508,8 +508,6 @@ namespace AstroDX.Runtime.Presentation
 			var leds = new GameObject("LedStrips2026");
 			leds.transform.SetParent(kitRoot.transform, false);
 
-			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, cylMesh, Matrix4x4.identity, new Vector3(0.935f, 1.18f, 0.11f), Quaternion.identity, new Vector3(0.032f, 1.48f, 0.032f));
-			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, cylMesh, Matrix4x4.identity, new Vector3(-0.935f, 1.18f, 0.11f), Quaternion.identity, new Vector3(0.032f, 1.48f, 0.032f));
 			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, Matrix4x4.identity, new Vector3(0.055f, 1.16f, 0.16f), Quaternion.identity, new Vector3(0.020f, 1.32f, 0.024f));
 			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, Matrix4x4.identity, new Vector3(-0.055f, 1.16f, 0.16f), Quaternion.identity, new Vector3(0.020f, 1.32f, 0.024f));
 			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 2.04f, 0.19f), Quaternion.identity, new Vector3(1.76f, 0.026f, 0.028f));

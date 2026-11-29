@@ -39,6 +39,12 @@ namespace AstroDX.Runtime.Presentation
 			renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
 
 			_material = new Material(shader) { name = "AstroDX.BackdropMaterial" };
+			// The shader's Transparent queue would sort this dome against the cabinet by
+			// bounds-centre distance, and because the dome follows the head its centre sits
+			// at the camera - closer than the machine - so the dome blended straight over
+			// the body and the cabinet vanished whenever a background theme was on. A
+			// backdrop is a skybox: draw it first and let everything cover it.
+			_material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Background;
 			renderer.sharedMaterial = _material;
 			_root.SetActive(false);
 		}
