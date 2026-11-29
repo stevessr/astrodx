@@ -96,6 +96,26 @@ namespace AstroDX.Runtime
 		float      _lastBoardRadius = -1f;
 		bool       _boardLayoutDirty = true;
 
+		// Room snapping: resolved by name because AstroDX.Pico is not referenced from this assembly.
+		// Requested on a button edge, then polled once per frame until the sample reports back.
+		bool  _surfaceSnapRequested;
+		bool  _surfaceSnapKeyWasDown;
+
+		static readonly System.Reflection.MethodInfo SurfaceSnapRequest =
+			Type.GetType("AstroDX.Pico.PicoSurfaceSnap, AstroDX.Pico")?.GetMethod("RequestSnap",
+				System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+
+		static readonly System.Reflection.MethodInfo SurfaceSnapTake =
+			Type.GetType("AstroDX.Pico.PicoSurfaceSnap, AstroDX.Pico")?.GetMethod("TryTakeResult",
+				System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+
+		static readonly System.Reflection.MethodInfo SurfaceSnapIdle =
+			Type.GetType("AstroDX.Pico.PicoSurfaceSnap, AstroDX.Pico")?.GetMethod("get_RequestIdle",
+				System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+
+		/// <summary>True when this build can ask the room detector where to put the board.</summary>
+		bool SurfaceSnapAvailable => SurfaceSnapRequest != null && SurfaceSnapTake != null;
+
 		public AppPhase Phase => _phase.Current;
 
 		void Start() => Build();
@@ -662,6 +682,15 @@ namespace AstroDX.Runtime
 
 			HandleGlobalKeys();
 
+			// Room snapping runs while the player is between charts: sample on the button edge, then
+			// move the board once the off-thread query reports back.
+			// Read the edge unconditionally: it tracks the button's own state, so short-circuiting it
+			// while a sample is in flight would leave the tracker latched and swallow the next press.
+			bool surfaceSnapPressed = IsSurfaceSnapPressed();
+			PollSurfaceSnap();
+			if (surfaceSnapPressed && _phase.Current != AppPhase.Playing)
+				RequestSurfaceSnap();
+
 			_calibration.Tick();
 
 			_recenter.Tick(_calibration, sceneCamera, _headTracker, XRSettings.isDeviceActive);
@@ -719,6 +748,79 @@ namespace AstroDX.Runtime
 
 			if (_session.Finished)
 				ShowResults();
+		}
+
+		/// <summary>
+		///     Asks the room detector to put the board on the surface the player is facing. The sample
+		///     runs off the main thread, so the result is picked up by <see cref="PollSurfaceSnap" />.
+		/// </summary>
+		void RequestSurfaceSnap()
+		{
+			if (!SurfaceSnapAvailable || board == null || _surfaceSnapRequested)
+				return;
+
+			bool idle = SurfaceSnapIdle == null || (bool)SurfaceSnapIdle.Invoke(null, null);
+			if (!idle)
+				return;
+
+			Transform head = sceneCamera != null ? sceneCamera.transform : null;
+			if (head == null)
+				return;
+
+			try
+			{
+				SurfaceSnapRequest.Invoke(null, new object[] { head });
+				_surfaceSnapRequested = true;
+			}
+			catch (Exception error)
+			{
+				// A refused sample must not strand the flag: stay unrequested and report it.
+				Debug.LogWarning("[AstroDX] Room snap failed: " + error.Message);
+			}
+		}
+
+		/// <summary>Applies a finished snap, one per frame, and reports it in the status line.</summary>
+		void PollSurfaceSnap()
+		{
+			if (!_surfaceSnapRequested || SurfaceSnapTake == null)
+				return;
+
+			object[] arguments = { 0, default(Vector3), default(Quaternion) };
+			try
+			{
+				if (!(bool)SurfaceSnapTake.Invoke(null, arguments))
+					return;
+			}
+			catch (Exception error)
+			{
+				_surfaceSnapRequested = false;
+				Debug.LogWarning("[AstroDX] Room snap result unavailable: " + error.Message);
+				return;
+			}
+
+			_surfaceSnapRequested = false;
+			int surface = (int)arguments[0];
+			if (surface == 0 || board == null)
+				return;
+
+			board.position = (Vector3)arguments[1];
+			board.rotation = (Quaternion)arguments[2];
+			_boardLayoutDirty = true;
+			string name = surface == 1 ? "wall" : surface == 2 ? "floor" : "ceiling";
+			Debug.Log("[AstroDX] Snapped the board to the " + name + ".");
+		}
+
+		/// <summary>
+		///     Button edge that asks for a room snap: the grip on either controller, held while no chart is
+		///     running. Edge-detected here so one press starts exactly one sample.
+		/// </summary>
+		bool IsSurfaceSnapPressed()
+		{
+			Transform root = sceneCamera != null ? sceneCamera.transform.parent : null;
+			bool down = root != null && CabinetGrabController.AnyGripHeld(root);
+			bool pressed = down && !_surfaceSnapKeyWasDown;
+			_surfaceSnapKeyWasDown = down;
+			return pressed;
 		}
 
 		void HandleGlobalKeys()

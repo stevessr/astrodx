@@ -316,6 +316,24 @@ namespace AstroDX.Runtime.Presentation
 			board.position = _smoothedPos;
 		}
 
+		/// <summary>
+		///     True while either controller's grip is held. Exposed so other menu actions can share this
+		///     component's grip threshold (button or analogue travel) instead of picking their own.
+		/// </summary>
+		public static bool AnyGripHeld(Transform root)
+		{
+			if (root == null)
+				return false;
+
+			for (int hand = 0; hand < 2; hand++)
+			{
+				XRNode node = hand == 0 ? XRNode.LeftHand : XRNode.RightHand;
+				if (TryReadGripController(node, root, out _, out _, out _, out bool gripHeld) && gripHeld)
+					return true;
+			}
+			return false;
+		}
+
 		static bool TryReadGripController(
 			XRNode node,
 			Transform root,

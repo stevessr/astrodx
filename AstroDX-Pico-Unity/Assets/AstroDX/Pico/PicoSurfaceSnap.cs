@@ -164,6 +164,90 @@ namespace AstroDX.Pico
 			return new Result(surface, position, rotation, distance);
 		}
 
+		// ---- main-thread bridge -------------------------------------------------------------------
+		// The app assembly cannot reference this one, so it calls these two methods by reflection:
+		// RequestSnap once on the frame the player commits, then TryTakeResult each frame until it
+		// reports true. That keeps the async sample off the app's side of the assembly boundary and
+		// means a device that never snaps never starts a task.
+
+		static readonly object Gate = new object();
+		static bool _running;
+		static bool _ready;
+		static Result _result;
+
+		/// <summary>False while a previous request is still sampling; the caller should not queue another.</summary>
+		public static bool RequestIdle
+		{
+			get
+			{
+				lock (Gate)
+					return !_running;
+			}
+		}
+
+		/// <summary>Starts one sample from the given head transform. Ignored while one is already running.</summary>
+		public static void RequestSnap(Transform head)
+		{
+			if (head == null)
+				return;
+
+			lock (Gate)
+			{
+				if (_running)
+					return;
+				_running = true;
+				_ready = false;
+				_result = default;
+			}
+
+			RunAsync(head);
+		}
+
+		static async void RunAsync(Transform head)
+		{
+			Result result = default;
+			try
+			{
+				result = await SampleAsync(head);
+			}
+			catch (Exception)
+			{
+				// SampleAsync swallows its own failures; this is belt and braces for a broken task.
+			}
+
+			lock (Gate)
+			{
+				_result = result;
+				_ready = true;
+				_running = false;
+			}
+		}
+
+		/// <summary>
+		///     Reports a finished sample once. <paramref name="surface" /> is the enum's numeric value
+		///     so the caller needs no reference to this type; 0 means nothing usable was found.
+		/// </summary>
+		public static bool TryTakeResult(out int surface, out Vector3 position, out Quaternion rotation)
+		{
+			lock (Gate)
+			{
+				if (!_ready)
+				{
+					surface = 0;
+					position = default;
+					rotation = default;
+					return false;
+				}
+
+				_ready = false;
+				surface = (int)_result.Surface;
+				position = _result.Position;
+				rotation = _result.Rotation;
+				_result = default;
+				return true;
+			}
+		}
+
 		static bool Finite(Vector3 value) =>
 			float.IsFinite(value.x) && float.IsFinite(value.y) && float.IsFinite(value.z);
 
