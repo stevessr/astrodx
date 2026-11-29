@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using AstroDX.Runtime;
 using AstroDX.Runtime.Content;
 using AstroDX.Runtime.Presentation;
@@ -752,6 +753,55 @@ namespace AstroDX.Tests
 			finally
 			{
 				UnityEngine.Object.DestroyImmediate(tex);
+			}
+		}
+
+		[Test]
+		public void ScoreRecordsKeepTheBestRunAndSurviveReloadAndCorruption()
+		{
+			string root = Path.Combine(Path.GetTempPath(), "astrodx-records-test-" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(root);
+			try
+			{
+				var records = new ScoreRecords();
+				records.Load(root);
+				Assert.That(records.Best("SongMaster", "Master").Exists, Is.False);
+
+				var run = new ScoreSnapshot { DxScore = 1000, MaxDxScore = 1250, MaxCombo = 500, TotalNotes = 500 };
+				Assert.That(records.Submit("SongMaster", "Master", in run, 98.5, true, false), Is.True);
+
+				// A worse run leaves the stored best alone.
+				var worse = new ScoreSnapshot { DxScore = 800, MaxDxScore = 1250, MaxCombo = 300, TotalNotes = 500 };
+				Assert.That(records.Submit("SongMaster", "Master", in worse, 90.0, false, false), Is.False);
+
+				var better = new ScoreSnapshot { DxScore = 2000, MaxDxScore = 1250, MaxCombo = 500, TotalNotes = 500 };
+				Assert.That(records.Submit("SongMaster", "Master", in better, 100.25, true, true), Is.True);
+
+				// A second chart is stored alongside the first, not instead of it.
+				var other = new ScoreSnapshot { DxScore = 700, MaxDxScore = 900, MaxCombo = 300, TotalNotes = 300 };
+				Assert.That(records.Submit("SongExpert", "Expert", in other, 91.0, false, false), Is.True);
+
+				var reloaded = new ScoreRecords();
+				reloaded.Load(root);
+				Assert.That(reloaded.Count, Is.EqualTo(2));
+				var saved = reloaded.Best("SongMaster", "Master");
+				Assert.That(saved.Exists, Is.True);
+				Assert.That(saved.Achievement, Is.EqualTo(100.25).Within(1e-9));
+				Assert.That(saved.DxScore, Is.EqualTo(2000));
+				Assert.That(saved.FullCombo, Is.True);
+				Assert.That(saved.AllPerfect, Is.True);
+
+				// A broken file must not strand the player: it reads as an empty table.
+				File.WriteAllText(Path.Combine(root, ScoreRecords.FileName), "{ corrupt");
+				var broken = new ScoreRecords();
+				broken.Load(root);
+				Assert.That(broken.Count, Is.EqualTo(0));
+				Assert.That(broken.Best("SongMaster", "Master").Exists, Is.False);
+			}
+			finally
+			{
+				if (Directory.Exists(root))
+					Directory.Delete(root, recursive: true);
 			}
 		}
 
