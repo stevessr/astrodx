@@ -26,6 +26,17 @@ namespace AstroDX.Runtime.Presentation
 
 		public bool IsTraveling => _travelT < 1f;
 
+		// Screen stance expressed against the radius knob: at the 0.32 m default face the board
+		// stands 0.62 m ahead and 0.16 m below the eyes, upright. Both follow the radius so the
+		// same calibration page keeps both layouts at one hand reach.
+		const float ScreenDistancePerRadius = 1.9375f;
+		const float ScreenDistanceMin = 0.34f;
+		const float ScreenDistanceMax = 1.10f;
+		const float ScreenDropPerRadius = 0.5f;
+		const float ScreenDropMin = 0.08f;
+		const float ScreenDropMax = 0.30f;
+		const float ScreenTiltDegrees = 0f;
+
 		public void Configure(Transform board, Transform trackingRoot, Camera camera, AstroDXSettings settings)
 		{
 			Board        = board;
@@ -39,7 +50,7 @@ namespace AstroDX.Runtime.Presentation
 		///     Computes target pose: camera yaw around vertical axis; board center at distance in front,
 		///     vertical offset below head, board front face away from viewer per contract (+Z away).
 		/// </summary>
-		public void Recenter(bool animate = true)
+		public void Recenter(bool animate = true, float travelSeconds = -1f)
 		{
 			if (Board == null || Camera == null)
 				return;
@@ -52,17 +63,38 @@ namespace AstroDX.Runtime.Presentation
 			forward.Normalize();
 
 			var radius   = Settings != null ? Settings.BoardRadius : 0.32f;
-			var distance = Settings != null ? Settings.BoardDistance : 0.80f;
-			var vertical = Settings != null ? Settings.BoardVerticalOffset : -0.45f;
-			var tilt     = Settings != null ? Settings.BoardTiltDegrees : 20f;
 			var travel   = Settings != null ? Mathf.Max(0.05f, Settings.RecenterTravelSeconds) : 2f;
+			if (travelSeconds > 0f)
+				travel = travelSeconds;
 
-			var center = headPos + forward * distance + new Vector3(0f, vertical, 0f);
-
-			// Board rotation: local +Z away from viewer = flattened camera forward; local Y up. The extra
-			// local X rotation leans the panel back by the cabinet's screen angle (top away from the
-			// player), which is how the model's playfield panel is built.
-			var rot = Quaternion.LookRotation(forward, Vector3.up) * Quaternion.Euler(tilt, 0f, 0f);
+			// One owner, two target poses. Panel is the table-top machine the calibration page
+			// describes. Screen stands the same playfield upright in front of the eyes - the arcade
+			// cabinet stance - with both offsets scaled by the radius knob, so one page calibrates
+			// both layouts and neither mode can leave the board somewhere the other expects it.
+			bool screen = Settings != null && Settings.DisplayMode == 1;
+			Vector3 center;
+			Quaternion rot;
+			if (screen)
+			{
+				var screenDistance = Mathf.Clamp(radius * ScreenDistancePerRadius,
+					ScreenDistanceMin, ScreenDistanceMax);
+				var screenDrop = Mathf.Clamp(radius * ScreenDropPerRadius,
+					ScreenDropMin, ScreenDropMax);
+				center = headPos + forward * screenDistance - Vector3.up * screenDrop;
+				// Upright: local +Z away from the player, same convention as the panel pose below.
+				rot = Quaternion.LookRotation(forward, Vector3.up) *
+					Quaternion.Euler(ScreenTiltDegrees, 0f, 0f);
+			}
+			else
+			{
+				var distance = Settings != null ? Settings.BoardDistance : 0.80f;
+				var vertical = Settings != null ? Settings.BoardVerticalOffset : -0.45f;
+				var tilt = Settings != null ? Settings.BoardTiltDegrees : 20f;
+				center = headPos + forward * distance + new Vector3(0f, vertical, 0f);
+				// The local X rotation leans the panel back by the cabinet's screen angle (top away
+				// from the player), which is how the model's playfield panel is built.
+				rot = Quaternion.LookRotation(forward, Vector3.up) * Quaternion.Euler(tilt, 0f, 0f);
+			}
 
 			_fromPos = Board.position;
 			_fromRot = Board.rotation;

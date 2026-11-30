@@ -270,9 +270,9 @@ namespace AstroDX.Runtime
 			PlaceAgainstBoard();
 			_hud.SetVisible(false);
 
-			// Remember the panel pose the scene authored, then honour a saved Screen mode.
-			_panelBoardPos = board.position;
-			_panelBoardRot = board.rotation;
+			// Honour a saved Screen mode; Panel is the authored pose and needs nothing.
+
+
 			if (_settings.DisplayMode == 1)
 				ApplyDisplayMode(animate: false, silent: true);
 
@@ -579,7 +579,6 @@ namespace AstroDX.Runtime
 			_menu.ReducedEffectsToggle = () =>
 			{
 				_settings.ReducedEffects = !_settings.ReducedEffects;
-				_boardVisual?.SetReducedEffects(_settings.ReducedEffects);
 				SettingsChanged();
 			};
 			_menu.DisplayModeCycle = delta =>
@@ -590,15 +589,8 @@ namespace AstroDX.Runtime
 				// A swing owns the board pose until it lands; a second press mid-flight would either
 				// reverse from a half-way point (velocity jump) or, entering Screen, record an
 				// interpolated pose as "where the panel was". Refuse it until the pose is settled.
-				if (_displayAnimating)
+				if (_calibration != null && _calibration.IsTraveling)
 					return;
-				// Entering Screen: remember the panel plane exactly as the player left it, so the
-				// way back lands on the same machine rather than the authored default.
-				if (next == 1 && _settings.DisplayMode == 0)
-				{
-					_panelBoardPos = board.position;
-					_panelBoardRot = board.rotation;
-				}
 				_settings.DisplayMode = next;
 				ApplyDisplayMode(animate: true);
 				SettingsChanged();
@@ -754,14 +746,18 @@ namespace AstroDX.Runtime
 			if (surfaceSnapPressed && _phase.Current != AppPhase.Playing)
 				RequestSurfaceSnap();
 
+			// Recenter travel is the single animated writer of the board pose, so the ready chime
+			// rides its landing edge instead of a second timer.
+			bool wasTraveling = _calibration.IsTraveling;
 			_calibration.Tick();
+			if (wasTraveling && !_calibration.IsTraveling)
+				PlayDisplayChime();
 
 			_recenter.Tick(_calibration, sceneCamera, _headTracker, XRSettings.isDeviceActive);
 
 			if (!_recenterApplied && _recenter.InitialRecenterDone)
 				_recenterApplied = true;
 
-			TickDisplayMode(Time.deltaTime);
 			PlaceAgainstBoardIfDirty();
 			_background?.Follow(sceneCamera.transform);
 
@@ -1273,6 +1269,8 @@ namespace AstroDX.Runtime
 				_locomotion.SnapTurnEnabled = _settings.SnapTurnEnabled;
 			ApplyMenuSensitivity();
 			ApplyWideWindow();
+			if (_settings.DisplayMode == 1 && _calibration != null && !_calibration.IsTraveling)
+				ApplyDisplayMode(animate: false, silent: true);
 			_boardLayoutDirty = true;
 
 			if (_clock?.Source != null)
@@ -1393,6 +1391,7 @@ namespace AstroDX.Runtime
 			if (_settings.DisplayMode == 1)
 				_boardVisual?.PlayScreenBanner(_chart.Title, _chart.Difficulty + " " + _chart.Level,
 					new Color(0.20f, 0.45f, 0.85f, 1f));
+			_boardVisual?.SkipScreenBoot();
 
 			_boardVisual?.SetCoverArt(_coverLoader?.Load(_song?.CoverPath));
 			_hud.ApplyScore(_session.Score);
@@ -1512,10 +1511,10 @@ namespace AstroDX.Runtime
 				Color gradeColor = GradePalette.Get(judgement.Flags, judgement.Grade);
 				_boardVisual?.TriggerButtonLed(sensorId, gradeColor);
 				_cabinet?.TriggerButtonLed(sensorId, gradeColor);
-				// Screen mode answers every judged note with a rim pulse in its grade colour, so the
-				// display reads as a cabinet screen and not just a bigger table.
+				// Screen mode answers every judged note on the lane it landed in, in its grade
+				// colour: a whole-face wash stops meaning anything on a dense chart.
 				if (_settings.DisplayMode == 1)
-					_boardVisual?.FlashScreenEdge(gradeColor, 1f);
+					_boardVisual?.FlashScreenSector(sensorId, gradeColor, 1f);
 			}
 
 			if ((judgement.Flags & NoteFlags.Break) != 0 && judgement.Grade != JudgeGrade.Miss)
@@ -1896,136 +1895,50 @@ namespace AstroDX.Runtime
 
 		// ------------------------------------------------------------------ placement
 
-		/// <summary>
-		///     Poses the cabinet, HUD and menu against the current board transform. Skips redundant
-		///     UGUI canvas writes while stationary, with zero deadband for slow board rotation.
-		/// </summary>
-		// ---------------------------------------------------------------- display mode
-		//
-		// Two planes for the same playfield. Panel keeps the board in the room's own plane - a
-		// table-top machine. Screen stands it upright, a step in front of the player and a touch
-		// below eye level, which is where an arcade cabinet's display sits. Switching swings the
-		// board between the poses instead of teleporting it, and the menu follows onto its own
-		// plane under the screen (MenuUi.SetScreenMode) so both can be reached without turning.
-		const float DisplayScreenDistance = 0.62f;
-		const float DisplayScreenDrop   = 0.16f;
-		const float DisplayModeBlendSeconds = 0.42f;
-		Vector3    _panelBoardPos;
-		Quaternion _panelBoardRot = Quaternion.identity;
-		Vector3    _displayFromPos;
-		Quaternion _displayFromRot = Quaternion.identity;
-		Vector3    _displayToPos;
-		Quaternion _displayToRot = Quaternion.identity;
-		float      _displayBlend = 1f;
-		bool       _displayAnimating;
-		Vector3    _lastFlatForward = Vector3.forward;
-		bool       _hasFlatForward;
+		const float DisplayModeSwingSeconds = 0.42f;
 		float      _displayChimeAt = float.NegativeInfinity;
 		bool       _displayChimePending;
-		/// <summary>Poses the board for the chosen display mode; animate swings it between the planes.</summary>
+		bool       _displayChimeSilent;
+
+		// ---------------------------------------------------------------- display mode
+		// The board pose itself belongs to BoardCalibration, which already owns distance, vertical
+		// offset, tilt, radius and the smooth recenter travel. Screen mode is a second target pose
+		// inside that owner, not a second writer: this class only flips the mode, mirrors it onto the
+		// menu and the playfield furniture, and plays the ready chime when the travel lands.
+
+		/// <summary>Applies the current display mode; animate lets the board swing instead of snapping.</summary>
 		void ApplyDisplayMode(bool animate, bool silent = false)
 		{
 			if (board == null)
 				return;
 
-			// Entering Screen needs a usable heading; without one the board keeps its pose and the
-			// mode flag stays as it is, so a switch pressed during tracking loss can be pressed again.
-			Vector3 screenPos = default;
-			Quaternion screenRot = default;
-			if (_settings.DisplayMode == 1 && !TryScreenPose(out screenPos, out screenRot))
-				return;
+			bool screen = _settings.DisplayMode == 1;
+			_menu?.SetScreenMode(screen);
+			_boardVisual?.SetScreenMode(screen);
 
-			_displayFromPos = board.position;
-			_displayFromRot = board.rotation;
-			if (_settings.DisplayMode == 0)
-			{
-				_displayToPos = _panelBoardPos;
-				_displayToRot = _panelBoardRot;
-			}
-			else
-			{
-				_displayToPos = screenPos;
-				_displayToRot = screenRot;
-			}
-
-			_menu?.SetScreenMode(_settings.DisplayMode == 1);
-			_boardVisual?.SetScreenMode(_settings.DisplayMode == 1);
-
-			_displayAnimating = animate;
-			_displayBlend = animate ? 0f : 1f;
+			_displayChimeSilent = silent;
 			_displayChimePending = !silent;
+			_calibration?.Recenter(animate, animate ? DisplayModeSwingSeconds : -1f);
 			if (!animate)
-				FinishDisplayMode();
+				PlayDisplayChime();
 		}
 
-		/// <summary>
-		///     Screen pose straight from the eye: 0.62 m ahead, 0.16 m below, facing the player. The flat
-		///     heading falls back to the last one that was valid, so looking straight up or down - where
-		///     forward has no horizontal part - never tilts the board or faces it at the world origin.
-		/// </summary>
-		bool TryScreenPose(out Vector3 position, out Quaternion rotation)
+		/// <summary>One "ready" chime per landed swing, and never on startup or a repeat toggle.</summary>
+		void PlayDisplayChime()
 		{
-			position = default;
-			rotation = default;
-			Transform eye = sceneCamera != null ? sceneCamera.transform : null;
-			if (eye == null)
-				return false;
-
-			Vector3 flat = Vector3.ProjectOnPlane(eye.forward, Vector3.up);
-			bool level = flat.sqrMagnitude > 0.04f;
-			if (level)
-			{
-				_lastFlatForward = flat.normalized;
-				_hasFlatForward = true;
-			}
-			else if (!_hasFlatForward)
-			{
-				return false;
-			}
-
-			position = eye.position + _lastFlatForward * DisplayScreenDistance -
-				Vector3.up * DisplayScreenDrop;
-			rotation = Quaternion.LookRotation(_lastFlatForward, Vector3.up); // board +Z away from the player
-			return true;
-		}
-
-		/// <summary>
-		///     Parks the board at the target pose and closes the transition. The ready chime belongs here,
-			// not on the button, so it confirms the machine is standing before it is heard.
-		void FinishDisplayMode()
-		{
-			if (board != null)
-			{
-				board.position = _displayToPos;
-				board.rotation = _displayToRot;
-			}
-			_displayBlend = 1f;
-			_displayAnimating = false;
-			_boardLayoutDirty = true;
-
-			if (_displayChimePending && Time.unscaledTime - _displayChimeAt >= 0.35f)
-			{
-				_displayChimePending = false;
-				_displayChimeAt = Time.unscaledTime;
-				_hitSounds?.PlayScreenChime(_settings.ButtonSoundVolume);
-			}
-		}
-
-		/// <summary>Advances the plane swing with a smoothstep ease, then parks the board.</summary>
-		void TickDisplayMode(float dt)
-		{
-			if (!_displayAnimating || board == null)
+			if (!_displayChimePending || _displayChimeSilent)
 				return;
-
-			_displayBlend = Mathf.Min(1f, _displayBlend + dt / DisplayModeBlendSeconds);
-			float eased = _displayBlend * _displayBlend * (3f - 2f * _displayBlend);
-			board.position = Vector3.Lerp(_displayFromPos, _displayToPos, eased);
-			board.rotation = Quaternion.Slerp(_displayFromRot, _displayToRot, eased);
-			_boardLayoutDirty = true;
-			if (_displayBlend >= 1f)
-				FinishDisplayMode();
+			_displayChimePending = false;
+			if (Time.unscaledTime - _displayChimeAt < 0.35f)
+				return;
+			_displayChimeAt = Time.unscaledTime;
+			_hitSounds?.PlayScreenChime(_settings.ButtonSoundVolume);
 		}
 
+		/// <summary>
+		///     Poses the cabinet, HUD and menu against the current board transform. Skips redundant
+		///     UGUI canvas writes while stationary, with zero deadband for slow board rotation.
+		/// </summary>
 		void PlaceAgainstBoardIfDirty()
 		{
 			if (board == null)

@@ -646,6 +646,8 @@ namespace AstroDX.Runtime.Presentation
 			ApplyQuad(bannerBack, 0.92f, 0.105f, new Vector2(0f, -0.66f), Color.white);
 			_screenBannerBack = bannerBack;
 
+			BuildScreenSectors();
+
 			var bannerGo = new GameObject("ScreenBanner");
 			bannerGo.transform.SetParent(_screenOverlayRoot.transform, false);
 			bannerGo.transform.localPosition = new Vector3(0f, -0.66f, -0.022f);
@@ -679,6 +681,146 @@ namespace AstroDX.Runtime.Presentation
 			ApplyMesh(target, verts, tris, color);
 		}
 
+		const int ScreenSectorCount = 8;
+		const float SectorFadeSeconds = 0.30f;
+		const float SectorInnerRadius = 0.52f;
+		const float SectorOuterRadius = 1.10f;
+		const float SectorHalfWidthDegrees = 21.5f;
+		const float BootSectorInterval = 0.075f;
+		const float BootSectorSeconds = 0.62f;
+
+		readonly ProceduralMesh[] _screenSectors = new ProceduralMesh[ScreenSectorCount];
+		readonly float[] _screenSectorT = new float[ScreenSectorCount];
+		readonly Color[] _screenSectorColor = new Color[ScreenSectorCount];
+		float _screenBootT = 1f;
+
+		void BuildScreenSectors()
+		{
+			for (int i = 0; i < ScreenSectorCount; i++)
+			{
+				var m = new ProceduralMesh(_screenOverlayRoot.transform, _materials.Solid, "ScreenSector" + i);
+				m.Renderer.transform.localPosition = new Vector3(0f, 0f, 0.0068f);
+				ApplyMesh(m, SectorVertices(i), SectorTriangles(), Color.white);
+				m.SetVisible(false);
+				_screenSectorT[i] = 1f;
+				_screenSectors[i] = m;
+			}
+		}
+
+		static float SectorCentreDegrees(int sector)
+		{
+			return 90f - sector * (360f / ScreenSectorCount);
+		}
+
+		static Vector2[] SectorVertices(int sector)
+		{
+			const int Step = 12;
+			var verts = new Vector2[(Step + 1) * 2];
+			float centre = SectorCentreDegrees(sector) * Mathf.Deg2Rad;
+			float half = SectorHalfWidthDegrees * Mathf.Deg2Rad;
+			for (int i = 0; i <= Step; i++)
+			{
+				float a = centre - half + half * 2f * i / Step;
+				var dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+				verts[i * 2] = dir * SectorInnerRadius;
+				verts[i * 2 + 1] = dir * SectorOuterRadius;
+			}
+			return verts;
+		}
+
+		static int[] SectorTriangles()
+		{
+			const int Step = 12;
+			var tris = new int[Step * 6];
+			for (int i = 0; i < Step; i++)
+			{
+				int a = i * 2;
+				tris[i * 6] = a;
+				tris[i * 6 + 1] = a + 1;
+				tris[i * 6 + 2] = a + 2;
+				tris[i * 6 + 3] = a + 1;
+				tris[i * 6 + 4] = a + 3;
+				tris[i * 6 + 5] = a + 2;
+			}
+			return tris;
+		}
+
+		/// <summary>Cuts the boot self-test short so a starting chart never waits behind it.</summary>
+		public void SkipScreenBoot()
+		{
+			if (_screenBootT >= 1f)
+				return;
+			ResetScreenSectors();
+		}
+
+		public void FlashScreenSector(int sector, in Color color, float strength = 1f)
+		{
+			if (!_screenMode)
+				return;
+			int index = ((sector % ScreenSectorCount) + ScreenSectorCount) % ScreenSectorCount;
+			var mesh = _screenSectors[index];
+			if (mesh == null)
+				return;
+			_screenSectorT[index] = 0f;
+			var tint = color;
+			tint.a = Mathf.Clamp01(strength) * (_reducedEffects ? 0.24f : 0.62f);
+			_screenSectorColor[index] = tint;
+			mesh.SetColor(tint);
+			mesh.SetVisible(true);
+		}
+
+		void ResetScreenSectors()
+		{
+			for (int i = 0; i < ScreenSectorCount; i++)
+			{
+				_screenSectorT[i] = 1f;
+				if (_screenSectors[i] != null)
+					_screenSectors[i].SetVisible(false);
+			}
+			_screenBootT = 1f;
+		}
+
+		void TickScreenSectors(float deltaTime)
+		{
+			if (_screenSectors[0] == null)
+				return;
+
+			bool booting = _screenBootT < 1f;
+			if (booting)
+			{
+				_screenBootT = Mathf.Min(1f, _screenBootT + deltaTime / BootSectorSeconds);
+				for (int i = 0; i < ScreenSectorCount; i++)
+				{
+					var mesh = _screenSectors[i];
+					if (mesh == null)
+						continue;
+					if (_screenBootT < i * BootSectorInterval)
+						continue;
+					var boot = new Color(0.55f, 0.95f, 1f, 0.55f);
+					mesh.SetColor(boot);
+					mesh.SetVisible(true);
+				}
+				if (!booting)
+					ResetScreenSectors();
+				else if (_screenBootT >= 1f)
+					ResetScreenSectors();
+			}
+
+			for (int i = 0; i < ScreenSectorCount; i++)
+			{
+				if (booting)
+					continue;
+				var mesh = _screenSectors[i];
+				if (mesh == null || _screenSectorT[i] >= 1f)
+					continue;
+				_screenSectorT[i] = Mathf.Min(1f, _screenSectorT[i] + deltaTime / SectorFadeSeconds);
+				Color c = _screenSectorColor[i];
+				float k = 1f - _screenSectorT[i];
+				c.a = _screenSectorColor[i].a * k * k;
+				mesh.SetColor(c);
+				mesh.SetVisible(c.a > 0.01f);
+			}
+		}
 		/// <summary>Switches the display furniture on or off; entering Screen mode boots it.</summary>
 		public void SetScreenMode(bool screen)
 		{
@@ -736,6 +878,7 @@ namespace AstroDX.Runtime.Presentation
 				_screenBannerRenderer.enabled = false;
 			if (_screenBanner != null)
 				_screenBanner.text = string.Empty;
+			ResetScreenSectors();
 		}
 
 		/// <summary>Boot sweep: the scan band crosses the field once and the rim answers it.</summary>
@@ -748,6 +891,7 @@ namespace AstroDX.Runtime.Presentation
 			_lastSweepClock = _screenClock;
 			_sweepT = 0f;
 			_sweepColor = new Color(0.55f, 0.95f, 1f, 1f);
+			_screenBootT = _reducedEffects ? 1f : 0f;
 			_rimPulseT = 0f;
 			_rimColor = new Color(0.55f, 0.95f, 1f, 1f);
 		}
@@ -840,6 +984,8 @@ namespace AstroDX.Runtime.Presentation
 					_screenFlash.SetVisible(false);
 				}
 			}
+
+			TickScreenSectors(deltaTime);
 
 			// Sweep band: travels from under the field to over it once.
 			if (_screenSweep != null)

@@ -1274,6 +1274,35 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void ScreenSectorsLightTheJudgementLaneAndBootInSequence()
+		{
+			var materials = new VisualMaterialCache();
+			var visual = new BoardVisual(board, materials);
+			Transform overlay = visual.Root.Find("ScreenOverlay");
+
+			var sector3 = overlay.Find("ScreenSector3").GetComponent<MeshRenderer>();
+			Assert.That(sector3.enabled, Is.False, "panel mode has no judgement lanes");
+			visual.FlashScreenSector(3, new Color(1f, 0.9f, 0.3f, 1f));
+			visual.Tick(0.02f);
+			Assert.That(sector3.enabled, Is.False, "a judgement cannot light a lane that is not up");
+
+			visual.SetScreenMode(true);
+			var lane0 = overlay.Find("ScreenSector0").GetComponent<MeshRenderer>();
+			var lane7 = overlay.Find("ScreenSector7").GetComponent<MeshRenderer>();
+			visual.Tick(0.02f);
+			Assert.That(lane0.enabled, Is.True, "boot lights the first lane");
+			Assert.That(lane7.enabled, Is.False, "and walks the ring rather than flashing it all");
+			visual.Tick(0.70f);
+			Assert.That(lane0.enabled, Is.False, "the self-test parks every lane when done");
+
+			visual.FlashScreenSector(3, new Color(1f, 0.9f, 0.3f, 1f));
+			visual.Tick(0.01f);
+			Assert.That(sector3.enabled, Is.True, "a judgement lights its own lane");
+			visual.Tick(0.40f);
+			Assert.That(sector3.enabled, Is.False, "and the lane fades");
+		}
+
+		[Test]
 		public void ScreenModeShowsTheSecondMenuPlaneAndNamesTheSetting()
 		{
 			var menu = new MenuUi(root.transform, camera);
