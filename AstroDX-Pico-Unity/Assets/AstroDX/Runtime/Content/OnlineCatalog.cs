@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace AstroDX.Runtime.Content
 {
@@ -30,18 +31,23 @@ namespace AstroDX.Runtime.Content
 			ShopArchive,
 		}
 
+		/// <summary>
+		///     One shop chart. The factories are the only places that fill the table in, so every
+		///     constructor keeps returning a non-null <see cref="Difficulties"/> list.
+		/// </summary>
 		internal sealed class Entry
 		{
 			public readonly Guid Id;
 			public readonly string Title;
 			public readonly string Artist;
 			public readonly string BrowserUrl;
-			public readonly IReadOnlyList<Difficulty> Difficulties;
 
 			/// <summary>Stable identity across rescans, e.g. "inote:12061" or "talobot:True Love Song".</summary>
 			public readonly string Key;
 			/// <summary>Where the game downloads the chart, when <see cref="Plan"/> is not <see cref="DownloadPlan.None"/>.</summary>
 			public readonly string DownloadUrl;
+			/// <summary>The shop's own difficulty table, in its slot order, never null.</summary>
+			public IReadOnlyList<Difficulty> Difficulties;
 			public readonly DownloadPlan Plan;
 
 			public Entry(string id, string title, string artist, params Difficulty[] difficulties)
@@ -61,6 +67,15 @@ namespace AstroDX.Runtime.Content
 				Difficulties = Array.Empty<Difficulty>();
 			}
 
+			/// <summary>A browser-handled shop entry that still knows its difficulties.</summary>
+			internal static Entry Browser(string title, string artist, string browserUrl,
+				IReadOnlyList<Difficulty> difficulties)
+			{
+				var entry = new Entry(title, artist, browserUrl);
+				entry.Difficulties = difficulties ?? Array.Empty<Difficulty>();
+				return entry;
+			}
+
 			/// <summary>Shop entry with a direct download plan.</summary>
 			public Entry(string key, string title, string artist, string browserUrl,
 				DownloadPlan plan, string downloadUrl)
@@ -73,7 +88,98 @@ namespace AstroDX.Runtime.Content
 				DownloadUrl = downloadUrl;
 				Difficulties = Array.Empty<Difficulty>();
 			}
+
+			/// <summary>A shop chart the game fetches itself, carrying the shop's difficulty table.</summary>
+			internal static Entry Catalog(string key, string title, string artist, string browserUrl,
+				DownloadPlan plan, string downloadUrl, IReadOnlyList<Difficulty> difficulties)
+			{
+				var entry = new Entry(key, title, artist, browserUrl, plan, downloadUrl);
+				entry.Difficulties = difficulties ?? Array.Empty<Difficulty>();
+				return entry;
+			}
 		}
+
+		/// <summary>
+		///     Numeric weight of a maimai level string, used only for ordering and band filters -
+		///     never shown. "13" is 13.0, "13+" is 13.6 (a plus sits above every plain decimal, so
+		///     it maps to the next integer's .6), "13?" sorts as 13.2, and anything without a
+		///     finite non-negative base number - blank, garbage, negative, NaN, infinity - is 0.0:
+		///     the unknown sentinel, which both browse sorts park last and every band rejects.
+		///     Trailing markers are decoration: at most one counts, and a plus outranks a question
+		///     mark, so "13+?" keeps the 13.6 plus weight and a question mark never invents a plus.
+		/// </summary>
+		internal static double LevelValue(string level)
+		{
+			if (string.IsNullOrWhiteSpace(level))
+				return 0.0;
+			string text = level.Trim();
+			int end = text.Length;
+			while (end > 0 && (text[end - 1] == '+' || text[end - 1] == '?'))
+				end--;
+			string markers = text.Substring(end);
+			if (!double.TryParse(text.Substring(0, end).TrimEnd(), NumberStyles.Float,
+				    CultureInfo.InvariantCulture, out double value) ||
+			    !IsFinite(value) || value < 0.0)
+				return 0.0;
+			if (markers.IndexOf('+', StringComparison.Ordinal) >= 0)
+				return Math.Floor(value) + 0.6;
+			return markers.IndexOf('?', StringComparison.Ordinal) >= 0 ? value + 0.2 : value;
+		}
+
+		static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+		/// <summary>Level bands the shop lists and the library can be filtered by; 0 is everything.</summary>
+		internal const int MaxLevelBand = 7;
+
+		/// <summary>
+		///     The filter bands behind <see cref="BandLabel"/>. The edges follow maimai's display levels:
+		///     a chart rated 14.0-14.5 shows "14" and 14.6-14.9 shows "14+", so <see cref="LevelValue"/>
+		///     maps a plain decimal straight into its band. Keep in sync with the UI's own band list in
+		///     Presentation/ChartBrowseQuery. 0 is the unknown weight and no band but 0 may claim it.
+		/// </summary>
+		internal static bool InLevelBand(double value, int band) => band switch
+		{
+			0 => true,
+			1 => value >= 1.0 && value < 7.0,
+			2 => value >= 7.0 && value < 10.0,
+			3 => value >= 10.0 && value < 12.0,
+			4 => value >= 12.0 && value < 13.0,
+			5 => value >= 13.0 && value < 14.0,
+			6 => value >= 14.0 && value < 14.6,
+			7 => value >= 14.6,
+			_ => true,
+		};
+
+		internal static string BandLabel(int band) => band switch
+		{
+			0 => "ALL",
+			1 => "1-6",
+			2 => "7-9",
+			3 => "10-11",
+			4 => "12",
+			5 => "13",
+			6 => "14",
+			7 => "14+",
+			_ => "ALL",
+		};
+
+		/// <summary>
+		///     Display name for a difficulty slot, shared by every shop: Easy is 1 and Re:Master 6, as
+		///     in maidata's &amp;lv_N keys; 7 is the design's own Original slot. Unknown slots keep a
+		///     readable "SlotN" label instead of an empty one. The name travels with the payload, so it
+		///     wins over this table wherever the shop sends one.
+		/// </summary>
+		internal static string SlotName(int slot) => slot switch
+		{
+			1 => "Easy",
+			2 => "Basic",
+			3 => "Advanced",
+			4 => "Expert",
+			5 => "Master",
+			6 => "Re:Master",
+			7 => "Original",
+			_ => "Slot" + slot,
+		};
 
 		// Keep the recommended charts in the same order as docs/online-import/catalog.js.
 		public static IReadOnlyList<Entry> Entries { get; } = Array.AsReadOnly(new Entry[]

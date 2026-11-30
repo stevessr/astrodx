@@ -11,7 +11,7 @@ namespace AstroDX.Runtime.Presentation
 	internal sealed class OnlineCatalogPanel
 	{
 		const int RowsPerPage = 7;
-		const int DifficultySlots = 4;
+		const int DifficultySlots = 6;
 
 		readonly Action<Guid> _request;
 		readonly Action<OnlineCatalog.Entry> _requestCommunity;
@@ -34,6 +34,22 @@ namespace AstroDX.Runtime.Presentation
 		readonly Image _progressFill;
 		readonly Button[] _sourceTabs = new Button[5];
 		readonly Text _catalogTitle;
+		readonly Text _difficultyMissing;
+		readonly RectTransform _panel;
+		readonly ChartBrowseQuery _query = new();
+		readonly Button _difficultyFilter;
+		readonly Button _levelFilter;
+		readonly Button _sortFilter;
+		readonly Func<int, string, string, Task<OnlineCatalog.Entry[]>> _loadMajdata;
+		readonly Func<int, Task<IReadOnlyList<OnlineCatalog.Entry>>> _loadCommunity;
+		readonly HashSet<Guid> _majdataIds = new();
+		bool _majdataLoaded;
+		bool _liveStarted;
+		bool _searchPending;
+		float _searchDebounce;
+		string _majdataSearch = string.Empty;
+		string _majdataSort = string.Empty;
+		internal Task PendingRequest { get; private set; } = Task.CompletedTask;
 		readonly Dictionary<int, IReadOnlyList<OnlineCatalog.Entry>> _sourceItems = new();
 		// The Majdata.Net tab browses the site's own directory instead of the curated list:
 		// 30 charts per request, extended as the player pages past the fetched window, and
@@ -91,18 +107,27 @@ namespace AstroDX.Runtime.Presentation
 			? Visible[FirstEntry + _selectedRow] : null;
 
 		public OnlineCatalogPanel(RectTransform panel, UiTextBindings labels, Action<Guid> request,
-			Action<OnlineCatalog.Entry> requestCommunity, Action back)
+			Action<OnlineCatalog.Entry> requestCommunity, Action back,
+			Func<int, string, string, Task<OnlineCatalog.Entry[]>> majdataLoader = null,
+			Func<int, Task<IReadOnlyList<OnlineCatalog.Entry>>> communityLoader = null)
 		{
+			_panel = panel;
+			_loadMajdata = majdataLoader ?? ((page, search, sort) => Task.Run(() => CommunityChartCatalog.LoadMajdata(page, search, sort)));
+			_loadCommunity = communityLoader ?? (source => Task.Run<IReadOnlyList<OnlineCatalog.Entry>>(() => source switch
+			{
+				1 => CommunityChartCatalog.LoadInote(), 2 => CommunityChartCatalog.LoadWmc(),
+				4 => CommunityChartCatalog.LoadTalo(), _ => Array.Empty<OnlineCatalog.Entry>()
+			}));
 			_request = request;
 			_requestCommunity = requestCommunity;
 			_labels = labels;
 			_labels.Bind(Arcade.Display(panel, "Title", string.Empty, 42, TextAnchor.MiddleLeft,
-				new Vector2(288f, 84f), new Vector2(-604f, 367f), Arcade.Ink), UiText.OnlineImport);
-			var backButton = Arcade.Button(panel, "Back", string.Empty, new Vector2(220f, 72f), new Vector2(610f, 367f), back, 35);
+				new Vector2(242f, 70f), new Vector2(-623f, 367f), Arcade.Ink, 24), UiText.OnlineImport);
+			var backButton = Arcade.Button(panel, "Back", string.Empty, new Vector2(218f, 72f), new Vector2(634f, 367f), back, 35);
 			BindButton(backButton, UiText.Back);
 
-			var sources = Arcade.Panel(panel, "ChartSources", Arcade.Ink, new Vector2(949f, 78f),
-				new Vector2(22f, 408f)).rectTransform;
+			var sources = Arcade.Panel(panel, "ChartSources", Arcade.Ink, new Vector2(950f, 78f),
+				new Vector2(0f, 367f)).rectTransform;
 			_sourceTabs[0] = SourceButton(sources, "Majdata.Net", -375f, () => SelectSource(0));
 			_sourceTabs[1] = SourceButton(sources, "INOTE", -187.5f, () => SelectSource(1));
 			_sourceTabs[2] = SourceButton(sources, "AWMC", 0f, () => SelectSource(2));
@@ -114,41 +139,52 @@ namespace AstroDX.Runtime.Presentation
 			// filter is used intermittently and a permanent field ate a whole row of the panel.
 			// Pressing it pops an input bar over the list; the headset opens its system keyboard
 			// for the focused field (PICO: system keyboard).
-			_searchButton = Arcade.Button(panel, "SearchButton", "", new Vector2(300f, 54f), new Vector2(-356f, 296f),
+			_searchButton = Arcade.Button(panel, "SearchButton", "", new Vector2(140f, 50f), new Vector2(-43f, 275f),
 				ToggleSearchPopup, 30);
 			BindButton(_searchButton, UiText.Search);
-			_searchPopup = Arcade.Panel(panel, "SearchPopup", Arcade.Paper, new Vector2(820f, 96f), new Vector2(-356f, 296f)).rectTransform;
+			_searchPopup = Arcade.Panel(panel, "SearchPopup", Arcade.Paper, new Vector2(1000f, 88f), new Vector2(0f, 506f)).rectTransform;
 			_searchPopup.GetComponent<Image>().raycastTarget = true;
 			_search = CreateSearchField(_searchPopup, 0f);
-			((RectTransform)_search.transform).sizeDelta = new Vector2(560f, 50f);
+			((RectTransform)_search.transform).sizeDelta = new Vector2(770f, 56f);
+			((RectTransform)_search.transform).anchoredPosition = new Vector2(-100f, 0f);
 			_labels.Bind(_search.placeholder as Text ?? _search.transform.Find("Placeholder").GetComponent<Text>(), UiText.SearchCharts);
 			_search.onValueChanged.AddListener(ApplySearch);
-			var sync = _search.gameObject.AddComponent<SearchSync>();
+			_search.onEndEdit.AddListener(_ => CloseSearchPopup());
+			var sync = panel.gameObject.AddComponent<SearchSync>();
 			sync.Owner = this;
 			sync.Field = _search;
-			_searchClear = Arcade.Button(_searchPopup, "SearchClear", "", new Vector2(72f, 56f), new Vector2(330f, 0f),
-				() => { ClearSearch(); ToggleSearchPopup(); }, 30);
+			_searchClear = Arcade.Button(_searchPopup, "SearchClear", "", new Vector2(68f, 56f), new Vector2(342f, 0f),
+				() => { ClearSearch(); CloseSearchPopup(); }, 30);
 			BindButton(_searchClear, UiText.SearchClear);
 			_searchPopup.SetAsLastSibling();
 			_searchPopup.gameObject.SetActive(false);
+			Button done = Arcade.Button(_searchPopup, "SearchDone", "", new Vector2(104f, 56f),
+				new Vector2(444f, 0f), CloseSearchPopup, 28);
+			BindButton(done, UiText.SearchDone);
+			_difficultyFilter = Arcade.Button(panel, "DifficultyFilter", "", new Vector2(222f, 50f),
+				new Vector2(-610f, 275f), () => ChangeFilter(0), 25);
+			_levelFilter = Arcade.Button(panel, "LevelFilter", "", new Vector2(157f, 50f),
+				new Vector2(-410f, 275f), () => ChangeFilter(1), 25);
+			_sortFilter = Arcade.Button(panel, "SortFilter", "", new Vector2(201f, 50f),
+				new Vector2(-219f, 275f), () => ChangeFilter(2), 25);
 
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(798f, 588f), new Vector2(-356f, -48f));
 			_catalogTitle = Arcade.Display(panel, "CatalogTitle", string.Empty, 34, TextAnchor.MiddleLeft,
-				new Vector2(744f, 42f), new Vector2(-356f, 239f), Arcade.Ink);
+				new Vector2(744f, 42f), new Vector2(-356f, 224f), Arcade.Ink);
 
 			for (int i = 0; i < RowsPerPage; i++)
 			{
 				int row = i;
-				Button button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(744f, 62f),
-					new Vector2(-356f, 181f - i * 65f), () => SelectRow(row), 31);
+				Button button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(744f, 60f),
+					new Vector2(-356f, 170f - i * 65f), () => SelectRow(row), 31);
 				_rows[i] = button;
 				Text title = button.transform.Find("Label").GetComponent<Text>();
 				title.alignment = TextAnchor.MiddleLeft;
-				title.rectTransform.sizeDelta = new Vector2(672f, 37f);
+				title.rectTransform.sizeDelta = new Vector2(672f, 32f);
 				title.rectTransform.anchoredPosition = new Vector2(13f, 10f);
 				_rowTitles[i] = title;
 				_rowArtists[i] = Arcade.Display(button.transform, "Artist", "", 23, TextAnchor.MiddleLeft,
-					new Vector2(672f, 25f), new Vector2(13f, -16f), Arcade.Muted, 19);
+					new Vector2(672f, 22f), new Vector2(13f, -18f), Arcade.Muted, 19);
 				_rowMarkers[i] = Arcade.Panel(button.transform, "SelectedMarker", Arcade.Cyan,
 					new Vector2(8f, 40f), new Vector2(-348f, 0f));
 			}
@@ -174,12 +210,16 @@ namespace AstroDX.Runtime.Presentation
 
 			for (int i = 0; i < DifficultySlots; i++)
 			{
-				Vector2 position = new Vector2(-157f + (i % 2) * 314f, -19f - (i / 2) * 80f);
-				Image chip = Arcade.Panel(card, "Difficulty" + i, Arcade.Tint, new Vector2(302f, 66f), position);
+				Vector2 position = new Vector2(-157f + (i % 2) * 314f, -19f - (i / 2) * 62f);
+				Image chip = Arcade.Panel(card, "Difficulty" + i, Arcade.Tint, new Vector2(302f, 52f), position);
 				_difficultyChips[i] = chip;
 				_difficultyLabels[i] = Arcade.Display(chip.transform, "Label", "", 32, TextAnchor.MiddleCenter,
-					new Vector2(278f, 60f), Vector2.zero, Arcade.Ink, 26);
+					new Vector2(278f, 50f), Vector2.zero, Arcade.Ink, 20);
 			}
+
+			_difficultyMissing = Arcade.Display(card, "DifficultyMissing", "", 28, TextAnchor.MiddleCenter,
+				new Vector2(620f, 60f), new Vector2(0f, -65f), Arcade.Muted, 21);
+			_labels.Bind(_difficultyMissing, UiText.UnknownDifficulties);
 
 			_download = Arcade.Button(card, "DownloadAndImport", string.Empty, new Vector2(620f, 88f),
 				new Vector2(0f, -231f), RequestSelected, 43);
@@ -226,35 +266,38 @@ namespace AstroDX.Runtime.Presentation
 			return false;
 		}
 
-		async void SelectSource(int source)
+		void SelectSource(int source) => _ = SelectSourceAsync(source);
+
+		internal async Task SelectSourceAsync(int source)
 		{
-			if (_busy || _sourceLoading) return;
-			// Re-selecting a shop that loaded only browser fallbacks retries its catalog instead of
-			// leaving the tab stuck on the browser flow for the rest of the session.
-			if (_source == source && !_sourceFailed && (source == 0 || source == 3 || HasNativePlan(_entries)))
-				return;
+			if (_busy || source < 0 || source >= _sourceTabs.Length) return;
+			if (_source == source && !_sourceFailed &&
+			    ((source == 0 && _majdataLoaded) || source == 3 || HasNativePlan(_entries))) return;
 			int request = ++_sourceRequest;
+			++_majdataGeneration;
+			_liveStarted = true;
+			_searchPending = _majdataLoading = false;
 			_source = source;
 			_page = _selectedRow = 0;
 			_sourceLoading = _sourceFailed = false;
 			_message = string.Empty;
-			if (_search != null && _search.text.Length != 0)
-				_search.SetTextWithoutNotify(string.Empty);
-			_searchText = string.Empty;
+			CloseSearchPopup();
+			_search.SetTextWithoutNotify(string.Empty);
+			_searchText = _query.Search = string.Empty;
 			_searchDirty = true;
 			if (source == 0)
 			{
-				// The curated recommendations show at once; the live directory replaces them
-				// as its first page arrives, so the tab is never empty while it loads.
-				_entries = _majdataEntries.Count != 0 ? _majdataEntries.ToArray() : OnlineCatalog.Entries;
-				RefreshPage();
-				LoadMajdataPage(_majdataEntries.Count == 0 ? 0 : _majdataNextPage);
+				if (_majdataLoaded && _majdataSearch.Length == 0 && _majdataSort == ServerSortToken)
+				{
+					_entries = _majdataEntries;
+					RefreshPage();
+					return;
+				}
+				await LoadMajdataPageAsync(0, replace: true);
 				return;
 			}
-			else if (source == 3)
-				_entries = WebSources;
-			else if (_sourceItems.TryGetValue(source, out var cached) && HasNativePlan(cached))
-				_entries = cached;
+			if (source == 3) _entries = WebSources;
+			else if (_sourceItems.TryGetValue(source, out var cached) && HasNativePlan(cached)) _entries = cached;
 			else
 			{
 				_entries = Array.Empty<OnlineCatalog.Entry>();
@@ -262,32 +305,25 @@ namespace AstroDX.Runtime.Presentation
 				RefreshPage();
 				try
 				{
-					var entries = await Task.Run(() => source switch
-					{
-						1 => CommunityChartCatalog.LoadInote(),
-						2 => CommunityChartCatalog.LoadWmc(),
-						4 => CommunityChartCatalog.LoadTalo(),
-						_ => Array.Empty<OnlineCatalog.Entry>(),
-					});
-					// A slower request must not overwrite the source the player has since picked.
-					if (request != _sourceRequest || _status == null) return;
-					_sourceItems[source] = entries;
+					var entries = await _loadCommunity(source);
+					if (request != _sourceRequest || _panel == null) return;
+					_sourceItems[source] = entries ?? Array.Empty<OnlineCatalog.Entry>();
 					_sourceLoading = false;
-					_entries = entries;
+					_entries = _sourceItems[source];
 				}
 				catch (Exception error)
 				{
-					if (request != _sourceRequest || _status == null) return;
+					if (request != _sourceRequest || _panel == null) return;
 					_sourceLoading = false;
 					_sourceFailed = true;
 					Debug.LogWarning("[AstroDX] Community catalog: " + error.Message);
 				}
 			}
+			_searchDirty = true;
 			RefreshPage();
 		}
 
-		bool IsInstalled(OnlineCatalog.Entry entry) => entry != null &&
-			entry.Plan == OnlineCatalog.DownloadPlan.None && (
+		bool IsInstalled(OnlineCatalog.Entry entry) => entry != null && (
 			(entry.Id != Guid.Empty && _installed.Contains(entry.Id)) ||
 			(entry.Key != null && _installedCommunity.Contains(entry.Key)));
 
@@ -335,7 +371,7 @@ namespace AstroDX.Runtime.Presentation
 				: _message;
 			// Source-loading text must not erase the import progress/result of another shop once its
 			// catalog is in: a download from INOTE, AWMC or TaloBot reports through this same rail.
-			if (_source != 0)
+			if (!_busy)
 			{
 				if (_sourceLoading)
 					_status.text = _labels.Get(UiText.SourceLoading);
@@ -343,6 +379,8 @@ namespace AstroDX.Runtime.Presentation
 					_status.text = _labels.Get(UiText.SourceFailed);
 				else if (!_busy && string.IsNullOrWhiteSpace(_message))
 					_status.text = string.Empty;
+				if (_source == 0 && _majdataLoaded && !_sourceLoading && !_sourceFailed && string.IsNullOrWhiteSpace(_message))
+					_status.text = _labels.Format(UiText.LoadedCharts, _majdataEntries.Count);
 			}
 			bool progressVisible = _source != 3 && _busy && _stage >= 0;
 			bool determinate = progressVisible && (_stage == 0 || _stage == 1) && _total > 0;
@@ -373,44 +411,75 @@ namespace AstroDX.Runtime.Presentation
 		internal void ApplySearch(string value)
 		{
 			_searchText = value ?? string.Empty;
+			_query.Search = _searchText;
 			_searchDirty = true;
 			_page = _selectedRow = 0;
+			if (_source == 0)
+			{
+				++_majdataGeneration; // typing makes an older response obsolete immediately
+				_majdataLoading = _sourceLoading = false;
+				_searchPending = true;
+				_searchDebounce = 0.35f;
+			}
 			RefreshPage();
 		}
 
-		/// <summary>
-		///     Keeps the filter in step with the field: the system keyboard takes input focus while it is
-		///     up and the field can lose its text on close, so the filter is driven from the field itself.
-		/// </summary>
+		internal void TickRemoteQueries(float dt)
+		{
+			if (_panel == null || !_panel.gameObject.activeInHierarchy) return;
+			if (!_liveStarted)
+			{
+				_liveStarted = true;
+				if (_source == 0 && !_majdataLoaded && !_searchPending)
+					PendingRequest = LoadMajdataPageAsync(0, replace: true);
+			}
+			if (!_searchPending || _source != 0) return;
+			_searchDebounce -= Mathf.Max(0f, dt);
+			if (_searchDebounce > 0f) return;
+			_searchPending = false;
+			PendingRequest = LoadMajdataPageAsync(0, replace: true);
+		}
+
+		void Suspend()
+		{
+			CloseSearchPopup();
+			++_sourceRequest;
+			++_majdataGeneration;
+			_sourceLoading = _majdataLoading = false;
+			_liveStarted = false;
+		}
+
 		sealed class SearchSync : MonoBehaviour
 		{
 			internal OnlineCatalogPanel Owner;
 			internal InputField Field;
-
 			void LateUpdate()
 			{
-				if (Field == null || Owner == null || !Field.gameObject.activeInHierarchy) return;
-				string current = Field.text ?? string.Empty;
-				if (current != Owner.SearchText)
-					Owner.ApplySearch(current);
+				if (Owner == null) return;
+				Owner.TickRemoteQueries(Time.unscaledDeltaTime);
+				if (Field != null && Field.gameObject.activeInHierarchy && Field.text != Owner.SearchText)
+					Owner.ApplySearch(Field.text);
 			}
+			void OnDisable() => Owner?.Suspend();
 		}
 
 		/// <summary>Opens or closes the search bar. Opening focuses the field, which summons the system keyboard.</summary>
 		public void ToggleSearchPopup()
 		{
-			bool show = !_searchPopup.gameObject.activeSelf;
-			_searchPopup.gameObject.SetActive(show);
-			if (show)
-			{
-				_searchPopup.SetAsLastSibling();
-				_search.ActivateInputField();
-			}
-			else
-			{
-				_search.DeactivateInputField();
-			}
+			if (_searchPopup.gameObject.activeSelf) { CloseSearchPopup(); return; }
+			if (_busy || !SourceSearches(_source)) return;
+			_searchPopup.SetAsLastSibling();
+			_searchPopup.gameObject.SetActive(true);
+			_search.interactable = true;
+			_search.ActivateInputField();
 			RefreshControls();
+		}
+
+		void CloseSearchPopup()
+		{
+			if (_searchPopup == null || !_searchPopup.gameObject.activeSelf) return;
+			_searchPopup.gameObject.SetActive(false);
+			_search.DeactivateInputField();
 		}
 
 		void ClearSearch()
@@ -421,33 +490,37 @@ namespace AstroDX.Runtime.Presentation
 				ApplySearch(string.Empty);
 		}
 
-		/// <summary>The current source's charts that match every word of the search text.</summary>
-		IReadOnlyList<OnlineCatalog.Entry> VisibleEntries()
+		IReadOnlyList<OnlineCatalog.Entry> VisibleEntries() => _source == 3 ? _entries :
+			_query.Entries(_entries, !(_source == 0 && _majdataLoaded && _majdataSearch == _searchText));
+
+		internal void SetFilters(int difficulty, int band, ChartListSort sort)
 		{
-			if (!SourceSearches(_source) || _searchText.Length == 0)
-				return _entries;
-
-			string[] terms = _searchText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-			var hits = new List<OnlineCatalog.Entry>();
-			foreach (var entry in _entries)
-			{
-				bool all = true;
-				foreach (string term in terms)
-					if (!Contains(entry.Title, term) && !Contains(entry.Artist, term))
-					{
-						all = false;
-						break;
-					}
-
-				if (all)
-					hits.Add(entry);
-			}
-			return hits;
+			string previousSort = ServerSortToken;
+			_query.Difficulty = Mathf.Clamp(difficulty, 0, 7);
+			_query.LevelBand = Mathf.Clamp(band, 0, 7);
+			_query.Sort = sort;
+			_searchDirty = true;
+			_page = _selectedRow = 0;
+			RefreshPage();
+			if (_source == 0 && _liveStarted && previousSort != ServerSortToken)
+				PendingRequest = LoadMajdataPageAsync(0, replace: true);
 		}
 
-		static bool Contains(string text, string term) =>
-			!string.IsNullOrEmpty(text) &&
-			text.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0;
+		void ChangeFilter(int filter)
+		{
+			if (_busy) return;
+			int difficulty = filter == 0 ? (_query.Difficulty + 1) % 8 : _query.Difficulty;
+			int band = filter == 1 ? (_query.LevelBand + 1) % 8 : _query.LevelBand;
+			int sorts = _source == 0 ? 8 : 5;
+			ChartListSort sort = filter == 2 ? (ChartListSort)(((int)_query.Sort + 1) % sorts) : _query.Sort;
+			SetFilters(difficulty, band, sort);
+		}
+
+		string ServerSortToken => _query.Sort switch
+		{
+			ChartListSort.HighestRated => "topp", ChartListSort.MostDownloaded => "playp",
+			ChartListSort.MostCommented => "commp", _ => string.Empty
+		};
 
 		/// <summary>
 		///     The search box. A UGUI <see cref="InputField" /> hands focus to the platform input method, so
@@ -463,6 +536,13 @@ namespace AstroDX.Runtime.Presentation
 			Text placeholder = Arcade.Display(box.transform, "Placeholder", string.Empty, 28, TextAnchor.MiddleLeft,
 				new Vector2(658f, 44f), Vector2.zero, Arcade.Muted, 20);
 			placeholder.horizontalOverflow = HorizontalWrapMode.Overflow;
+			foreach (Text label in new[] { text, placeholder })
+			{
+				label.rectTransform.anchorMin = Vector2.zero;
+				label.rectTransform.anchorMax = Vector2.one;
+				label.rectTransform.offsetMin = new Vector2(14f, 4f);
+				label.rectTransform.offsetMax = new Vector2(-14f, -4f);
+			}
 
 			var field = box.gameObject.AddComponent<InputField>();
 			field.textComponent = text;
@@ -474,72 +554,78 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 
-		/// <summary>
-		///     Fetches one page of the Majdata.Net directory (30 charts) and appends it to the tab;
-		///     <paramref name="replace"/> starts over for a new query. Stale responses - a page the
-		///     player paged past, or results for a query they have since typed - are dropped.
-		/// </summary>
-		async void LoadMajdataPage(int page, bool replace = false)
+		/// <summary>Fetch one server page, tied to its source, query and sort. No late response may
+		///     replace a different source or a newer query. The last partial UI page is filled before
+		///     advancing it, so records 30..34 do not disappear between 30-item server pages.</summary>
+		internal async Task LoadMajdataPageAsync(int page, bool replace = false)
 		{
-			if (!replace && (_majdataLoading || !_majdataHasMore)) return;
+			if (_source != 0 || (!replace && (_majdataLoading || !_majdataHasMore))) return;
 			int generation = ++_majdataGeneration;
-			_majdataLoading = true;
+			int request = _sourceRequest;
+			string search = _searchText;
+			string sort = ServerSortToken;
+			_searchPending = false;
+			_majdataLoading = _sourceLoading = true;
+			_sourceFailed = false;
 			if (replace)
 			{
+				bool recommendations = !_majdataLoaded && _majdataEntries.Count == 0 && search.Length == 0;
 				_majdataEntries.Clear();
+				_majdataIds.Clear();
 				_majdataNextPage = 0;
 				_majdataHasMore = true;
-				_entries = _majdataEntries;
+				_majdataLoaded = false;
+				_entries = recommendations ? OnlineCatalog.Entries : _majdataEntries;
+				_page = _selectedRow = 0;
 			}
-			if (_majdataEntries.Count == 0)
-			{
-				_sourceLoading = true;
-				_sourceFailed = false;
-			}
+			_majdataSearch = search;
+			_majdataSort = sort;
+			_searchDirty = true;
 			RefreshPage();
 			OnlineCatalog.Entry[] items = null;
 			string failure = null;
-			try { items = await Task.Run(() => CommunityChartCatalog.LoadMajdata(page, string.Empty)); }
+			try { items = await _loadMajdata(page, search, sort); }
 			catch (Exception error) { failure = error.Message; }
-			if (generation != _majdataGeneration || _status == null) return;
-			_majdataLoading = false;
-			_sourceLoading = false;
+			if (generation != _majdataGeneration || request != _sourceRequest || _source != 0 ||
+			    search != _searchText || sort != ServerSortToken || _panel == null) return;
+			_majdataLoading = _sourceLoading = false;
 			if (failure != null)
 			{
-				_sourceFailed = _majdataEntries.Count == 0;
+				_sourceFailed = true;
 				Debug.LogWarning("[AstroDX] Majdata directory: " + failure);
 				RefreshPage();
 				return;
 			}
+			items ??= Array.Empty<OnlineCatalog.Entry>();
+			int added = 0;
+			foreach (var item in items)
+				if (item != null && _majdataIds.Add(item.Id)) { _majdataEntries.Add(item); added++; }
 			_majdataNextPage = page + 1;
-			_majdataHasMore = items.Length != 0;
-			_majdataEntries.AddRange(items);
-			_entries = _majdataEntries.ToArray();
+			_majdataHasMore = items.Length != 0 && added != 0;
+			_majdataLoaded = true;
+			_entries = _majdataEntries;
+			_searchDirty = true;
 			RefreshPage();
 		}
 
 		void ChangePage(int delta)
 		{
 			int page = _page + delta;
-			if (_busy || page < 0)
-				return;
-			// The Majdata directory only arrives a page at a time, and its 30-chart pages never
-			// line up with the eight-row window: stepping past the fetched part asks for the next
-			// directory page instead of refusing the move.
-			if (_source == 0 && page >= PageCount && _majdataHasMore)
+			if (_busy || _sourceLoading || page < 0) return;
+			if (_source == 0 && _majdataHasMore && page >= PageCount)
 			{
-				_page = page;
-				_selectedRow = 0;
-				LoadMajdataPage(_majdataNextPage);
-				RefreshPage();
+				// Loading does not advance beyond a partly filled page: show its newly filled slots
+				// first, then let the next press advance to the following UI page.
+				PendingRequest = LoadMajdataPageAsync(_majdataNextPage);
 				return;
 			}
-			if (page >= PageCount)
-				return;
-
+			if (page >= PageCount) return;
 			_page = page;
 			_selectedRow = 0;
 			RefreshPage();
+			if (_source == 0 && _majdataLoaded && _majdataHasMore &&
+			    (page + 1) * RowsPerPage > Visible.Count)
+				PendingRequest = LoadMajdataPageAsync(_majdataNextPage);
 		}
 
 		void SelectRow(int row)
@@ -590,7 +676,8 @@ namespace AstroDX.Runtime.Presentation
 					? $"{_labels.Get(UiText.CatalogDownloaded)} · {entry.Artist}" : entry.Artist;
 			}
 
-			_pageLabel.text = PageCount > 0 ? $"{_page + 1} / {PageCount}" : "";
+			_pageLabel.text = PageCount > 0 ? $"{_page + 1} / {PageCount}" +
+				(_source == 0 && _majdataLoaded && _majdataHasMore ? "+" : "") : "";
 			_catalogTitle.text = _source == 0 ? _labels.Get(UiText.MajdataCatalog) :
 				_source == 1 ? "INOTE" : _source == 2 ? "AWMC-MaiArchive" : _source == 4 ? "TaloBot" : _labels.Get(UiText.MoreSources);
 			RefreshSelection();
@@ -609,7 +696,8 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			OnlineCatalog.Entry entry = SelectedEntry;
-			_trackTitle.text = entry?.Title ?? _catalogTitle.text;
+			_trackTitle.text = entry?.Title ?? (_sourceLoading ? _catalogTitle.text : _labels.Get(UiText.NoMatchingCharts));
+			_difficultyMissing.gameObject.SetActive(entry != null && entry.Difficulties.Count == 0);
 			_trackArtist.text = entry?.Artist ?? "";
 			for (int i = 0; i < DifficultySlots; i++)
 			{
@@ -621,40 +709,43 @@ namespace AstroDX.Runtime.Presentation
 				OnlineCatalog.Difficulty difficulty = entry.Difficulties[i];
 				string name = UiLocalization.DifficultyName(_labels.Language, difficulty.Name);
 				_difficultyLabels[i].text = $"{name} {difficulty.Level}";
-				_difficultyChips[i].color = difficulty.Name switch
+				_difficultyChips[i].color = ChartBrowseQuery.DifficultyId(difficulty.Name) switch
 				{
-					"Basic" => Arcade.Cyan,
-					"Advanced" => Arcade.Yellow,
-					"Expert" => Arcade.Pink,
-					"Master" => Arcade.Lilac,
-					_ => Arcade.Tint
+					2 => Arcade.Cyan, 3 => Arcade.Yellow, 4 => Arcade.Pink, 5 => Arcade.Lilac,
+					6 => Color.white, _ => Arcade.Tint
 				};
 			}
 		}
 
 		void RefreshControls()
 		{
-			foreach (Button row in _rows)
-				row.interactable = !_busy;
-			_previousPage.interactable = !_busy && _page > 0;
-			_nextPage.interactable = !_busy && _page < PageCount - 1;
+			bool idle = !_busy && !_sourceLoading && !_searchPending;
+			foreach (Button row in _rows) row.interactable = idle;
+			_previousPage.interactable = idle && _page > 0;
+			bool more = _source == 0 && _majdataHasMore;
+			_nextPage.interactable = idle && (_page < PageCount - 1 || more);
+			UiBuilder.SetButtonLabel(_nextPage, _labels.Get(more && _page >= PageCount - 1
+				? UiText.LoadMoreCharts : UiText.Next));
 			for (int i = 0; i < _sourceTabs.Length; i++)
 			{
 				_sourceTabs[i].interactable = !_busy;
 				Arcade.SetSelected(_sourceTabs[i], i == _source);
 			}
-			_download.interactable = !_busy && SelectedEntry != null &&
-				(SelectedEntry.Plan != OnlineCatalog.DownloadPlan.None ||
-					(_source == 0 && _request != null && !IsInstalled(SelectedEntry)));
+			_download.interactable = idle && SelectedEntry != null && !IsInstalled(SelectedEntry) &&
+				(SelectedEntry.Plan != OnlineCatalog.DownloadPlan.None || (_source == 0 && _request != null));
 
-			bool search = SourceSearches(_source) && !_sourceLoading && !_sourceFailed && _entries.Count != 0;
-			_searchButton.gameObject.SetActive(search);
-			_searchButton.interactable = !_busy;
-			// The popup hides whenever it loses its reason to exist: a source without a list
-			// or a reload.
-			if (!search && _searchPopup.gameObject.activeSelf)
-				_searchPopup.gameObject.SetActive(false);
-			_searchClear.gameObject.SetActive(_searchPopup.gameObject.activeSelf && _search.text.Length != 0);
+			bool search = SourceSearches(_source);
+			foreach (Button filter in new[] { _difficultyFilter, _levelFilter, _sortFilter, _searchButton })
+			{
+				filter.gameObject.SetActive(search);
+				filter.interactable = !_busy;
+			}
+			UiBuilder.SetButtonLabel(_difficultyFilter, _labels.Get(_query.DifficultyLabel));
+			UiBuilder.SetButtonLabel(_levelFilter, _labels.Get(UiText.LevelFilter) + " " +
+				(_query.LevelLabel ?? _labels.Get(UiText.FilterAll)));
+			UiBuilder.SetButtonLabel(_sortFilter, _labels.Get(_query.SortLabel));
+			if (!search) CloseSearchPopup();
+			_searchClear.gameObject.SetActive(_search.text.Length != 0);
 		}
 	}
 }

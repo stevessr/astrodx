@@ -39,6 +39,16 @@ namespace AstroDX.Runtime.Presentation
 		const int ListRows = 7;
 		const int MaxInlineDiffs = 5;
 
+		// Library list bands (panel-local Y): toolbar, title, six rows, pager and import rail each
+		// own a band, so the last row can never reach into the pager (row 5 ends at y -204, the
+		// pager starts at -223) and the import buttons clear the status rail below them.
+		const float LibraryToolbarY = 273f;
+		const float LibraryTitleY = 224f;
+		const float LibraryRowFirstY = 146f;
+		const float LibraryRowPitch = 64f;
+		const float LibraryPagerY = -250f;
+		const float LibraryImportY = -318f;
+
 		/// <summary>Pause board: the HUD canvas at 0.6625 scale, leaving a control card column on the right.</summary>
 		const float PauseBoardScale = 0.6625f;
 		static readonly Vector2 PauseBoardPosition = new(-140f, 16f);
@@ -86,6 +96,17 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text[] _songTitles = new Text[LibraryRows];
 		readonly Text[] _songArtists = new Text[LibraryRows];
 		readonly Image[] _songMarkers = new Image[LibraryRows];
+
+		// Local library browse filters sharing ChartBrowseQuery with the online shop; the order
+		// list holds filtered song indices that address the original library array.
+		readonly ChartBrowseQuery _query = new();
+		readonly List<int> _libraryOrder = new();
+		// Source chart indices of the selected song that the difficulty subset shows, in order.
+		readonly List<int> _diffOrder = new();
+		readonly Button _difficultyFilter;
+		readonly Button _levelFilter;
+		readonly Button _sortFilter;
+		readonly Text[] _filterLabels;
 
 		// Inline maimai track/difficulty card inside LibraryPanel.
 		readonly RawImage _cardCover;
@@ -219,7 +240,8 @@ namespace AstroDX.Runtime.Presentation
 
 			_library    = BuildLibrary(out _libraryStatus, out _libraryPage, out _previousSongPage, out _nextSongPage,
 				out _cardCover, out _cardTitle, out _cardArtist,
-				out _cardDesigner, out _previousDiffPage, out _nextDiffPage, out _difficultyPage, out _startButton, out _startSummary);
+				out _cardDesigner, out _previousDiffPage, out _nextDiffPage, out _difficultyPage, out _startButton, out _startSummary,
+				out _difficultyFilter, out _levelFilter, out _sortFilter, out _filterLabels);
 			_difficulty = BuildDifficulty(out _difficultyTitle);
 			_skins      = BuildSkins(out _skinAttribution, out _skinDiagnostics);
 			_settings   = BuildSettings(out _settingsStatus);
@@ -332,7 +354,11 @@ namespace AstroDX.Runtime.Presentation
 			out Button nextDiffPage,
 			out Text difficultyPage,
 			out Button startButton,
-			out Text startSummary)
+			out Text startSummary,
+			out Button difficultyFilter,
+			out Button levelFilter,
+			out Button sortFilter,
+			out Text[] filterLabels)
 		{
 			var panel = BuildBase("LibraryPanel");
 			BuildTopNavTabs(panel, UiPanel.Library);
@@ -345,39 +371,55 @@ namespace AstroDX.Runtime.Presentation
 
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(644f, 648f), new Vector2(-426f, -33f));
 			Label(panel, "LibraryTitle", UiText.SongSelect, 43, TextAnchor.MiddleLeft,
-				new Vector2(395f, 58f), new Vector2(-522f, 250f), Arcade.Ink);
-			page = Arcade.Display(panel, "Page", "1 / 1", 28, TextAnchor.MiddleRight,
-				new Vector2(124f, 58f), new Vector2(-426f, -230f), Arcade.Muted);
+				new Vector2(395f, 42f), new Vector2(-522f, LibraryTitleY), Arcade.Ink);
+
+			// Browse toolbar: difficulty, level band and sort each cycle through the shared query.
+			Transform toolbar = Arcade.Panel(panel, "LibraryToolbar", Arcade.Tint,
+				new Vector2(644f, 48f), new Vector2(-426f, LibraryToolbarY)).transform;
+			var filterLabelArray = new Text[3];
+			Button MakeFilter(string name, int slot, Action action)
+			{
+				Button filter = Arcade.Button(toolbar, name, string.Empty, new Vector2(206f, 48f),
+					new Vector2(-215f + slot * 215f, 0f), action, 24);
+				filterLabelArray[slot] = filter.transform.Find("Label").GetComponent<Text>();
+				return filter;
+			}
+			difficultyFilter = MakeFilter("DifficultyFilter", 0, () => CycleDifficultyFilter(1));
+			levelFilter = MakeFilter("LevelFilter", 1, () => CycleLevelFilter(1));
+			sortFilter = MakeFilter("SortFilter", 2, () => CycleSortFilter(1));
+			filterLabels = filterLabelArray;
 
 			for (int i = 0; i < LibraryRows; i++)
 			{
 				var rowIndex = i;
-				var button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(592f, 66f),
-					new Vector2(-426f, 179f - i * 70f), () => OnSongRowClicked(_songPage * LibraryRows + rowIndex), 31);
+				var button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(592f, 60f),
+					new Vector2(-426f, LibraryRowFirstY - i * LibraryRowPitch), () => OnSongRowClicked(rowIndex), 31);
 				_songRows[i] = button;
 				_songTitles[i] = button.transform.Find("Label").GetComponent<Text>();
 				_songTitles[i].alignment = TextAnchor.MiddleLeft;
-				_songTitles[i].rectTransform.sizeDelta = new Vector2(514f, 37f);
-				_songTitles[i].rectTransform.anchoredPosition = new Vector2(13f, 11f);
+				_songTitles[i].rectTransform.sizeDelta = new Vector2(514f, 34f);
+				_songTitles[i].rectTransform.anchoredPosition = new Vector2(13f, 10f);
 				_songArtists[i] = Arcade.Display(button.transform, "Artist", "", 22, TextAnchor.MiddleLeft,
-					new Vector2(514f, 26f), new Vector2(13f, -17f), Arcade.Muted, 18);
+					new Vector2(514f, 24f), new Vector2(13f, -16f), Arcade.Muted, 18);
 				_songMarkers[i] = Arcade.Panel(button.transform, "SelectedMarker", Arcade.Cyan,
 					new Vector2(8f, 42f), new Vector2(-273f, 0f));
 			}
 
-			previousSongPage = Button(panel, "PrevPage", UiText.Previous, new Vector2(190f, 58f), new Vector2(-627f, -230f),
+			page = Arcade.Display(panel, "Page", "1 / 1", 28, TextAnchor.MiddleRight,
+				new Vector2(124f, 54f), new Vector2(-426f, LibraryPagerY), Arcade.Muted);
+			previousSongPage = Button(panel, "PrevPage", UiText.Previous, new Vector2(190f, 54f), new Vector2(-627f, LibraryPagerY),
 				() => ChangeSongPage(-1), 31);
-			nextSongPage = Button(panel, "NextPage", UiText.Next, new Vector2(190f, 58f), new Vector2(-225f, -230f),
+			nextSongPage = Button(panel, "NextPage", UiText.Next, new Vector2(190f, 54f), new Vector2(-225f, LibraryPagerY),
 				() => ChangeSongPage(1), 31);
 #if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
-			Arcade.Paint(Button(panel, "Import", UiText.ImportFiles, new Vector2(192f, 57f),
-				new Vector2(-575f, -306f), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
-			Button(panel, "Refresh", UiText.Rescan, new Vector2(184f, 57f), new Vector2(-278f, -306f),
+			Arcade.Paint(Button(panel, "Import", UiText.ImportFiles, new Vector2(192f, 52f),
+				new Vector2(-575f, LibraryImportY), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
+			Button(panel, "Refresh", UiText.Rescan, new Vector2(184f, 52f), new Vector2(-278f, LibraryImportY),
 				() => RefreshRequested?.Invoke(), 28);
 #else
-			Arcade.Paint(Button(panel, "Import", UiText.ImportRefresh, new Vector2(290f, 57f),
-				new Vector2(-576f, -306f), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
-			Button(panel, "Refresh", UiText.Rescan, new Vector2(280f, 57f), new Vector2(-283f, -306f),
+			Arcade.Paint(Button(panel, "Import", UiText.ImportRefresh, new Vector2(290f, 52f),
+				new Vector2(-576f, LibraryImportY), () => ImportRequested?.Invoke(), 28), Arcade.Lilac, Arcade.Ink);
+			Button(panel, "Refresh", UiText.Rescan, new Vector2(280f, 52f), new Vector2(-283f, LibraryImportY),
 				() => RefreshRequested?.Invoke(), 28);
 #endif
 
@@ -457,45 +499,64 @@ namespace AstroDX.Runtime.Presentation
 			return panel;
 		}
 
-		void OnSongRowClicked(int songIndex)
+		void OnSongRowClicked(int slot)
 		{
-			if (_libraryIndex?.Songs == null || songIndex < 0 || songIndex >= _libraryIndex.Songs.Length)
+			// Rows show the filtered order, so a slot maps to a real library song through it.
+			int view = _songPage * LibraryRows + slot;
+			if (view < 0 || view >= _libraryOrder.Count)
 				return;
 
-			SelectSong(songIndex);
+			SelectSong(_libraryOrder[view]);
 		}
 
 		SongRecord SelectedSong => _selectedSongIndex >= 0 && _selectedSongIndex < _songCount
 			? _libraryIndex.Songs[_selectedSongIndex]
 			: null;
 
+		/// <summary>
+		///     The selected song while the active filter still lists it. The selection itself survives
+		///     filter changes and empty results, but the card and Start only react to a song the
+		///     player can actually see and launch.
+		/// </summary>
+		SongRecord CardSong => _selectedSongIndex >= 0 && _selectedSongIndex < _songCount
+			&& _libraryOrder.Contains(_selectedSongIndex)
+			? _libraryIndex.Songs[_selectedSongIndex]
+			: null;
+
 		void ChangeSongPage(int delta)
 		{
-			int firstSong = (_songPage + delta) * LibraryRows;
-			if (firstSong < 0 || firstSong >= _songCount)
+			int page = _songPage + delta;
+			if (page < 0 || page > LibraryMaxPage())
 				return;
 
-			SelectSong(firstSong);
+			_songPage = page;
+			if (page * LibraryRows < _libraryOrder.Count)
+				SetSelection(_libraryOrder[page * LibraryRows]);
+			RefreshLibraryRows();
+			RefreshSelectedCard();
 			SongPageChanged?.Invoke(_songPage);
 		}
 
 		void ChangeDifficultyPage(int delta)
 		{
-			int firstDifficulty = (_selectedDiffIndex / MaxInlineDiffs + delta) * MaxInlineDiffs;
-			int count = SelectedSong?.Difficulties?.Length ?? 0;
-			if (firstDifficulty < 0 || firstDifficulty >= count)
+			if (_diffOrder.Count == 0)
 				return;
 
-			_selectedDiffIndex = firstDifficulty;
+			int page = DiffPage() + delta;
+			if (page < 0 || page * MaxInlineDiffs >= _diffOrder.Count)
+				return;
+
+			_selectedDiffIndex = _diffOrder[page * MaxInlineDiffs];
 			RefreshSelectedCard();
 		}
 
 		void OnInlineDifficultyClicked(int slot)
 		{
-			int diffIndex = _selectedDiffIndex / MaxInlineDiffs * MaxInlineDiffs + slot;
-			if (diffIndex >= (SelectedSong?.Difficulties?.Length ?? 0))
+			int position = DiffPage() * MaxInlineDiffs + slot;
+			if (position >= _diffOrder.Count)
 				return;
 
+			int diffIndex = _diffOrder[position];
 			if (_selectedDiffIndex == diffIndex)
 			{
 				OnStartClicked();
@@ -504,6 +565,13 @@ namespace AstroDX.Runtime.Presentation
 
 			_selectedDiffIndex = diffIndex;
 			RefreshSelectedCard();
+		}
+
+		/// <summary>Page of the currently selected chart inside the visible difficulty subset.</summary>
+		int DiffPage()
+		{
+			int position = _diffOrder.IndexOf(_selectedDiffIndex);
+			return position < 0 ? 0 : position / MaxInlineDiffs;
 		}
 
 		int _credits;
@@ -530,6 +598,8 @@ namespace AstroDX.Runtime.Presentation
 		{
 			if (_libraryIndex?.Songs == null || _selectedSongIndex < 0 || _selectedSongIndex >= _libraryIndex.Songs.Length)
 				return;
+			if (_libraryOrder.IndexOf(_selectedSongIndex) < 0)
+				return; // filtered out or empty results: Start stays unavailable
 
 			if (_credits < _coinCost) { RefreshCoins(); return; }
 			_credits -= _coinCost;
@@ -556,7 +626,12 @@ namespace AstroDX.Runtime.Presentation
 		void SetSelection(int songIndex, int? difficultyIndex = null)
 		{
 			_selectedSongIndex = songIndex >= 0 && songIndex < _songCount ? songIndex : -1;
-			_songPage = Math.Max(0, _selectedSongIndex) / LibraryRows;
+			int view = _libraryOrder.IndexOf(_selectedSongIndex);
+			if (view >= 0)
+				_songPage = view / LibraryRows;
+			else if (_songPage > LibraryMaxPage())
+				_songPage = LibraryMaxPage();
+
 			var difficulties = SelectedSong?.Difficulties ?? Array.Empty<DifficultyRecord>();
 			int previous = difficultyIndex.HasValue
 				? Array.FindIndex(difficulties, chart => chart.Index == difficultyIndex.Value)
@@ -577,13 +652,16 @@ namespace AstroDX.Runtime.Presentation
 				_libraryIndex = index;
 				var songs = index?.Songs ?? Array.Empty<SongRecord>();
 				_songCount = songs.Length;
+				RequeryLibrary();
 
 				int retained = previousSong == null ? -1 : Array.FindIndex(songs, song =>
 					ReferenceEquals(song, previousSong) || (!string.IsNullOrEmpty(previousSong.Id) && song.Id == previousSong.Id));
 				if (retained >= 0)
 					SetSelection(retained, previousDifficulty);
 				else
-					SetSelection(Math.Min(_songPage * LibraryRows, _songCount - 1));
+					SetSelection(_libraryOrder.Count > 0
+						? _libraryOrder[Math.Min(_songPage * LibraryRows, _libraryOrder.Count - 1)]
+						: -1);
 			}
 
 			RefreshLibraryRows();
@@ -610,23 +688,79 @@ namespace AstroDX.Runtime.Presentation
 				: string.IsNullOrEmpty(summary) ? _scanStatus : summary + " · " + _scanStatus;
 		}
 
+		/// <summary>Max song page for the current filtered order.</summary>
+		int LibraryMaxPage() => _libraryOrder.Count == 0 ? 0 : (_libraryOrder.Count - 1) / LibraryRows;
+
+		/// <summary>
+		///     Re-runs the browse query after data or filter changes: rebuilds the filtered order,
+		///     follows the selection to its new page, snaps the highlighted chart into the filter
+		///     and refreshes the toolbar captions, rows and card.
+		/// </summary>
+		void RequeryLibrary()
+		{
+			_libraryOrder.Clear();
+			_libraryOrder.AddRange(_query.SongOrder(_libraryIndex?.Songs));
+
+			int selectionView = _libraryOrder.IndexOf(_selectedSongIndex);
+			if (selectionView >= 0)
+				_songPage = selectionView / LibraryRows;
+			else if (_songPage > LibraryMaxPage())
+				_songPage = LibraryMaxPage();
+
+			RefreshLibraryFilterButtons();
+			RefreshLibraryRows();
+			RefreshSelectedCard();
+		}
+
+		void CycleDifficultyFilter(int delta)
+		{
+			_query.Difficulty = (_query.Difficulty + delta + 8) % 8;
+			RequeryLibrary();
+		}
+
+		void CycleLevelFilter(int delta)
+		{
+			_query.LevelBand = (_query.LevelBand + delta + 8) % 8;
+			RequeryLibrary();
+		}
+
+		void CycleSortFilter(int delta)
+		{
+			// Local browse only cycles the five client-sideable sorts (Source..LevelDescending);
+			// the server-only sorts appended to the enum belong to the online shop.
+			_query.Sort = (ChartListSort)(((int)_query.Sort + delta + 5) % 5);
+			RequeryLibrary();
+		}
+
+		/// <summary>Toolbar captions show the active difficulty, level band and sort.</summary>
+		void RefreshLibraryFilterButtons()
+		{
+			if (_filterLabels == null || _filterLabels[0] == null)
+				return;
+			_filterLabels[0].text = _labels.Get(_query.DifficultyLabel);
+			_filterLabels[1].text = _query.LevelBand == 0
+				? _labels.Get(UiText.FilterAll)
+				: _labels.Get(UiText.LevelFilter) + " " + _query.LevelLabel;
+			_filterLabels[2].text = _labels.Get(_query.SortLabel);
+		}
+
 		void RefreshLibraryRows()
 		{
-			var maxPage = _songCount == 0 ? 0 : (_songCount - 1) / LibraryRows;
+			int maxPage = LibraryMaxPage();
 			if (_songPage > maxPage)
 				_songPage = maxPage;
 
 			for (var i = 0; i < LibraryRows; i++)
 			{
-				var songIndex = _songPage * LibraryRows + i;
-				var visible = _libraryIndex?.Songs != null && songIndex < _songCount;
+				int view = _songPage * LibraryRows + i;
+				bool visible = view < _libraryOrder.Count;
 				UiBuilder.SetActive(_songRows[i].gameObject, visible);
 
 				if (!visible)
 					continue;
 
-				var song = _libraryIndex.Songs[songIndex];
-				bool selected = songIndex == _selectedSongIndex;
+				var song = _libraryIndex.Songs[_libraryOrder[view]];
+				bool selected = _libraryOrder[view] == _selectedSongIndex;
 				_songTitles[i].text = string.IsNullOrEmpty(song.Title) ? _labels.Get(UiText.Untitled) : song.Title;
 				_songArtists[i].text = song.Artist;
 				_songArtists[i].color = selected ? Arcade.Cyan : Arcade.Muted;
@@ -641,13 +775,16 @@ namespace AstroDX.Runtime.Presentation
 
 		void RefreshSelectedCard()
 		{
-			if (_libraryIndex?.Songs == null || _selectedSongIndex < 0 || _selectedSongIndex >= _libraryIndex.Songs.Length)
+			var song = CardSong;
+			if (song == null)
 			{
 				_cardCover.texture = null;
 				_cardCover.enabled = false;
-				_cardTitle.text = _labels.Get(_songCount == 0 ? UiText.NoSongs : UiText.SelectSong);
+				_cardTitle.text = _labels.Get(_songCount == 0 ? UiText.NoSongs
+					: _libraryOrder.Count == 0 ? UiText.NoMatchingCharts : UiText.SelectSong);
 				_cardArtist.text = string.Empty;
 				_cardDesigner.text = string.Empty;
+				_diffOrder.Clear();
 				for (var i = 0; i < MaxInlineDiffs; i++)
 					UiBuilder.SetActive(_inlineDiffButtons[i].gameObject, false);
 				_startSummary.text = string.Empty;
@@ -656,7 +793,6 @@ namespace AstroDX.Runtime.Presentation
 				return;
 			}
 
-			var song = _libraryIndex.Songs[_selectedSongIndex];
 			var coverTex = _coverLoader?.Load(song.CoverPath);
 			_cardCover.texture = coverTex;
 			_cardCover.enabled = coverTex != null;
@@ -670,12 +806,22 @@ namespace AstroDX.Runtime.Presentation
 			_cardTitle.text = string.IsNullOrEmpty(song.Title) ? _labels.Get(UiText.Untitled) : song.Title;
 			_cardArtist.text = song.Artist ?? string.Empty;
 
-			var diffs = song.Difficulties;
-			var count = diffs?.Length ?? 0;
-			if (_selectedDiffIndex < 0 || _selectedDiffIndex >= count)
-				_selectedDiffIndex = 0;
+			// The card lists exactly the difficulty subset the active filter matches. Slots map
+			// through _diffOrder to source chart indices, so Select/Start always report the real
+			// difficulty and deselecting the filter re-resolves that same chart in the full list.
+			var diffs = song.Difficulties ?? Array.Empty<DifficultyRecord>();
+			_diffOrder.Clear();
+			for (int i = 0; i < diffs.Length; i++)
+				if (!_query.HasChartFilter || _query.MatchesChart(diffs[i].Name, diffs[i].Level, diffs[i].Index))
+					_diffOrder.Add(i);
 
-			if (count > 0)
+			if (_diffOrder.Count == 0)
+				_selectedDiffIndex = -1;
+			else if (!_diffOrder.Contains(_selectedDiffIndex))
+				_selectedDiffIndex = _diffOrder[0];
+
+			int page = DiffPage();
+			if (_diffOrder.Count > 0)
 			{
 				var active = diffs[_selectedDiffIndex];
 				_cardDesigner.text = string.IsNullOrEmpty(active.Designer)
@@ -693,25 +839,24 @@ namespace AstroDX.Runtime.Presentation
 				_startSummary.text = string.Empty;
 			}
 
-			int page = _selectedDiffIndex / MaxInlineDiffs;
 			for (var i = 0; i < MaxInlineDiffs; i++)
 			{
-				int chartIndex = page * MaxInlineDiffs + i;
-				var visible = chartIndex < count;
+				int slot = page * MaxInlineDiffs + i;
+				var visible = slot < _diffOrder.Count;
 				UiBuilder.SetActive(_inlineDiffButtons[i].gameObject, visible);
 				if (!visible)
 					continue;
 
-				var diff = diffs[chartIndex];
-				bool selected = chartIndex == _selectedDiffIndex;
+				var diff = diffs[_diffOrder[slot]];
+				bool selected = _diffOrder[slot] == _selectedDiffIndex;
 				UiBuilder.SetButtonLabel(_inlineDiffButtons[i], DifficultyDisplayName(diff));
 				_inlineDiffLevels[i].text = string.IsNullOrEmpty(diff.Level) ? "—" : diff.Level;
 				_inlineDiffLevels[i].color = StyleDifficultyButton(_inlineDiffButtons[i], diff.Index, selected);
 			}
 
-			SetDifficultyPager(page, count);
+			SetDifficultyPager(page, _diffOrder.Count);
 			RefreshCoins();
-			UiBuilder.SetActive(_startButton.gameObject, count > 0);
+			UiBuilder.SetActive(_startButton.gameObject, _diffOrder.Count > 0);
 		}
 
 		void SetDifficultyPager(int page, int count)
@@ -1538,6 +1683,7 @@ namespace AstroDX.Runtime.Presentation
 
 			RefreshLibraryStatus();
 			RefreshLibraryRows();
+			RefreshLibraryFilterButtons();
 			RefreshSelectedCard();
 			RefreshSkinRows();
 			RefreshSettingsValues();

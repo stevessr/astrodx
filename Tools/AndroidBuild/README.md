@@ -47,6 +47,67 @@ Options: `--unity PATH`, `--view PATH`, `--log PATH`, `-h`.
 Both paths can be overridden with the `UNITY` / `VIEW` / `LOG` environment
 variables. `UNITY` is auto-detected from `~/Unity/Hub/Editor/*/Editor/Unity`.
 
+## Snapshot pinning and worktree safety
+
+Head mode builds a detached snapshot worktree (`--head`, default
+`~/astrodx-head`) pinned to the source repository's HEAD **at build start**,
+resolved once and named explicitly. An existing snapshot worktree is re-pinned
+to that commit on every run; re-running `git checkout HEAD` inside the worktree
+would re-resolve the worktree's own HEAD, which never moves by itself, so a
+reused snapshot would silently keep rebuilding an old commit (an earlier
+`~/astrodx-head2` sat a day behind main for exactly this reason).
+
+Because re-pinning runs `reset --hard`, the script refuses destructive
+locations before touching anything:
+
+- `--head` pointing at the live checkout, inside it, or at a directory that
+  contains the live checkout;
+- an existing path that is a plain file or a directory without `.git`;
+- a worktree whose shared `.git` directory belongs to a different repository;
+- a non-ASCII snapshot path (Unity's Android toolchain would reject it later
+  anyway).
+
+## Optional local cabinet staging
+
+The cabinet model (`Resources/Cabinet/`) and its imported artwork
+(`Art/Cabinet/Materials/`, `Art/Cabinet/Textures/`) are optional local content
+kept out of git by `.gitignore`. Before any Unity run, head mode copies them -
+plus `Resources/Cabinet.meta` when present, so the folder GUID stays stable -
+from the live tree into the snapshot. The staged files are ignored there, so
+the snapshot's `git status` stays clean. Any staging failure (unreadable
+source, full disk) aborts the build with an `error:` message before Unity is
+started.
+
+## Shell regression tests
+
+`ascii-build-tests.sh` covers the head-mode logic without Unity: it builds
+throwaway miniature git repositories, fakes the Unity executable, and asserts
+on the snapshot worktree, the fake invocation log and stdout/stderr. Cases:
+build without optional content, staging of model/artwork/folder metas with
+reference GUIDs kept resolvable, staging failure propagation, re-pinning an
+old-commit snapshot, the hand-tracking consent round trip, every refusal above,
+and `-h`. Run it with:
+
+```sh
+./Tools/AndroidBuild/ascii-build-tests.sh          # quiet
+./Tools/AndroidBuild/ascii-build-tests.sh -v       # per-test progress
+```
+
+## Checking that staged content really is in the APK
+
+Do not judge by APK file size: Unity's packaging re-packs entries into existing
+alignment padding, so two builds can differ by megabytes of player data while
+their on-disk sizes differ by only a few kilobytes. Compare the zip entries
+instead - a staged cabinet shows up as extra `assets/bin/Data/<guid>` entries
+matching the GUIDs in `DX Unity.fbx.meta` and the artwork metas:
+
+```sh
+unzip -l AstroDX-Pico-Unity/Builds/Android/AstroDX-Pico.apk | grep 4cbf0dbca1ca1a5499c4b7806ab6aac5
+```
+
+That GUID is the cabinet FBX; an empty output means the snapshot shipped
+without the machine.
+
 ## The repository root is what gets mounted
 
 The script mounts the repository root, not `AstroDX-Pico-Unity/`, because the

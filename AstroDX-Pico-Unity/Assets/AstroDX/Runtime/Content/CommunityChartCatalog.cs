@@ -154,9 +154,17 @@ namespace AstroDX.Runtime.Content
 		[Serializable]
 		sealed class InotePayload { public InoteEntry[] entries; }
 		[Serializable]
+		sealed class InoteDiff
+		{
+			public int slot;
+			public string name, level, designer;
+		}
+
+		[Serializable]
 		sealed class InoteEntry
 		{
 			public string id, slug, title, artist;
+			public InoteDiff[] difficulties;
 		}
 		/// <summary>Reads AWMC's song index feed, the list the site's own download view shows.</summary>
 		internal static IReadOnlyList<OnlineCatalog.Entry> LoadWmc() =>
@@ -364,6 +372,7 @@ namespace AstroDX.Runtime.Content
 				string title = First(entry.title);
 				if (title == null) continue;
 				string artist = First(entry.artist) ?? "";
+				var difficulties = InoteDifficulties(entry);
 				// specs.json mixes both key shapes: older charts use the numeric slug, newer ones
 				// the full entry id (for example "100017-future"). Looking up only the slug left half
 				// of the shop browser-only, so try the id as well before falling back.
@@ -375,15 +384,55 @@ namespace AstroDX.Runtime.Content
 				if (maidata == null || track == null)
 				{
 					// No verified file pair: keep the browser flow for this chart.
-					songs.Add(new OnlineCatalog.Entry(title, artist, Inote + "/" + entry.slug));
+					songs.Add(OnlineCatalog.Entry.Browser(title, artist, Inote + "/" + entry.slug, difficulties));
 					continue;
 				}
-				songs.Add(new OnlineCatalog.Entry("inote:" + entry.slug, title, artist, Inote + "/" + entry.slug,
-					OnlineCatalog.DownloadPlan.MaidataTrack, maidata + "|" + track));
+				songs.Add(OnlineCatalog.Entry.Catalog("inote:" + entry.slug, title, artist, Inote + "/" + entry.slug,
+					OnlineCatalog.DownloadPlan.MaidataTrack, maidata + "|" + track, difficulties));
 			}
 			return songs;
 		}
 
+		/// <summary>
+		///     The design's own difficulty table, in slot order. It ships in the catalog payload, so
+		///     showing it costs no extra request; charts without one keep an empty list as before.
+		///     Rows with a level but no name use the shared slot table (Easy=1 … Re:Master=6, as in
+		///     maidata's &amp;lv_N keys), and a designer-only slot without a level counts as one:
+		///     it is a real chart, it just has no rating yet. A slot appearing twice keeps its first
+		///     row, so the list never shows two "Master 13+" chips for one chart.
+		/// </summary>
+		static OnlineCatalog.Difficulty[] InoteDifficulties(InoteEntry entry)
+		{
+			var table = entry?.difficulties;
+			if (table == null)
+				return Array.Empty<OnlineCatalog.Difficulty>();
+			var rows = new List<(int Slot, OnlineCatalog.Difficulty Info)>(table.Length);
+			var seen = new HashSet<(int Slot, string Name)>();
+			foreach (var part in table)
+			{
+				if (part == null)
+					continue;
+				string level = string.IsNullOrWhiteSpace(part.level) ? null : part.level.Trim();
+				if (level == null && string.IsNullOrWhiteSpace(part.name) && string.IsNullOrWhiteSpace(part.designer))
+					continue;
+				string name = string.IsNullOrWhiteSpace(part.name)
+					? OnlineCatalog.SlotName(part.slot)
+					: part.name.Trim();
+				// One chart, one chip: the same chart repeated across slots (the one Utage entry
+				// ships the identical row on slots 2 and 3) collapses by name, not by slot, while a
+				// true repeat of a slot keeps its first row - "Master 13+" beats "Master 99".
+				// Utage is a party slot, not a rating: it lives after Re:Master in slot 7.
+				int slot = name == "Utage" ? 7 : part.slot;
+				if (!seen.Add((slot, name)))
+					continue;
+				rows.Add((slot, new OnlineCatalog.Difficulty(name, level ?? "-")));
+			}
+			rows.Sort((left, right) => left.Slot.CompareTo(right.Slot));
+			var result = new OnlineCatalog.Difficulty[rows.Count];
+			for (int i = 0; i < rows.Count; i++)
+				result[i] = rows[i].Info;
+			return result;
+		}
 		/// <summary>Resolves one INOTE spec file: absolute for the CDN, site-relative for maidata.</summary>
 		static string FileUrl(InoteSpec spec, string name)
 		{
@@ -444,8 +493,7 @@ namespace AstroDX.Runtime.Content
 		// recommendation list: 20,500 charts, 30 per page, searched server-side. Chart and track
 		// downloads keep using MajdataOnlineDownload, which talks to the same origin.
 
-		const string MajdataListUrl = "https://majdata.net/api3/api/maichart/list?sort=&page=";
-		const string MajdataSearchUrl = "https://majdata.net/api3/api/maichart/list?sort=&search=";
+		const string MajdataListUrl = "https://majdata.net/api3/api/maichart/list?sort=";
 
 		[Serializable]
 		sealed class MajdataChart
@@ -463,17 +511,20 @@ namespace AstroDX.Runtime.Content
 			{ string.Empty, "Basic", "Advanced", "Expert", "Master", "Re:Master", string.Empty };
 
 		/// <summary>
-		///     One page of the Majdata.Net chart directory (30 charts; the last page may be shorter or
-		///     empty). The site searches server-side, so a query travels as its search parameter and the
-		///     paging starts over from page zero.
+		///     One page of the Majdata.Net chart directory (the site fixes the page size; the last page
+		///     may be shorter or empty). The site searches server-side, so a query travels as its search
+		///     parameter and the paging starts over from page zero. <paramref name="sort"/> is the site's
+		///     own ordering token and travels escaped: empty keeps its newest-first default, while
+		///     "topp", "commp" and "playp" order by score, comments and downloads.
 		/// </summary>
-		internal static OnlineCatalog.Entry[] LoadMajdata(int page, string search)
-		{
-			string url = string.IsNullOrWhiteSpace(search)
-				? MajdataListUrl + Mathf.Max(0, page)
-				: MajdataSearchUrl + Uri.EscapeDataString(search.Trim()) + "&page=" + Mathf.Max(0, page);
-			return ParseMajdata(Fetch(url));
-		}
+		internal static OnlineCatalog.Entry[] LoadMajdata(int page, string search, string sort = "") =>
+			ParseMajdata(Fetch(MajdataUrl(page, search, sort)));
+
+		/// <summary>The request URL behind <see cref="LoadMajdata"/>; split out so tests can pin the escaping.</summary>
+		internal static string MajdataUrl(int page, string search, string sort) =>
+			MajdataListUrl + Uri.EscapeDataString(sort ?? "") +
+			(string.IsNullOrWhiteSpace(search) ? "" : "&search=" + Uri.EscapeDataString(search.Trim())) +
+			"&page=" + Mathf.Max(0, page);
 
 		/// <summary>Splits the directory payload into entries; the network-free half, for tests.</summary>
 		internal static OnlineCatalog.Entry[] ParseMajdata(string json)
