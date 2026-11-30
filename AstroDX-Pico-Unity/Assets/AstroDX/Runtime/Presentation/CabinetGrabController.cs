@@ -22,8 +22,15 @@ namespace AstroDX.Runtime.Presentation
 		bool _twoHands;
 		Vector3 _previousMidpoint, _previousSpan;
 		XRNode _grabHand;
-		float _grabDistance;
-		Vector3 _grabOffset;
+		// Direct drag: the cabinet keeps the offset it had to the hand at grab time and then
+		// follows the hand one to one, instead of riding a ray pivot that swings the machine
+		// across the room when the wrist turns.
+		Vector3 _handStart;          // controller position (tracking space) at grab start
+		Vector3 _boardStart;         // board position (tracking space) at grab start
+		Quaternion _boardStartRot;
+		float _handYaw;              // controller yaw, tracked frame to frame
+		float _yawAccum;             // total applied yaw (hand turn + thumbstick)
+		float _push;                 // thumbstick travel along the board's own forward
 		Vector3 _smoothedPos;
 		bool _hasSmoothedPos;
 
@@ -60,16 +67,16 @@ namespace AstroDX.Runtime.Presentation
 				Vector3 midpoint = (l + r) * 0.5f;
 				if (!_twoHands)
 				{
-					if (!_engaged)
-						Engage(board, midpoint);
-					else
-						MovePair(board, l, r, true, ref _previousMidpoint, ref _previousSpan);
+					// Seed the pair reference from the hands as they are NOW; leaving it zero made
+					// the first two-hand frame fling the cabinet across the room.
+					_previousMidpoint = midpoint;
+					_previousSpan = Vector3.ProjectOnPlane(r - l, Vector3.up);
+					_twoHands = _grabbing = _engaged = true;
+					Engage(board, midpoint);
+					return true;
 				}
-				else
-					MovePair(board, l, r, true, ref _previousMidpoint, ref _previousSpan);
-
-				_twoHands = true;
-				return _engaged;
+				MovePair(board, l, r, true, ref _previousMidpoint, ref _previousSpan);
+				return true;
 			}
 
 			if (_twoHands)
@@ -82,10 +89,11 @@ namespace AstroDX.Runtime.Presentation
 
 			if (_grabbing)
 			{
-				if (TryReadGripController(_grabHand, trackingRoot, out Vector3 origin, out Vector3 forward, out Vector2 stick, out bool gripHeld)
-				    && gripHeld)
+				if (TryReadGripController(_grabHand, trackingRoot, out _, out _, out Vector2 stick, out bool gripHeld)
+				    && gripHeld
+				    && TryReadHandPose(_grabHand, trackingRoot, out Vector3 handPos, out float handYaw))
 				{
-					StepGrab(board, origin, forward, stick, clampedDt);
+					StepGrab(board, trackingRoot, handPos, handYaw, stick, clampedDt);
 					return true;
 				}
 
@@ -105,7 +113,9 @@ namespace AstroDX.Runtime.Presentation
 			if (Vector3.Distance(current, _engageReference) < EngageDistanceMetres)
 				return false;
 
-			BeginGrab(hand, board, current, Vector3.forward);
+			if (!TryReadHandPose(hand, trackingRoot, out Vector3 grabPos, out float grabYaw))
+				return false;
+			BeginGrab(hand, board, trackingRoot, grabPos, grabYaw);
 			_engaged = true;
 			return true;
 		}
@@ -160,15 +170,6 @@ namespace AstroDX.Runtime.Presentation
 			prevSpan = span;
 		}
 
-		bool TryBeginFromHand(XRNode hand, Transform board, Transform trackingRoot)
-		{
-			if (!TryReadGripController(hand, trackingRoot, out Vector3 origin, out Vector3 forward, out _, out bool gripHeld) || !gripHeld)
-				return false;
-
-			BeginGrab(hand, board, origin, forward);
-			return true;
-		}
-
 		/// <summary>
 		///     Marks a grip as "touched" without moving anything. The reference point lets
 		///     <see cref="Tick" /> measure how far the hand travels before the grab engages.
@@ -180,49 +181,67 @@ namespace AstroDX.Runtime.Presentation
 			_hasSmoothedPos = false;
 		}
 
-		/// <summary>Begins a grab session cleanly without snapping the cabinet position.</summary>
-		public void BeginGrab(XRNode hand, Transform board, Vector3 rayOrigin, Vector3 rayForward)
+		/// <summary>
+		///     Begins a grab session cleanly without snapping the cabinet position: the board keeps
+		///     the offset it had to the hand, and subsequent hand motion carries it one to one.
+		/// </summary>
+		public void BeginGrab(XRNode hand, Transform board, Transform trackingRoot,
+			Vector3 handWorldPosition, float handYaw)
 		{
 			_grabbing = true;
 			_grabHand = hand;
-			_grabDistance = Mathf.Clamp(Vector3.Distance(rayOrigin, board.position), MinGrabDistance, MaxGrabDistance);
-			Vector3 pivot = rayOrigin + rayForward.normalized * _grabDistance;
-			_grabOffset = board.position - pivot;
+			_handStart = trackingRoot != null ? trackingRoot.InverseTransformPoint(handWorldPosition) : handWorldPosition;
+			_handYaw = handYaw;
+			_boardStart = trackingRoot != null ? trackingRoot.InverseTransformPoint(board.position) : board.position;
+			_boardStartRot = board.rotation;
+			_yawAccum = 0f;
+			_push = 0f;
 			_smoothedPos = board.position;
 			_hasSmoothedPos = true;
 		}
 
 		/// <summary>Advances an active grab step (deterministic for both runtime and unit tests).</summary>
-		public void StepGrab(Transform board, Vector3 rayOrigin, Vector3 rayForward, Vector2 stick, float deltaTime)
+		public void StepGrab(Transform board, Transform trackingRoot, Vector3 handWorldPosition,
+			float handYaw, Vector2 stick, float deltaTime)
 		{
-			if (!_grabbing || board == null || deltaTime <= 0f)
+			if (!_grabbing || board == null || trackingRoot == null || deltaTime <= 0f)
 				return;
 
 			Vector2 cleanStick = XrJoystickLocomotion.ApplyRadialDeadzone(stick, XrJoystickLocomotion.DefaultDeadzone);
-			if (Mathf.Abs(cleanStick.y) > 0f)
-				_grabDistance = Mathf.Clamp(_grabDistance + cleanStick.y * DistanceSpeed * deltaTime, MinGrabDistance, MaxGrabDistance);
+			_yawAccum += cleanStick.x * YawSpeedDegrees * deltaTime;
+			_push = Mathf.Clamp(_push + cleanStick.y * DistanceSpeed * deltaTime, -1.2f, 1.2f);
 
-			if (Mathf.Abs(cleanStick.x) > 0f)
-			{
-				float yawDelta = cleanStick.x * YawSpeedDegrees * deltaTime;
-				board.rotation = Quaternion.AngleAxis(yawDelta, Vector3.up) * board.rotation;
-			}
+			float yawDelta = Mathf.DeltaAngle(_handYaw, handYaw);
+			_handYaw = handYaw;
+			_yawAccum += yawDelta;
 
-			Vector3 pivot = rayOrigin + rayForward.normalized * _grabDistance;
-			Vector3 targetPos = pivot + _grabOffset;
+			// One to one: the hand delta in tracking space, applied to where the board sat when
+			// the grip closed. No ray, no lever arm - a wrist turn never flings the machine.
+			Vector3 handLocal = trackingRoot.InverseTransformPoint(handWorldPosition);
+			Vector3 dragged = trackingRoot.TransformPoint(_boardStart + (handLocal - _handStart));
+			Quaternion turn = Quaternion.AngleAxis(_yawAccum, Vector3.up);
+			Quaternion rotation = turn * _boardStartRot;
+			Vector3 target = dragged + rotation * Vector3.forward * _push;
+
 			if (!_hasSmoothedPos)
 			{
-				_smoothedPos = targetPos;
+				_smoothedPos = target;
 				_hasSmoothedPos = true;
 			}
 			else
 			{
-				float moveDist = Vector3.Distance(_smoothedPos, targetPos);
-				float speed = Mathf.Lerp(12f, 80f, Mathf.InverseLerp(0.002f, 0.05f, moveDist));
+				float moveDist = Vector3.Distance(_smoothedPos, target);
+				float speed = Mathf.Lerp(14f, 90f, Mathf.InverseLerp(0.002f, 0.05f, moveDist));
 				float alpha = 1f - Mathf.Exp(-speed * deltaTime);
-				_smoothedPos = Vector3.Lerp(_smoothedPos, targetPos, alpha);
+				_smoothedPos = Vector3.Lerp(_smoothedPos, target, alpha);
 			}
-			board.position = _smoothedPos;
+			board.SetPositionAndRotation(_smoothedPos, rotation);
+		}
+
+		static float YawOf(Quaternion rotation)
+		{
+			Vector3 forward = rotation * Vector3.forward;
+			return Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
 		}
 
 		/// <summary>
@@ -241,6 +260,20 @@ namespace AstroDX.Runtime.Presentation
 					return true;
 			}
 			return false;
+		}
+
+		/// <summary>Raw tracked hand point (no ray offset) and its yaw, in tracking space terms.</summary>
+		static bool TryReadHandPose(XRNode node, Transform root, out Vector3 worldPosition, out float yaw)
+		{
+			worldPosition = default;
+			yaw = 0f;
+			InputDevice device = InputDevices.GetDeviceAtXRNode(node);
+			if (!device.isValid || !device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 position))
+				return false;
+			worldPosition = root != null ? root.TransformPoint(position) : position;
+			if (device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rotation))
+				yaw = YawOf(root != null ? root.rotation * rotation : rotation);
+			return true;
 		}
 
 		static bool TryReadGripController(

@@ -70,6 +70,11 @@ namespace AstroDX.Runtime
 		MenuTouchRouter    _menuTouch;
 		XrJoystickLocomotion _locomotion;
 		CabinetGrabController _cabinetGrab;
+	bool _gripWasDown;
+	float _gripDownTime;
+	bool _gripEngagedGrab;
+	bool _wasGrabbingCabinet;
+	const float GripTapSeconds = 0.35f;
 		XrControllerTouchSource _controllerSource;
 		CabinetVisual      _cabinet;
 		EventSystem        _eventSystem;
@@ -101,8 +106,7 @@ namespace AstroDX.Runtime
 		// Room snapping: resolved by name because AstroDX.Pico is not referenced from this assembly.
 		// Requested on a button edge, then polled once per frame until the sample reports back.
 		bool  _surfaceSnapRequested;
-		bool  _surfaceSnapKeyWasDown;
-
+		
 		static readonly System.Reflection.MethodInfo SurfaceSnapRequest =
 			Type.GetType("AstroDX.Pico.PicoSurfaceSnap, AstroDX.Pico")?.GetMethod("RequestSnap",
 				System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
@@ -694,6 +698,9 @@ namespace AstroDX.Runtime
 			bool grabAllowed = _phase.Current != AppPhase.Playing && controllerActive;
 			bool grabbingCabinet = _cabinetGrab != null &&
 				_cabinetGrab.Tick(board, activeTrackingRoot, dt, grabAllowed);
+			if (grabbingCabinet && !_wasGrabbingCabinet)
+				_calibration.CancelTravel(); // the grab owns the pose from here, not the lerp
+			_wasGrabbingCabinet = grabbingCabinet;
 			_locomotion?.Tick(activeTrackingRoot, sceneCamera, dt,
 				controllerActive && !grabbingCabinet);
 
@@ -737,14 +744,24 @@ namespace AstroDX.Runtime
 
 			HandleGlobalKeys();
 
-			// Room snapping runs while the player is between charts: sample on the button edge, then
-			// move the board once the off-thread query reports back.
-			// Read the edge unconditionally: it tracks the button's own state, so short-circuiting it
-			// while a sample is in flight would leave the tracker latched and swallow the next press.
-			bool surfaceSnapPressed = IsSurfaceSnapPressed();
-			PollSurfaceSnap();
-			if (surfaceSnapPressed && _phase.Current != AppPhase.Playing)
+			// Room snapping runs while the player is between charts. The grip is the move gesture,
+			// so a SNAP is a deliberate grip TAP: released quickly without the grab ever engaging.
+			// Holding the grip and sweeping is the cabinet move; the two no longer fight over the
+			// same press, which used to teleport the board mid-drag when the plane result landed.
+			bool gripDown = CabinetGrabController.AnyGripHeld(activeTrackingRoot);
+			if (gripDown && !_gripWasDown)
+			{
+				_gripDownTime = Time.unscaledTime;
+				_gripEngagedGrab = false;
+			}
+			if (grabbingCabinet)
+				_gripEngagedGrab = true;
+			if (!gripDown && _gripWasDown && !_gripEngagedGrab &&
+			    Time.unscaledTime - _gripDownTime < GripTapSeconds &&
+			    _phase.Current != AppPhase.Playing)
 				RequestSurfaceSnap();
+			_gripWasDown = gripDown;
+			PollSurfaceSnap();
 
 			// Recenter travel is the single animated writer of the board pose, so the ready chime
 			// rides its landing edge instead of a second timer.
@@ -880,19 +897,6 @@ namespace AstroDX.Runtime
 				: surface == 2 ? UiText.SnapFoundFloor : UiText.SnapFoundCeiling;
 			_menu?.SetLibraryStatus(Text(where));
 			Debug.Log("[AstroDX] " + Text(where));
-		}
-
-		/// <summary>
-		///     Button edge that asks for a room snap: the grip on either controller, held while no chart is
-		///     running. Edge-detected here so one press starts exactly one sample.
-		/// </summary>
-		bool IsSurfaceSnapPressed()
-		{
-			Transform root = sceneCamera != null ? sceneCamera.transform.parent : null;
-			bool down = root != null && CabinetGrabController.AnyGripHeld(root);
-			bool pressed = down && !_surfaceSnapKeyWasDown;
-			_surfaceSnapKeyWasDown = down;
-			return pressed;
 		}
 
 		void HandleGlobalKeys()

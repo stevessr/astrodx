@@ -122,8 +122,10 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _startSummary;
 		CoverArtLoader _coverLoader;
 		ScoreRecords  _records;
-		readonly System.Collections.Generic.List<RectTransform> _settingRowsLeft = new System.Collections.Generic.List<RectTransform>();
-		readonly System.Collections.Generic.List<RectTransform> _settingRowsRight = new System.Collections.Generic.List<RectTransform>();
+		// Each row is the five controls that visually belong together; the pager moves and
+		// shows/hides the whole group, so no orphan label or stepper is ever left behind.
+		readonly System.Collections.Generic.List<RectTransform[]> _settingRowsLeft = new System.Collections.Generic.List<RectTransform[]>();
+				readonly System.Collections.Generic.List<RectTransform[]> _settingRowsRight = new System.Collections.Generic.List<RectTransform[]>();
 		readonly System.Collections.Generic.List<Text> _settingsPageLabels = new System.Collections.Generic.List<Text>();
 		int _settingsPage;
 
@@ -135,6 +137,9 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button[] _skinRows = new Button[ListRows];
 
 		readonly Dictionary<UiText, Text> _settingValues = new();
+		// The same value can be shown on two panels (the wide window lives on the settings card
+		// and on the developer page); aliases all refresh together instead of overwriting.
+		readonly System.Collections.Generic.List<(UiText Key, Text Label)> _settingValueAliases = new();
 		readonly Text _settingsStatus;
 
 		readonly Text _resultsTitle;
@@ -1086,6 +1091,9 @@ namespace AstroDX.Runtime.Presentation
 			Left(UiText.RenderScale, "Render scale", () => RenderScaleDelta?.Invoke(-0.05f), () => RenderScaleDelta?.Invoke(0.05f));
 			Left(UiText.Msaa, "MSAA", () => MsaaCycle?.Invoke(-1), () => MsaaCycle?.Invoke(1));
 			Left(UiText.Foveation, "Foveation", () => FoveationCycle?.Invoke(-1), () => FoveationCycle?.Invoke(1));
+			// The developer lenient mode, on the page itself instead of a hidden corner: widens
+			// every judgement window and the contact radius for accessibility and debugging.
+			Left(UiText.WideWindow, "Wide window", () => WideWindowCycle?.Invoke(-1), () => WideWindowCycle?.Invoke(1));
 
 			Right(UiText.CabinetTheme, "Cabinet theme", () => CabinetThemeCycle?.Invoke(-1), () => CabinetThemeCycle?.Invoke(1));
 			Right(UiText.MirrorRight, "Mirror right cabinet", () => MirrorRightToggle?.Invoke(), () => MirrorRightToggle?.Invoke());
@@ -1110,9 +1118,10 @@ namespace AstroDX.Runtime.Presentation
 			Button(panel, "Recenter", UiText.Recenter, new Vector2(390f, 64f), new Vector2(523f, -399f), () => RecenterRequested?.Invoke(), 32);
 			Arcade.Paint(Button(panel, "Background", UiText.Background, new Vector2(390f, 64f), new Vector2(0f, -399f),
 				() => ThemesRequested?.Invoke(), 32), Arcade.Cyan, Arcade.Ink);
-			// Hidden page entry: the discreet "..." in the bottom-right corner opens the developer page.
-			Arcade.Paint(Arcade.Button(panel, "DeveloperPage", "...", new Vector2(56f, 40f),
-				new Vector2(752f, -430f), () => ShowPanel(UiPanel.DeveloperSettings), 20), Arcade.Lilac, Arcade.Muted);
+			// Discreet but inside the panel: the corner "..." opens the developer page (extra tools
+			// beyond the settings cards). It used to sit below the panel's bottom edge, invisible.
+			Arcade.Paint(Arcade.Button(panel, "DeveloperPage", "...", new Vector2(64f, 44f),
+				new Vector2(736f, -399f), () => ShowPanel(UiPanel.DeveloperSettings), 22), Arcade.Lilac, Arcade.Muted);
 			return panel;
 		}
 
@@ -1324,8 +1333,8 @@ namespace AstroDX.Runtime.Presentation
 				new Vector2(420f, 50f), new Vector2(-300f, 150f), Arcade.Ink);
 			Arcade.Paint(Arcade.Button(panel, "WideWindowMinus", "−", new Vector2(84f, 52f),
 				new Vector2(120f, 150f), () => CycleWideWindow(-1), 34), Arcade.Lilac, Arcade.Ink);
-			_settingValues[UiText.WideWindow] = Arcade.Display(panel, "WideWindowValue", "", 30,
-				TextAnchor.MiddleCenter, new Vector2(190f, 52f), new Vector2(250f, 150f), Arcade.Blue, 18);
+			_settingValueAliases.Add((UiText.WideWindow, Arcade.Display(panel, "WideWindowValue", "", 30,
+				TextAnchor.MiddleCenter, new Vector2(190f, 52f), new Vector2(250f, 150f), Arcade.Blue, 18)));
 			Arcade.Paint(Arcade.Button(panel, "WideWindowPlus", "+", new Vector2(84f, 52f),
 				new Vector2(380f, 150f), () => CycleWideWindow(1), 34), Arcade.Cyan, Arcade.Ink);
 
@@ -1366,18 +1375,27 @@ namespace AstroDX.Runtime.Presentation
 				_settingsPageLabels[i].text = label;
 		}
 
-		void ApplySettingsPageSide(System.Collections.Generic.List<RectTransform> rows, int rowsPerPage)
+		void ApplySettingsPageSide(System.Collections.Generic.List<RectTransform[]> rows, int rowsPerPage)
 		{
 			// Active rows re-flow from the top of the card; inactive ones park at the card centre so
-			// no row ever sits outside the card, whichever page is up.
+			// no row ever sits outside the card, whichever page is up. The whole group moves by the
+			// surface's delta, so its label and steppers stay glued to it on every page.
 			int shown = 0;
 			for (int i = 0; i < rows.Count; i++)
 			{
+				RectTransform[] parts = rows[i];
 				bool onPage = i / rowsPerPage == _settingsPage;
-				rows[i].gameObject.SetActive(onPage);
-				Vector2 pos = rows[i].anchoredPosition;
-				pos.y = onPage ? SettingsTopY - shown * SettingsStep : 8f;
-				rows[i].anchoredPosition = pos;
+				float surfaceY = parts[0].anchoredPosition.y;
+				float targetY = onPage ? SettingsTopY - shown * SettingsStep : 8f;
+				float delta = targetY - surfaceY;
+				foreach (RectTransform part in parts)
+				{
+					if (part == null) continue;
+					part.gameObject.SetActive(onPage);
+					Vector2 pos = part.anchoredPosition;
+					pos.y += delta;
+					part.anchoredPosition = pos;
+				}
 				if (onPage) shown++;
 			}
 		}
@@ -1391,7 +1409,10 @@ namespace AstroDX.Runtime.Presentation
 			ApplySettingsPage(SettingsRowsPerPage);
 		}
 
-		RectTransform BuildSettingRowAt(RectTransform panel, UiText key, string id, float centerX, float y, Action minus, Action plus)
+		// Kept as direct children of the settings panel with the historic names: tests and the
+		// value refresh address them by panel path. The row group carries all five so paging
+		// moves them together.
+		RectTransform[] BuildSettingRowAt(RectTransform panel, UiText key, string id, float centerX, float y, Action minus, Action plus)
 		{
 			RectTransform surface = Arcade.Panel(panel, id + "Surface", Arcade.Paper, new Vector2(650f, 54f), new Vector2(centerX, y)).rectTransform;
 			Label(panel, id + "Label", key, 33, TextAnchor.MiddleLeft,
@@ -1404,7 +1425,15 @@ namespace AstroDX.Runtime.Presentation
 
 			var next = Arcade.Button(panel, id + "Plus", "+", new Vector2(84f, 48f), new Vector2(centerX + 258f, y), plus, 38);
 			Arcade.Paint(next, Arcade.Cyan, Arcade.Ink);
-			return surface;
+
+			return new[]
+			{
+				surface,
+				(RectTransform)panel.Find(id + "Label"),
+				(RectTransform)previous.transform,
+				(RectTransform)_settingValues[key].transform,
+				(RectTransform)next.transform
+			};
 		}
 
 		public void SetSettingsValues(AstroDXSettings settings, string statusText)
@@ -1421,7 +1450,14 @@ namespace AstroDX.Runtime.Presentation
 			if (settings == null)
 				return;
 
-			void Value(UiText key, string value) => _settingValues[key].text = value;
+			void Value(UiText key, string value)
+			{
+				if (_settingValues.TryGetValue(key, out Text text))
+					text.text = value;
+				foreach (var alias in _settingValueAliases)
+					if (alias.Key == key)
+						alias.Label.text = value;
+			}
 			string Toggle(bool on) => _labels.Get(on ? UiText.On : UiText.Off);
 			string Percent(float value) => Mathf.RoundToInt(value * 100f) + "%";
 

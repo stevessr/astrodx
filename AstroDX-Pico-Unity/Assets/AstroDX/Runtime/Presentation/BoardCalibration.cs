@@ -129,6 +129,19 @@ namespace AstroDX.Runtime.Presentation
 			Board.rotation = Quaternion.Slerp(_fromRot, _toRot, t);
 		}
 
+		/// <summary>
+		///     Stops an in-flight travel exactly where the board is now, so a player grab takes
+		///     ownership of the pose instead of fighting the remaining lerp frames.
+		/// </summary>
+		public void CancelTravel()
+		{
+			if (Board == null)
+				return;
+			_fromPos = _toPos = Board.position;
+			_fromRot = _toRot = Board.rotation;
+			_travelT = 1f;
+		}
+
 		/// <summary>Applies scale from settings without moving the board.</summary>
 		public void ApplyScale()
 		{

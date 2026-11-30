@@ -226,25 +226,24 @@ namespace AstroDX.Tests
 
 			var grab = new CabinetGrabController();
 			Vector3 handOrigin = new Vector3(0.20f, -0.15f, 0.30f);
-			Vector3 handForward = Vector3.forward;
 
-			grab.BeginGrab(UnityEngine.XR.XRNode.RightHand, board, handOrigin, handForward);
+			grab.BeginGrab(UnityEngine.XR.XRNode.RightHand, board, trackingRoot, handOrigin, 0f);
 			Assert.That(grab.IsGrabbing, Is.True);
 
 			// Neutral step keeps eye-level board near -0.45m (must never snap up to >= 0.45m).
-			grab.StepGrab(board, handOrigin, handForward, Vector2.zero, 0.016f);
+			grab.StepGrab(board, trackingRoot, handOrigin, 0f, Vector2.zero, 0.016f);
 			Assert.That(board.position.y, Is.EqualTo(-0.45f).Within(0.01f));
 
 			// Lowering the controller lowers the cabinet smoothly below -0.45m.
-			grab.StepGrab(board, handOrigin + Vector3.down * 0.15f, handForward, Vector2.zero, 0.016f);
+			grab.StepGrab(board, trackingRoot, handOrigin + Vector3.down * 0.15f, 0f, Vector2.zero, 0.016f);
 			Assert.That(board.position.y, Is.LessThan(-0.55f));
 
 			// Pushing thumbstick Y adjusts distance and stick X rotates cabinet yaw.
 			float prevZ = board.position.z;
-			grab.StepGrab(board, handOrigin + Vector3.down * 0.15f, handForward, new Vector2(0f, 1f), 0.25f);
+			grab.StepGrab(board, trackingRoot, handOrigin + Vector3.down * 0.15f, 0f, new Vector2(0f, 1f), 0.25f);
 			Assert.That(board.position.z, Is.GreaterThan(prevZ + 0.15f));
 
-			grab.StepGrab(board, handOrigin + Vector3.down * 0.15f, handForward, new Vector2(1f, 0f), 0.5f);
+			grab.StepGrab(board, trackingRoot, handOrigin + Vector3.down * 0.15f, 0f, new Vector2(1f, 0f), 0.5f);
 			Assert.That(board.eulerAngles.y, Is.EqualTo(45f).Within(0.5f));
 		}
 
@@ -258,14 +257,14 @@ namespace AstroDX.Tests
 
 			var grab = new CabinetGrabController();
 			Vector3 handOrigin = new Vector3(0f, -0.15f, 0.30f);
-			grab.BeginGrab(UnityEngine.XR.XRNode.RightHand, board, handOrigin, Vector3.forward);
+			grab.BeginGrab(UnityEngine.XR.XRNode.RightHand, board, trackingRoot, handOrigin, 0f);
 
 			// 1mm tremor step at 90Hz should be strongly damped (< 35% of raw delta).
-			grab.StepGrab(board, handOrigin + new Vector3(0.001f, 0f, 0f), Vector3.forward, Vector2.zero, 1f / 90f);
+			grab.StepGrab(board, trackingRoot, handOrigin + new Vector3(0.001f, 0f, 0f), 0f, Vector2.zero, 1f / 90f);
 			Assert.That(board.position.x, Is.GreaterThan(0f).And.LessThan(0.00035f));
 
 			// Deliberate 10cm motion tracks rapidly (> 45% in one 11ms frame).
-			grab.StepGrab(board, handOrigin + new Vector3(0.10f, 0f, 0f), Vector3.forward, Vector2.zero, 1f / 90f);
+			grab.StepGrab(board, trackingRoot, handOrigin + new Vector3(0.10f, 0f, 0f), 0f, Vector2.zero, 1f / 90f);
 			Assert.That(board.position.x, Is.GreaterThan(0.045f));
 		}
 

@@ -812,11 +812,11 @@ namespace AstroDX.Tests
 
 			var grab = new CabinetGrabController();
 			Vector3 beforePos = board.position;
-			grab.BeginGrab(UnityEngine.XR.XRNode.RightHand, board, Vector3.zero, Vector3.forward);
+			grab.BeginGrab(UnityEngine.XR.XRNode.RightHand, board, root.transform, Vector3.zero, 0f);
 			Assert.That(board.position, Is.EqualTo(beforePos));
 
 			// Sweeping controller right + pushing stick X turns and moves the cabinet.
-			grab.StepGrab(board, new Vector3(0.5f, 0f, 0f), Vector3.forward, new Vector2(1f, 0f), 1f);
+			grab.StepGrab(board, root.transform, new Vector3(0.5f, 0f, 0f), 0f, new Vector2(1f, 0f), 1f);
 			Assert.That(board.position.x, Is.EqualTo(beforePos.x + 0.5f).Within(0.01f));
 			Assert.That(board.eulerAngles.y, Is.GreaterThan(45f));
 		}
