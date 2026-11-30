@@ -69,7 +69,14 @@ namespace AstroDX.Runtime.Presentation
 		readonly RectTransform _loading;
 		readonly RectTransform _themes;
 		readonly RectTransform _developer;
-		readonly Button[] _themeRows = new Button[ListRows];
+		const int ThemeCardsPerPage = 6;
+		readonly Button[] _themeCards = new Button[ThemeCardsPerPage];
+		readonly RawImage[] _themePreviewImages = new RawImage[ThemeCardsPerPage];
+		int _themePageIndex;
+		int _themePageCount;
+		Button _themePrevButton;
+		Button _themeNextButton;
+		Text _themePageLabel;
 		readonly Text _themeStatus;
 
 		// Pause placement editor (see BuildPauseEditor).
@@ -141,6 +148,10 @@ namespace AstroDX.Runtime.Presentation
 		// and on the developer page); aliases all refresh together instead of overwriting.
 		readonly System.Collections.Generic.List<(UiText Key, Text Label)> _settingValueAliases = new();
 		readonly Text _settingsStatus;
+		// Active dropdown panel (only one open at a time); closed on page flip or panel switch.
+		RectTransform _activeDropdown;
+		readonly Dictionary<UiText, RectTransform> _dropdownPanels = new();
+		readonly Dictionary<UiText, (Func<int, string> Getter, Button[] Buttons)> _dropdownOptions = new();
 
 		readonly Text _resultsTitle;
 		readonly Text _resultsRank;
@@ -205,6 +216,8 @@ namespace AstroDX.Runtime.Presentation
 		public Action<int> LanguageCycle;
 		public Action<float> ButtonSoundVolumeDelta;
 		public Action MirrorRightToggle;
+		public Action<int> MenuStyleCycle;
+		public Action<float> CoverArtOpacityDelta;
 
 		ContentIndex _libraryIndex;
 		int _songPage;
@@ -1065,6 +1078,10 @@ namespace AstroDX.Runtime.Presentation
 				_settingRowsLeft.Add(BuildSettingRowAt(panel, key, id, leftX, topY - leftRow++ * step, minus, plus));
 			void Right(UiText key, string id, Action minus, Action plus) =>
 				_settingRowsRight.Add(BuildSettingRowAt(panel, key, id, rightX, topY - rightRow++ * step, minus, plus));
+			void LeftDropdown(UiText key, string id, int optionCount, Func<int, string> optionGetter, Action<int> onSelect, Action minus, Action plus) =>
+				_settingRowsLeft.Add(BuildDropdownRowAt(panel, key, id, leftX, topY - leftRow++ * step, optionCount, optionGetter, onSelect, minus, plus));
+			void RightDropdown(UiText key, string id, int optionCount, Func<int, string> optionGetter, Action<int> onSelect, Action minus, Action plus) =>
+				_settingRowsRight.Add(BuildDropdownRowAt(panel, key, id, rightX, topY - rightRow++ * step, optionCount, optionGetter, onSelect, minus, plus));
 
 			// Page navigation, mirrored on both cards: one shared page index flips both columns
 			// together, so a setting's page only depends on its column and row.
@@ -1080,36 +1097,76 @@ namespace AstroDX.Runtime.Presentation
 			PageNav(leftX);
 			PageNav(rightX);
 
-			Left(UiText.Language, "Language", () => LanguageCycle?.Invoke(-1), () => LanguageCycle?.Invoke(1));
+			LeftDropdown(UiText.Language, "Language", 3, i => UiLocalization.LanguageName(i),
+				i => { var current = _settingsValues?.Language ?? 0; LanguageCycle?.Invoke((i - current + 3) % 3); },
+				() => LanguageCycle?.Invoke(-1), () => LanguageCycle?.Invoke(1));
 			Left(UiText.TimingOffset, "Timing offset", () => TimingOffsetDelta?.Invoke(-0.005), () => TimingOffsetDelta?.Invoke(0.005));
 			Left(UiText.NoteSpeed, "Note speed", () => NoteSpeedDelta?.Invoke(-0.5f), () => NoteSpeedDelta?.Invoke(0.5f));
 			Left(UiText.TouchSpeed, "Touch speed", () => TouchSpeedDelta?.Invoke(-0.5f), () => TouchSpeedDelta?.Invoke(0.5f));
 			Left(UiText.MusicVolume, "Music volume", () => MusicVolumeDelta?.Invoke(-0.1f), () => MusicVolumeDelta?.Invoke(0.1f));
 			Left(UiText.HitSound, "Hit sounds", () => HitSoundVolumeDelta?.Invoke(-0.15f), () => HitSoundVolumeDelta?.Invoke(0.15f));
 			Left(UiText.ButtonSound, "Button volume", () => ButtonSoundVolumeDelta?.Invoke(-0.1f), () => ButtonSoundVolumeDelta?.Invoke(0.1f));
-			Left(UiText.Graphics, "Graphics", () => GraphicsQualityCycle?.Invoke(-1), () => GraphicsQualityCycle?.Invoke(1));
+			LeftDropdown(UiText.Graphics, "Graphics", 5, i => _labels.Get((GraphicsQualityPreset)i switch {
+				GraphicsQualityPreset.Low => UiText.Low,
+				GraphicsQualityPreset.Medium => UiText.Medium,
+				GraphicsQualityPreset.High => UiText.High,
+				GraphicsQualityPreset.Ultra => UiText.Ultra,
+				_ => UiText.Custom
+			}), i => { var current = _settingsValues?.GraphicsQuality ?? 2; GraphicsQualityCycle?.Invoke((i - current + 5) % 5); },
+				() => GraphicsQualityCycle?.Invoke(-1), () => GraphicsQualityCycle?.Invoke(1));
 			Left(UiText.RenderScale, "Render scale", () => RenderScaleDelta?.Invoke(-0.05f), () => RenderScaleDelta?.Invoke(0.05f));
-			Left(UiText.Msaa, "MSAA", () => MsaaCycle?.Invoke(-1), () => MsaaCycle?.Invoke(1));
-			Left(UiText.Foveation, "Foveation", () => FoveationCycle?.Invoke(-1), () => FoveationCycle?.Invoke(1));
+			LeftDropdown(UiText.Msaa, "MSAA", 3, i => {
+				int[] levels = { 1, 2, 4 };
+				return levels[i] <= 1 ? _labels.Get(UiText.Off) : GraphicsQualityController.FormatMsaa(levels[i]);
+			}, i => { int[] levels = { 1, 2, 4 }; var current = _settingsValues?.MsaaLevel ?? 4; var curIdx = System.Array.IndexOf(levels, AstroDXSettings.NormalizeMsaa(current)); if (curIdx < 0) curIdx = 2; MsaaCycle?.Invoke((i - curIdx + 3) % 3); },
+				() => MsaaCycle?.Invoke(-1), () => MsaaCycle?.Invoke(1));
+			LeftDropdown(UiText.Foveation, "Foveation", 5, i => _labels.Get(i switch {
+				0 => UiText.Off,
+				1 => UiText.Low,
+				2 => UiText.Med,
+				3 => UiText.High,
+				_ => UiText.TopHigh
+			}), i => { var current = Mathf.Clamp(_settingsValues?.FoveationLevel ?? 2, 0, 4); FoveationCycle?.Invoke((i - current + 5) % 5); },
+				() => FoveationCycle?.Invoke(-1), () => FoveationCycle?.Invoke(1));
 			// The developer lenient mode, on the page itself instead of a hidden corner: widens
 			// every judgement window and the contact radius for accessibility and debugging.
 			Left(UiText.WideWindow, "Wide window", () => WideWindowCycle?.Invoke(-1), () => WideWindowCycle?.Invoke(1));
 
-			Right(UiText.CabinetTheme, "Cabinet theme", () => CabinetThemeCycle?.Invoke(-1), () => CabinetThemeCycle?.Invoke(1));
+			RightDropdown(UiText.CabinetTheme, "Cabinet theme", 3,
+				i => Cabinet2026Textures.GetColors((CabinetTheme2026)i).DisplayName,
+				i => { var current = _settingsValues?.CabinetTheme ?? 0; CabinetThemeCycle?.Invoke((i - current + 3) % 3); },
+				() => CabinetThemeCycle?.Invoke(-1), () => CabinetThemeCycle?.Invoke(1));
 			Right(UiText.MirrorRight, "Mirror right cabinet", () => MirrorRightToggle?.Invoke(), () => MirrorRightToggle?.Invoke());
 			Right(UiText.CabinetLight, "Cabinet light", () => CabinetLightDelta?.Invoke(-0.15f), () => CabinetLightDelta?.Invoke(0.15f));
 			Right(UiText.BoardRadius, "Board radius", () => BoardRadiusDelta?.Invoke(-0.05f), () => BoardRadiusDelta?.Invoke(0.05f));
 			Right(UiText.BoardDistance, "Board distance", () => BoardDistanceDelta?.Invoke(-0.05f), () => BoardDistanceDelta?.Invoke(0.05f));
 			Right(UiText.BoardHeight, "Board height", () => BoardVerticalDelta?.Invoke(-0.05f), () => BoardVerticalDelta?.Invoke(0.05f));
 			Right(UiText.ScreenDim, "Screen dim", () => BackgroundDimDelta?.Invoke(-0.10f), () => BackgroundDimDelta?.Invoke(0.10f));
-			Right(UiText.Controller, "Controller", () => ControllerModeCycle?.Invoke(-1), () => ControllerModeCycle?.Invoke(1));
+			RightDropdown(UiText.Controller, "Controller", 4, i => _labels.Get(i switch {
+				1 => UiText.Physical,
+				2 => UiText.RaySweep,
+				3 => UiText.Trigger,
+				_ => UiText.Auto
+			}), i => { var current = _settingsValues?.ControllerPlayMode ?? 0; ControllerModeCycle?.Invoke((i - current + 4) % 4); },
+				() => ControllerModeCycle?.Invoke(-1), () => ControllerModeCycle?.Invoke(1));
 			Right(UiText.Haptics, "Haptics", () => HapticsToggle?.Invoke(), () => HapticsToggle?.Invoke());
 			Right(UiText.CenterHud, "Center HUD", () => CenterDisplayToggle?.Invoke(), () => CenterDisplayToggle?.Invoke());
 			Right(UiText.TurnMode, "Turn mode", () => SnapTurnToggle?.Invoke(), () => SnapTurnToggle?.Invoke());
 			Right(UiText.MenuSensitivity, "Menu sensitivity", () => MenuSensitivityDelta?.Invoke(-0.2f), () => MenuSensitivityDelta?.Invoke(0.2f));
-			Right(UiText.NoteMotion, "Note motion", () => NoteMotionCycle?.Invoke(-1), () => NoteMotionCycle?.Invoke(1));
-			Right(UiText.DisplayMode, "Display mode", () => DisplayModeCycle?.Invoke(-1), () => DisplayModeCycle?.Invoke(1));
+			RightDropdown(UiText.NoteMotion, "Note motion", 3, i => _labels.Get(i switch {
+				1 => UiText.MotionSubtle,
+				2 => UiText.MotionFlat,
+				_ => UiText.MotionOfficial
+			}), i => { var current = _settingsValues?.NoteMotion ?? 0; NoteMotionCycle?.Invoke((i - current + 3) % 3); },
+				() => NoteMotionCycle?.Invoke(-1), () => NoteMotionCycle?.Invoke(1));
+			RightDropdown(UiText.DisplayMode, "Display mode", 2, i => _labels.Get(i == 1 ? UiText.DisplayScreen : UiText.DisplayPanel),
+				i => { var current = _settingsValues?.DisplayMode ?? 0; DisplayModeCycle?.Invoke((i - current + 2) % 2); },
+				() => DisplayModeCycle?.Invoke(-1), () => DisplayModeCycle?.Invoke(1));
 			Right(UiText.ReducedEffects, "Reduced effects", () => ReducedEffectsToggle?.Invoke(), () => ReducedEffectsToggle?.Invoke());
+			RightDropdown(UiText.MenuStyle, "Menu style", 2, i => _labels.Get(i == 1 ? UiText.DisplayScreen : UiText.DisplayPanel),
+				i => { var current = _settingsValues?.MenuStyle ?? 0; MenuStyleCycle?.Invoke((i - current + 2) % 2); },
+				() => MenuStyleCycle?.Invoke(-1), () => MenuStyleCycle?.Invoke(1));
+			Right(UiText.CoverOpacity, "Cover opacity", () => CoverArtOpacityDelta?.Invoke(-0.1f), () => CoverArtOpacityDelta?.Invoke(0.1f));
 			ApplySettingsPage(rowsPerPage);
 
 			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
@@ -1402,6 +1459,7 @@ namespace AstroDX.Runtime.Presentation
 
 		void ChangeSettingsPage(int delta)
 		{
+			CloseDropdown();
 			int page = Mathf.Clamp(_settingsPage + delta, 0, SettingsPageCount - 1);
 			if (page == _settingsPage)
 				return;
@@ -1435,6 +1493,117 @@ namespace AstroDX.Runtime.Presentation
 				(RectTransform)next.transform
 			};
 		}
+		void CloseDropdown()
+		{
+			if (_activeDropdown != null)
+			{
+				UiBuilder.SetActive(_activeDropdown.gameObject, false);
+				_activeDropdown = null;
+			}
+		}
+
+		/// <summary>
+		///     Builds a dropdown setting row: the same five-control group as a stepper row
+		///     (Surface/Label/Minus/Value/Plus, so the pager moves and hides it identically),
+		///     but the value cell is a button that opens a popup listing the value's options.
+		///     Choosing an option fires onSelect(index), which cycles from the current value to
+		///     the chosen one. Only one popup is open at a time; it closes on selection, page
+		///     flip and panel switch.
+		/// </summary>
+		RectTransform[] BuildDropdownRowAt(RectTransform panel, UiText key, string id, float centerX, float y,
+			int optionCount, Func<int, string> optionGetter, Action<int> onSelect, Action minus, Action plus)
+		{
+			RectTransform surface = Arcade.Panel(panel, id + "Surface", Arcade.Paper, new Vector2(650f, 54f), new Vector2(centerX, y)).rectTransform;
+			Label(panel, id + "Label", key, 33, TextAnchor.MiddleLeft,
+				new Vector2(300f, 54f), new Vector2(centerX - 170f, y), Arcade.Ink, 24);
+			var previous = Arcade.Button(panel, id + "Minus", "−", new Vector2(84f, 48f), new Vector2(centerX + 10f, y), minus, 38);
+			Arcade.Paint(previous, Arcade.Lilac, Arcade.Ink);
+
+			// The value cell is a button that toggles the option popup; its transform is captured
+			// so the popup can follow the row wherever the settings pager re-flows it.
+			var valueTransform = default(RectTransform);
+			var valueButton = Arcade.Button(panel, id + "Value", "", new Vector2(180f, 54f), new Vector2(centerX + 132f, y),
+				() => ToggleDropdown(key, valueTransform), 31);
+			valueTransform = (RectTransform)valueButton.transform;
+			Arcade.Paint(valueButton, Arcade.Blue, Color.white);
+			_settingValues[key] = valueButton.GetComponentInChildren<Text>();
+
+			var next = Arcade.Button(panel, id + "Plus", "+", new Vector2(84f, 48f), new Vector2(centerX + 258f, y), plus, 38);
+			Arcade.Paint(next, Arcade.Cyan, Arcade.Ink);
+
+			// The popup itself: a hidden panel child, stacked above the row's controls. It is
+			// repositioned each time it opens, so it never depends on the row's re-flowed y.
+			float itemHeight = 48f;
+			float dropdownHeight = optionCount * itemHeight + 8f;
+			var dropdown = Arcade.Panel(panel, id + "Dropdown", Arcade.Tint, new Vector2(442f, dropdownHeight),
+				new Vector2(centerX + 132f, y)).rectTransform;
+			dropdown.gameObject.SetActive(false);
+
+			var optionButtons = new Button[optionCount];
+			for (int i = 0; i < optionCount; i++)
+			{
+				int index = i;
+				float optionY = dropdownHeight / 2f - 4f - (i + 0.5f) * itemHeight;
+				var optionButton = Arcade.Button(dropdown, id + "Option" + i, optionGetter(i),
+					new Vector2(426f, 44f), new Vector2(0f, optionY),
+					() => SelectDropdownOption(key, index, onSelect), 28);
+				Arcade.Paint(optionButton, Arcade.Paper, Arcade.Ink);
+				optionButtons[i] = optionButton;
+			}
+
+			_dropdownPanels[key] = dropdown;
+			_dropdownOptions[key] = (optionGetter, optionButtons);
+
+			return new[]
+			{
+				surface,
+				(RectTransform)panel.Find(id + "Label"),
+				(RectTransform)previous.transform,
+				valueTransform,
+				(RectTransform)next.transform
+			};
+		}
+
+		void ToggleDropdown(UiText key, RectTransform valueTransform)
+		{
+			if (!_dropdownPanels.TryGetValue(key, out RectTransform dropdown))
+				return;
+
+			if (_activeDropdown == dropdown)
+			{
+				CloseDropdown();
+				return;
+			}
+
+			CloseDropdown();
+
+			// Position above the row's value button; if that would poke above the settings card,
+			// flip below instead, then clamp inside the card either way.
+			float y = valueTransform != null ? valueTransform.anchoredPosition.y : 0f;
+			float half = dropdown.sizeDelta.y * 0.5f;
+			float rowTop = y + 27f;
+			float dropdownY = rowTop + half + 6f;
+			const float cardTop = 318f;
+			const float cardBottom = -302f;
+			if (dropdownY + half > cardTop)
+				dropdownY = y - 27f - half - 6f;
+			dropdownY = Mathf.Clamp(dropdownY, cardBottom + half, cardTop - half);
+
+			Vector2 pos = dropdown.anchoredPosition;
+			pos.y = dropdownY;
+			dropdown.anchoredPosition = pos;
+
+			dropdown.gameObject.SetActive(true);
+			dropdown.SetAsLastSibling();
+			_activeDropdown = dropdown;
+		}
+
+		void SelectDropdownOption(UiText key, int index, Action<int> onSelect)
+		{
+			CloseDropdown();
+			onSelect?.Invoke(index);
+		}
+
 
 		public void SetSettingsValues(AstroDXSettings settings, string statusText)
 		{
@@ -1524,6 +1693,8 @@ namespace AstroDX.Runtime.Presentation
 				3 => UiText.High,
 				_ => UiText.TopHigh
 			}));
+			Value(UiText.MenuStyle, _labels.Get(settings.MenuStyle == 1 ? UiText.DisplayScreen : UiText.DisplayPanel));
+			Value(UiText.CoverOpacity, Percent(settings.CoverArtOpacity));
 		}
 
 
@@ -1534,18 +1705,55 @@ namespace AstroDX.Runtime.Presentation
 			var panel = BuildBase("ThemePanel", UiText.Background);
 			BuildTopNavTabs(panel, UiPanel.Settings);
 
-			Arcade.Panel(panel, "ThemeListSurface", Arcade.Tint, new Vector2(1180f, 560f), new Vector2(0f, 10f));
-			for (var i = 0; i < ListRows; i++)
+			// Grid layout: 3 columns x 2 rows, 6 cards per page
+			const float cardWidth = 360f;
+			const float cardHeight = 240f;
+			const float gapX = 30f;
+			const float gapY = 30f;
+			const float startX = -(cardWidth + gapX);
+			const float startY = 150f;
+
+			for (var i = 0; i < ThemeCardsPerPage; i++)
 			{
-				var rowIndex = i;
-				var button = Arcade.Button(panel, "ThemeRow" + i, "", new Vector2(1120f, 64f),
-					new Vector2(0f, 240f - i * 72f), () => ThemeSelected?.Invoke(rowIndex), 32);
-				_themeRows[i] = button;
+				var col = i % 3;
+				var row = i / 3;
+				var x = startX + col * (cardWidth + gapX);
+				var y = startY - row * (cardHeight + gapY);
+
+				var cardIndex = i;
+				// Card background
+				Arcade.Panel(panel, "ThemeCard" + i, Arcade.Tint, new Vector2(cardWidth, cardHeight), new Vector2(x, y));
+
+				// Preview area: 3-color gradient using RawImage
+				var previewRect = UiBuilder.CreateRect(panel, "ThemePreview" + i);
+				previewRect.SetParent(panel, false);
+				previewRect.anchoredPosition = new Vector2(x, y + 50f);
+				previewRect.sizeDelta = new Vector2(cardWidth - 20f, 140f);
+				var preview = previewRect.gameObject.AddComponent<RawImage>();
+				preview.raycastTarget = false;
+				_themePreviewImages[i] = preview;
+
+				// Theme name button at bottom of card
+				var button = Arcade.Button(panel, "ThemeButton" + i, "", new Vector2(cardWidth - 20f, 60f),
+					new Vector2(x, y - 80f), () => ThemeSelected?.Invoke(_themePageIndex * ThemeCardsPerPage + cardIndex), 28);
+				_themeCards[i] = button;
+
+				// Badge indicator for type (will be set in SetThemes)
+				Arcade.Display(button.transform, "ThemeBadge" + i, "", 18, TextAnchor.MiddleRight,
+					new Vector2(100f, 24f), new Vector2(130f, 0f), Arcade.Muted, 14);
 			}
 
+			// Pagination controls
+			_themePrevButton = Arcade.Button(panel, "ThemePagePrev", "‹", new Vector2(90f, 52f), new Vector2(-420f, -280f),
+				() => ChangeThemePage(-1), 40);
+			_themePageLabel = Arcade.Display(panel, "ThemePageLabel", "1 / 1", 28, TextAnchor.MiddleCenter,
+				new Vector2(160f, 52f), new Vector2(0f, -280f), Arcade.Ink, 20);
+			_themeNextButton = Arcade.Button(panel, "ThemePageNext", "›", new Vector2(90f, 52f), new Vector2(420f, -280f),
+				() => ChangeThemePage(1), 40);
+
 			status = Arcade.Display(panel, "ThemeStatus", "", 24, TextAnchor.MiddleCenter,
-				new Vector2(1300f, 74f), new Vector2(0f, -306f), Arcade.Muted, 16);
-			Button(panel, "Back", UiText.BackToSongs, new Vector2(360f, 66f), new Vector2(0f, -399f),
+				new Vector2(1300f, 74f), new Vector2(0f, -340f), Arcade.Muted, 16);
+			Button(panel, "Back", UiText.BackToSongs, new Vector2(360f, 66f), new Vector2(0f, -410f),
 				() => BackRequested?.Invoke(), 32);
 			return panel;
 		}
@@ -1553,30 +1761,119 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Fills the background panel; index -1 is the default passthrough room.</summary>
 		public void SetThemes(System.Collections.Generic.IList<BackgroundOption> options, string statusText)
 		{
+			_themeOptions = options;
 			_themeCount = options?.Count ?? 0;
 			_themeStatus.text = statusText ?? string.Empty;
+			_themePageCount = (_themeCount + ThemeCardsPerPage - 1) / ThemeCardsPerPage;
+			_themePageIndex = Mathf.Clamp(_themePageIndex, 0, Mathf.Max(0, _themePageCount - 1));
+			RefreshThemePage();
+		}
 
-			for (var i = 0; i < ListRows; i++)
+		System.Collections.Generic.IList<BackgroundOption> _themeOptions;
+		int _themeCount;
+
+		void RefreshThemePage()
+		{
+			int startIndex = _themePageIndex * ThemeCardsPerPage;
+			for (var i = 0; i < ThemeCardsPerPage; i++)
 			{
-				var valid = i < _themeCount;
-				UiBuilder.SetActive(_themeRows[i].gameObject, valid);
+				int optionIndex = startIndex + i;
+				bool valid = optionIndex < _themeCount;
+				UiBuilder.SetActive(_themeCards[i].gameObject, valid);
 				if (!valid)
 					continue;
 
-				var option = options[i];
-				string suffix = option.Kind switch
+				var option = _themeOptions[optionIndex];
+				string badge = option.Kind switch
 				{
-					BackgroundKind.PicoScene => option.IsSystem ? "   ·  PICO" : "   ·  " + _labels.Get(UiText.BackgroundCustom),
-					BackgroundKind.Image => "   ·  " + _labels.Get(UiText.BackgroundImage),
-					BackgroundKind.BuiltIn => "   ·  " + _labels.Get(UiText.BackgroundBuiltIn),
-					_ => string.Empty
+					BackgroundKind.PicoScene => option.IsSystem ? "PICO" : _labels.Get(UiText.BackgroundCustom),
+					BackgroundKind.Image => _labels.Get(UiText.BackgroundImage),
+					BackgroundKind.BuiltIn => _labels.Get(UiText.BackgroundBuiltIn),
+					_ => ""
 				};
-				UiBuilder.SetButtonLabel(_themeRows[i], option.Label + suffix);
-				Arcade.Paint(_themeRows[i], option.Kind == BackgroundKind.Default ? Arcade.Lilac : Arcade.Paper, Arcade.Ink);
+
+				// Set button label and badge
+				UiBuilder.SetButtonLabel(_themeCards[i], option.Label);
+				var badgeText = _themeCards[i].transform.Find("ThemeBadge" + i).GetComponent<Text>();
+				badgeText.text = badge;
+
+				// Generate preview texture for built-in themes
+				if (option.Kind == BackgroundKind.BuiltIn && !string.IsNullOrEmpty(option.BuiltInId))
+				{
+					var theme = Content.BuiltInThemes.Find(option.BuiltInId);
+					if (theme != null)
+						_themePreviewImages[i].texture = GenerateThemePreview(theme);
+				}
+				else
+				{
+					// For non-built-in, show a simple gradient or placeholder
+					_themePreviewImages[i].texture = GeneratePlaceholderPreview(option.Kind);
+				}
+
+				Arcade.Paint(_themeCards[i], option.Kind == BackgroundKind.Default ? Arcade.Lilac : Arcade.Paper, Arcade.Ink);
 			}
+
+			// Update pagination controls
+			_themePageLabel.text = _themePageCount > 0 ? $"{_themePageIndex + 1} / {_themePageCount}" : "0 / 0";
+			_themePrevButton.interactable = _themePageIndex > 0;
+			_themeNextButton.interactable = _themePageIndex < _themePageCount - 1;
 		}
 
-		int _themeCount;
+		void ChangeThemePage(int delta)
+		{
+			_themePageIndex = Mathf.Clamp(_themePageIndex + delta, 0, Mathf.Max(0, _themePageCount - 1));
+			RefreshThemePage();
+		}
+
+		Texture2D GenerateThemePreview(Content.BuiltInTheme theme)
+		{
+			const int width = 340;
+			const int height = 140;
+			var tex = new Texture2D(width, height, TextureFormat.RGB24, false);
+			var pixels = new Color32[width * height];
+			
+			var sky = theme.Sky.ToColor();
+			var horizon = theme.Horizon.ToColor();
+			var ground = theme.Ground.ToColor();
+			
+			for (int y = 0; y < height; y++)
+			{
+				float t = (float)y / height;
+				Color32 color;
+				if (t < 0.33f)
+					color = Color32.Lerp(sky, horizon, t / 0.33f);
+				else if (t < 0.67f)
+					color = horizon;
+				else
+					color = Color32.Lerp(horizon, ground, (t - 0.67f) / 0.33f);
+				
+				for (int x = 0; x < width; x++)
+					pixels[y * width + x] = color;
+			}
+			
+			tex.SetPixels32(pixels);
+			tex.Apply(false, true);
+			return tex;
+		}
+
+		Texture2D GeneratePlaceholderPreview(BackgroundKind kind)
+		{
+			const int width = 340;
+			const int height = 140;
+			var tex = new Texture2D(width, height, TextureFormat.RGB24, false);
+			var color = kind switch
+			{
+				BackgroundKind.PicoScene => new Color32(200, 220, 255, 255),
+				BackgroundKind.Image => new Color32(220, 200, 255, 255),
+				_ => new Color32(230, 230, 230, 255)
+			};
+			var pixels = new Color32[width * height];
+			for (int i = 0; i < pixels.Length; i++)
+				pixels[i] = color;
+			tex.SetPixels32(pixels);
+			tex.Apply(false, true);
+			return tex;
+		}
 
 		// ---------------------------------------------------------------- pause
 
@@ -1742,6 +2039,7 @@ namespace AstroDX.Runtime.Presentation
 		public void ShowPanel(UiPanel panel)
 		{
 			Current = panel;
+			CloseDropdown();
 
 			UiBuilder.SetActive(_library.gameObject,    panel == UiPanel.Library);
 			UiBuilder.SetActive(_difficulty.gameObject, panel == UiPanel.Difficulty);

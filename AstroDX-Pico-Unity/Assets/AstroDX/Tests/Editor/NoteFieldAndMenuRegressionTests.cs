@@ -533,11 +533,19 @@ namespace AstroDX.Tests
 			Assert.That(import.interactable, Is.False);
 			Assert.That(import.transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("Downloaded"));
 			Assert.That(panel.Find("SongRow0/Artist").GetComponent<UnityEngine.UI.Text>().text, Does.StartWith("Downloaded"));
+			// Sources live in an enterable submenu now: the header shows one button, and the five
+			// shops are listed inside the overlay it opens.
 			var sources = panel.Find("ChartSources");
-			Assert.That(Button(sources, "Majdata.Net").interactable, Is.True);
-			Assert.That(Button(sources, "INOTE").interactable, Is.True);
-			Assert.That(Button(sources, "AWMC").interactable, Is.True);
-			Assert.That(Button(sources, "TaloBot").interactable, Is.True);
+			Assert.That(Button(sources, "SourceButton").interactable, Is.True);
+			Button(sources, "SourceButton").onClick.Invoke();
+			var sourceMenu = panel.Find("SourceMenu");
+			Assert.That(sourceMenu.gameObject.activeSelf, Is.True, "the source button opens the submenu");
+			Assert.That(Button(sourceMenu, "Source0").interactable, Is.True);
+			Assert.That(Button(sourceMenu, "Source1").interactable, Is.True);
+			Assert.That(Button(sourceMenu, "Source2").interactable, Is.True);
+			Assert.That(Button(sourceMenu, "Source4").interactable, Is.True);
+			Button(sourceMenu, "SourceMenuBack").onClick.Invoke();
+			Assert.That(sourceMenu.gameObject.activeSelf, Is.False);
 
 			// The search box exists, is localized, and filters the shop list live.
 			Assert.That(panel.Find("SearchButton").gameObject.activeSelf, Is.True);
@@ -554,8 +562,10 @@ namespace AstroDX.Tests
 			Assert.That(search.text, Is.Empty);
 			Assert.That(panel.Find("SearchPopup/SearchClear").gameObject.activeSelf, Is.False);
 
-			// The More sources tab hides the whole search popup (no list to filter).
-			Button(sources, "WebSources").onClick.Invoke();
+			// The More sources entry (inside the source submenu) hides the whole search popup:
+			// a browser-only source has no native list to filter.
+			Button(sources, "SourceButton").onClick.Invoke();
+			Button(panel.Find("SourceMenu"), "Source4").onClick.Invoke();
 			Assert.That(panel.Find("SearchPopup").gameObject.activeInHierarchy, Is.False);
 
 			Button(panel, "Back").onClick.Invoke();
@@ -1330,11 +1340,11 @@ namespace AstroDX.Tests
 			menu.SetSettingsValues(settings, string.Empty);
 			Transform row = menu.Root.Find("SettingsPanel/Display modeSurface");
 			Assert.That(row, Is.Not.Null, "the display mode row exists");
-			Assert.That(menu.Root.Find("SettingsPanel/Display modeValue").GetComponent<UnityEngine.UI.Text>().text,
+			Assert.That(menu.Root.Find("SettingsPanel/Display modeValue/Label").GetComponent<UnityEngine.UI.Text>().text,
 				Is.EqualTo("Panel"));
 			settings.DisplayMode = 1;
 			menu.SetSettingsValues(settings, string.Empty);
-			Assert.That(menu.Root.Find("SettingsPanel/Display modeValue").GetComponent<UnityEngine.UI.Text>().text,
+			Assert.That(menu.Root.Find("SettingsPanel/Display modeValue/Label").GetComponent<UnityEngine.UI.Text>().text,
 				Is.EqualTo("Screen"));
 		}
 

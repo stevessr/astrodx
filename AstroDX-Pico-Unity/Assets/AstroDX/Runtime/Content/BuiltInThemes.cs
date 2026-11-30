@@ -85,6 +85,66 @@ namespace AstroDX.Runtime.Content
                 Ground = new() { R = 4, G = 4, B = 6 },
                 Stars = 0,
                 StarBrightness = 0f
+            },
+            new()
+            {
+                Id = "neon-hall",
+                Label = "Neon Arcade Hall",
+                Sky = new() { R = 18, G = 8, B = 42 },
+                Horizon = new() { R = 255, G = 20, B = 147 },
+                Ground = new() { R = 10, G = 5, B = 20 },
+                Stars = 1200,
+                StarBrightness = 0.85f
+            },
+            new()
+            {
+                Id = "retro-arcade",
+                Label = "Retro Arcade Row",
+                Sky = new() { R = 32, G = 16, B = 48 },
+                Horizon = new() { R = 255, G = 165, B = 0 },
+                Ground = new() { R = 24, G = 12, B = 28 },
+                Stars = 800,
+                StarBrightness = 0.7f
+            },
+            new()
+            {
+                Id = "game-center-dusk",
+                Label = "Game Center Dusk",
+                Sky = new() { R = 48, G = 24, B = 72 },
+                Horizon = new() { R = 255, G = 140, B = 100 },
+                Ground = new() { R = 30, G = 20, B = 35 },
+                Stars = 600,
+                StarBrightness = 0.75f
+            },
+            new()
+            {
+                Id = "arcade-carpet",
+                Label = "Arcade Carpet Night",
+                Sky = new() { R = 12, G = 8, B = 28 },
+                Horizon = new() { R = 128, G = 60, B = 180 },
+                Ground = new() { R = 56, G = 24, B = 44 },
+                Stars = 1100,
+                StarBrightness = 0.9f
+            },
+            new()
+            {
+                Id = "skylight-gaming",
+                Label = "Skylight Gaming Lounge",
+                Sky = new() { R = 60, G = 70, B = 90 },
+                Horizon = new() { R = 180, G = 200, B = 220 },
+                Ground = new() { R = 40, G = 45, B = 55 },
+                Stars = 400,
+                StarBrightness = 0.6f
+            },
+            new()
+            {
+                Id = "late-night-arcade",
+                Label = "Late Night Game City",
+                Sky = new() { R = 8, G = 4, B = 20 },
+                Horizon = new() { R = 200, G = 50, B = 255 },
+                Ground = new() { R = 6, G = 3, B = 12 },
+                Stars = 1500,
+                StarBrightness = 1.0f
             }
         };
 

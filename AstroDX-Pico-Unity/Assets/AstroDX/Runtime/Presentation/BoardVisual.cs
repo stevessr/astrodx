@@ -1079,6 +1079,12 @@ namespace AstroDX.Runtime.Presentation
 		const float CoverSize = 0.34f;
 		const float CoverY    = -1.25f;
 
+		// The jacket on the playfield's centre disc during play, like the cabinet's own centre
+		// screen: drawn behind the combo readout, faded by the cover-opacity setting.
+		SpriteRenderer _discCoverRenderer;
+		SpriteRenderer _discCoverFrame;
+		float _coverOpacity = 0.9f;
+
 		SpriteRenderer _skinRing;
 		Sprite _skinRingSprite;
 
@@ -1098,10 +1104,15 @@ namespace AstroDX.Runtime.Presentation
 			{
 				if (_coverRoot != null)
 					_coverRoot.SetActive(false);
+				if (_discCoverRenderer != null)
+					_discCoverRenderer.gameObject.SetActive(false);
+				if (_discCoverFrame != null)
+					_discCoverFrame.gameObject.SetActive(false);
 				return;
 			}
 
 			EnsureCoverObjects();
+			EnsureDiscCoverObjects();
 
 			var w = coverTexture.width;
 			var h = coverTexture.height;
@@ -1124,7 +1135,61 @@ namespace AstroDX.Runtime.Presentation
 			float fittedWidth = aspect >= 1f ? CoverSize : CoverSize * aspect;
 			_coverRenderer.transform.localScale = new Vector3(fittedWidth, fittedHeight, 1f);
 			_coverRoot.SetActive(true);
+
+			// Same jacket, fitted into the centre disc: the square keeps DiscCoverSize as its
+			// smaller side so wide jackets letterbox instead of spilling over the tap ring.
+			float discHeight = aspect >= 1f ? DiscCoverSize / aspect : DiscCoverSize;
+			float discWidth = aspect >= 1f ? DiscCoverSize : DiscCoverSize * aspect;
+			_discCoverRenderer.sprite = _coverSprite;
+			_discCoverRenderer.transform.localScale = new Vector3(discWidth, discHeight, 1f);
+			ApplyCoverOpacity();
+			_discCoverRenderer.gameObject.SetActive(true);
+			if (_discCoverFrame != null)
+				_discCoverFrame.gameObject.SetActive(true);
 		}
+
+		/// <summary>0 hides the jacket on the disc, 1 shows it at full strength.</summary>
+		public void SetCoverArtOpacity(float opacity)
+		{
+			_coverOpacity = Mathf.Clamp01(opacity);
+			ApplyCoverOpacity();
+		}
+
+		void ApplyCoverOpacity()
+		{
+			if (_discCoverRenderer != null)
+				_discCoverRenderer.color = new Color(1f, 1f, 1f, _coverOpacity);
+			if (_discCoverFrame != null)
+				_discCoverFrame.color = new Color(1f, 1f, 1f, 0.35f * _coverOpacity + 0.05f);
+		}
+
+		const float DiscCoverSize = 0.42f;
+
+		void EnsureDiscCoverObjects()
+		{
+			if (_discCoverRenderer != null)
+				return;
+
+			var frameGo = new GameObject("DiscCoverFrame");
+			frameGo.transform.SetParent(Root, false);
+			// Behind the centre display's combo readout but above the playfield chrome.
+			frameGo.transform.localPosition = new Vector3(0f, 0f, 0.0006f);
+			_discCoverFrame = frameGo.AddComponent<SpriteRenderer>();
+			_discCoverFrame.sprite = ProceduralArt.Get(ProceduralArt.Shape.Square);
+			_discCoverFrame.color = new Color(1f, 1f, 1f, 0.4f);
+			_discCoverFrame.sortingOrder = 0;
+			_discCoverFrame.sharedMaterial = _materials.Solid;
+			frameGo.transform.localScale = Vector3.one * (DiscCoverSize + 0.05f);
+
+			var artGo = new GameObject("DiscCoverArt");
+			artGo.transform.SetParent(Root, false);
+			artGo.transform.localPosition = new Vector3(0f, 0f, 0.001f);
+			_discCoverRenderer = artGo.AddComponent<SpriteRenderer>();
+			_discCoverRenderer.color = Color.white;
+			_discCoverRenderer.sortingOrder = 0;
+			_discCoverRenderer.sharedMaterial = _materials.Solid;
+		}
+		// (kept below: the bottom jacket slot the menu card uses)
 
 		public void ClearCoverArt() => SetCoverArt(null);
 

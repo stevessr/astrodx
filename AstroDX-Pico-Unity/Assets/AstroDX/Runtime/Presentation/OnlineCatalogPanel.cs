@@ -32,7 +32,11 @@ namespace AstroDX.Runtime.Presentation
 		readonly GameObject _statusRail;
 		readonly Image _progressTrack;
 		readonly Image _progressFill;
-		readonly Button[] _sourceTabs = new Button[5];
+		readonly Button _sourceButton;
+		readonly RectTransform _sourceMenu;
+		readonly Button[] _sourceMenuItems = new Button[5];
+		readonly Text[] _sourceMenuDescriptions = new Text[5];
+		readonly Button _sourceMenuBack;
 		readonly Text _catalogTitle;
 		readonly Text _difficultyMissing;
 		readonly RectTransform _panel;
@@ -40,6 +44,9 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button _difficultyFilter;
 		readonly Button _levelFilter;
 		readonly Button _sortFilter;
+		readonly Button _sortDirection;
+		readonly RectTransform _sortDropdown;
+		readonly Button[] _sortOptions = new Button[7];
 		readonly Func<int, string, string, Task<OnlineCatalog.Entry[]>> _loadMajdata;
 		readonly Func<int, Task<IReadOnlyList<OnlineCatalog.Entry>>> _loadCommunity;
 		readonly HashSet<Guid> _majdataIds = new();
@@ -76,6 +83,9 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button _searchClear;
 		string _searchText = string.Empty;
 		bool _searchDirty;
+		bool _sourceMenuOpen;
+		bool _sortDropdownOpen;
+		bool _sortAscending = true;
 
 		int _page;
 		int _selectedRow;
@@ -126,14 +136,49 @@ namespace AstroDX.Runtime.Presentation
 			var backButton = Arcade.Button(panel, "Back", string.Empty, new Vector2(218f, 72f), new Vector2(634f, 367f), back, 35);
 			BindButton(backButton, UiText.Back);
 
+			// One Source button replaces the five side-by-side tabs: it opens an overlay
+			// submenu (ToggleSourceMenu) that lists every source with a description, so the
+			// header keeps room for the title and back button on the narrow catalog rail.
 			var sources = Arcade.Panel(panel, "ChartSources", Arcade.Ink, new Vector2(950f, 78f),
 				new Vector2(0f, 367f)).rectTransform;
-			_sourceTabs[0] = SourceButton(sources, "Majdata.Net", -375f, () => SelectSource(0));
-			_sourceTabs[1] = SourceButton(sources, "INOTE", -187.5f, () => SelectSource(1));
-			_sourceTabs[2] = SourceButton(sources, "AWMC", 0f, () => SelectSource(2));
-			_sourceTabs[4] = SourceButton(sources, "TaloBot", 187.5f, () => SelectSource(4));
-			_sourceTabs[3] = SourceButton(sources, "WebSources", 375f, () => SelectSource(3));
-			BindButton(_sourceTabs[3], UiText.MoreSources);
+			_sourceButton = Arcade.Button(sources, "SourceButton", string.Empty, new Vector2(240f, 60f),
+				new Vector2(-325f, 0f), ToggleSourceMenu, 28);
+			BindButton(_sourceButton, UiText.ChartSource);
+
+			// Source submenu: an overlay covering the song list while open. Each row names a
+			// source and its description; picking one switches the catalog (SelectSource, which
+			// keeps the paging and late-response guards) and returns to the list.
+			_sourceMenu = Arcade.Panel(panel, "SourceMenu", Arcade.Paper, new Vector2(1000f, 560f),
+				new Vector2(0f, 20f)).rectTransform;
+			_sourceMenu.GetComponent<Image>().raycastTarget = true;
+			_sourceMenuBack = Arcade.Button(_sourceMenu, "SourceMenuBack", string.Empty, new Vector2(200f, 60f),
+				new Vector2(360f, 220f), CloseSourceMenu, 30);
+			BindButton(_sourceMenuBack, UiText.Back);
+			// The menu lists the sources in the old tab order; TaloBot is source 4 and the
+			// web-source hub is source 3, matching SelectSourceAsync's indices.
+			(string name, string desc, int index)[] sourceInfo = {
+				("Majdata.Net", "20k+ charts · server search & sorting", 0),
+				("INOTE", "Community curated collection", 1),
+				("AWMC", "AWMC-MaiArchive community charts", 2),
+				("TaloBot", "TaloBot community collection", 4),
+				("WebSources", "External links & web sources", 3)
+			};
+			for (int i = 0; i < sourceInfo.Length; i++)
+			{
+				int sourceIndex = sourceInfo[i].index;
+				float y = 140f - i * 76f;
+				_sourceMenuItems[i] = Arcade.Button(_sourceMenu, "Source" + i, sourceInfo[i].name,
+					new Vector2(880f, 64f), new Vector2(-40f, y), () => SelectSourceFromMenu(sourceIndex), 28);
+				Text name = _sourceMenuItems[i].transform.Find("Label").GetComponent<Text>();
+				name.alignment = TextAnchor.MiddleLeft;
+				name.rectTransform.sizeDelta = new Vector2(840f, 26f);
+				name.rectTransform.anchoredPosition = new Vector2(0f, 12f);
+				_sourceMenuDescriptions[i] = Arcade.Display(_sourceMenuItems[i].transform, "Desc", sourceInfo[i].desc,
+					22, TextAnchor.MiddleLeft, new Vector2(840f, 24f), new Vector2(0f, -16f), Arcade.Muted, 16);
+			}
+			BindButton(_sourceMenuItems[4], UiText.MoreSources);
+			_sourceMenu.SetAsLastSibling();
+			_sourceMenu.gameObject.SetActive(false);
 
 			// Search is a button, not a permanent box: the shops list thousands of charts, but the
 			// filter is used intermittently and a permanent field ate a whole row of the panel.
@@ -161,12 +206,33 @@ namespace AstroDX.Runtime.Presentation
 			Button done = Arcade.Button(_searchPopup, "SearchDone", "", new Vector2(104f, 56f),
 				new Vector2(444f, 0f), CloseSearchPopup, 28);
 			BindButton(done, UiText.SearchDone);
-			_difficultyFilter = Arcade.Button(panel, "DifficultyFilter", "", new Vector2(222f, 50f),
-				new Vector2(-610f, 275f), () => ChangeFilter(0), 25);
-			_levelFilter = Arcade.Button(panel, "LevelFilter", "", new Vector2(157f, 50f),
-				new Vector2(-410f, 275f), () => ChangeFilter(1), 25);
-			_sortFilter = Arcade.Button(panel, "SortFilter", "", new Vector2(201f, 50f),
-				new Vector2(-219f, 275f), () => ChangeFilter(2), 25);
+			_difficultyFilter = Arcade.Button(panel, "DifficultyFilter", "", new Vector2(195f, 50f),
+				new Vector2(-628f, 275f), () => ChangeFilter(0), 25);
+			_levelFilter = Arcade.Button(panel, "LevelFilter", "", new Vector2(135f, 50f),
+				new Vector2(-443f, 275f), () => ChangeFilter(1), 25);
+			// Sort is a dropdown now: the button shows the current sort and opens the list;
+			// a separate direction toggle flips ASC/DESC for the local sorts.
+			_sortFilter = Arcade.Button(panel, "SortFilter", "", new Vector2(150f, 50f),
+				new Vector2(-276f, 275f), ToggleSortDropdown, 25);
+			_sortDirection = Arcade.Button(panel, "SortDirection", "", new Vector2(70f, 50f),
+				new Vector2(-158f, 275f), ToggleSortDirection, 20);
+			_sortDropdown = Arcade.Panel(panel, "SortDropdown", Arcade.Paper, new Vector2(320f, 330f),
+				new Vector2(-276f, 80f)).rectTransform;
+			_sortDropdown.GetComponent<Image>().raycastTarget = true;
+			// One entry per sort family: Level is one entry because its direction comes from
+			// the ASC/DESC toggle, and the server orders the popularity sorts themselves.
+			UiText[] sortLabels = { UiText.SortSource, UiText.SortTitle, UiText.SortArtist,
+				UiText.LevelFilter, UiText.SortRated, UiText.SortDownloaded, UiText.SortCommented };
+			for (int i = 0; i < sortLabels.Length; i++)
+			{
+				int sortIndex = i;
+				float y = 130f - i * 44f;
+				_sortOptions[i] = Arcade.Button(_sortDropdown, "Sort" + i, "",
+					new Vector2(300f, 40f), new Vector2(0f, y), () => SelectSort(sortIndex), 24);
+				BindButton(_sortOptions[i], sortLabels[i]);
+			}
+			_sortDropdown.SetAsLastSibling();
+			_sortDropdown.gameObject.SetActive(false);
 
 			Arcade.Panel(panel, "SongListSurface", Arcade.Tint, new Vector2(798f, 588f), new Vector2(-356f, -48f));
 			_catalogTitle = Arcade.Display(panel, "CatalogTitle", string.Empty, 34, TextAnchor.MiddleLeft,
@@ -255,9 +321,6 @@ namespace AstroDX.Runtime.Presentation
 			new("SimaiHub", "simaihub.dev", "https://simaihub.dev/")
 		};
 
-		static Button SourceButton(Transform parent, string name, float x, Action action) =>
-			Arcade.Button(parent, name, name, new Vector2(179f, 60f), new Vector2(x, 0f), action, 27);
-
 		static bool HasNativePlan(IReadOnlyList<OnlineCatalog.Entry> entries)
 		{
 			foreach (var entry in entries)
@@ -270,7 +333,7 @@ namespace AstroDX.Runtime.Presentation
 
 		internal async Task SelectSourceAsync(int source)
 		{
-			if (_busy || source < 0 || source >= _sourceTabs.Length) return;
+			if (_busy || source < 0 || source > 4) return;
 			if (_source == source && !_sourceFailed &&
 			    ((source == 0 && _majdataLoaded) || source == 3 || HasNativePlan(_entries))) return;
 			int request = ++_sourceRequest;
@@ -490,8 +553,22 @@ namespace AstroDX.Runtime.Presentation
 				ApplySearch(string.Empty);
 		}
 
-		IReadOnlyList<OnlineCatalog.Entry> VisibleEntries() => _source == 3 ? _entries :
-			_query.Entries(_entries, !(_source == 0 && _majdataLoaded && _majdataSearch == _searchText));
+		IReadOnlyList<OnlineCatalog.Entry> VisibleEntries()
+		{
+			IReadOnlyList<OnlineCatalog.Entry> entries = _source == 3 ? _entries :
+				_query.Entries(_entries, !(_source == 0 && _majdataLoaded && _majdataSearch == _searchText));
+			// The shared query always compares titles and artists ascending; the direction
+			// toggle lives in this panel, so a descending text sort reverses the result here.
+			// Level already carries its direction in the sort itself and the popularity
+			// orders are the server's, so only the text sorts are flipped.
+			if (!_sortAscending && (_query.Sort == ChartListSort.Title || _query.Sort == ChartListSort.Artist))
+			{
+				var flipped = new List<OnlineCatalog.Entry>(entries);
+				flipped.Reverse();
+				return flipped;
+			}
+			return entries;
+		}
 
 		internal void SetFilters(int difficulty, int band, ChartListSort sort)
 		{
@@ -511,9 +588,74 @@ namespace AstroDX.Runtime.Presentation
 			if (_busy) return;
 			int difficulty = filter == 0 ? (_query.Difficulty + 1) % 8 : _query.Difficulty;
 			int band = filter == 1 ? (_query.LevelBand + 1) % 8 : _query.LevelBand;
-			int sorts = _source == 0 ? 8 : 5;
-			ChartListSort sort = filter == 2 ? (ChartListSort)(((int)_query.Sort + 1) % sorts) : _query.Sort;
-			SetFilters(difficulty, band, sort);
+			SetFilters(difficulty, band, _query.Sort);
+		}
+
+		void ToggleSourceMenu()
+		{
+			if (_sourceMenuOpen) { CloseSourceMenu(); return; }
+			if (_busy) return;
+			_sourceMenuOpen = true;
+			_sourceMenu.SetAsLastSibling();
+			_sourceMenu.gameObject.SetActive(true);
+			RefreshControls();
+		}
+
+		void CloseSourceMenu()
+		{
+			if (!_sourceMenuOpen || _sourceMenu == null) return;
+			_sourceMenuOpen = false;
+			_sourceMenu.gameObject.SetActive(false);
+		}
+
+		void SelectSourceFromMenu(int source)
+		{
+			CloseSourceMenu();
+			SelectSource(source);
+		}
+
+		void ToggleSortDropdown()
+		{
+			if (_sortDropdownOpen) { CloseSortDropdown(); return; }
+			if (_busy) return;
+			_sortDropdownOpen = true;
+			_sortDropdown.SetAsLastSibling();
+			_sortDropdown.gameObject.SetActive(true);
+			RefreshControls();
+		}
+
+		void CloseSortDropdown()
+		{
+			if (!_sortDropdownOpen || _sortDropdown == null) return;
+			_sortDropdownOpen = false;
+			_sortDropdown.gameObject.SetActive(false);
+		}
+
+		void SelectSort(int sortIndex)
+		{
+			CloseSortDropdown();
+			if (_busy) return;
+			ChartListSort newSort = sortIndex switch {
+				0 => ChartListSort.Source,
+				1 => ChartListSort.Title,
+				2 => ChartListSort.Artist,
+				3 => _sortAscending ? ChartListSort.LevelAscending : ChartListSort.LevelDescending,
+				4 => ChartListSort.HighestRated,
+				5 => ChartListSort.MostDownloaded,
+				6 => ChartListSort.MostCommented,
+				_ => ChartListSort.Source
+			};
+			SetFilters(_query.Difficulty, _query.LevelBand, newSort);
+		}
+
+		void ToggleSortDirection()
+		{
+			if (_busy) return;
+			_sortAscending = !_sortAscending;
+			ChartListSort newSort = _query.Sort;
+			if (_query.Sort == ChartListSort.LevelAscending || _query.Sort == ChartListSort.LevelDescending)
+				newSort = _sortAscending ? ChartListSort.LevelAscending : ChartListSort.LevelDescending;
+			SetFilters(_query.Difficulty, _query.LevelBand, newSort);
 		}
 
 		string ServerSortToken => _query.Sort switch
@@ -726,10 +868,20 @@ namespace AstroDX.Runtime.Presentation
 			_nextPage.interactable = idle && (_page < PageCount - 1 || more);
 			UiBuilder.SetButtonLabel(_nextPage, _labels.Get(more && _page >= PageCount - 1
 				? UiText.LoadMoreCharts : UiText.Next));
-			for (int i = 0; i < _sourceTabs.Length; i++)
+			// Source button shows current source name
+			_sourceButton.interactable = !_busy;
+			string sourceName = _source switch {
+				0 => "Majdata.Net", 1 => "INOTE", 2 => "AWMC", 4 => "TaloBot",
+				_ => _labels.Get(UiText.MoreSources)
+			};
+			UiBuilder.SetButtonLabel(_sourceButton, _labels.Get(UiText.ChartSource) + ": " + sourceName);
+			// Source menu items highlight the active source; the menu rows list
+			// Majdata, INOTE, AWMC, TaloBot (source 4) and the web hub (source 3).
+			for (int i = 0; i < _sourceMenuItems.Length; i++)
 			{
-				_sourceTabs[i].interactable = !_busy;
-				Arcade.SetSelected(_sourceTabs[i], i == _source);
+				int sourceIndex = i == 3 ? 4 : i == 4 ? 3 : i;
+				_sourceMenuItems[i].interactable = !_busy;
+				Arcade.SetSelected(_sourceMenuItems[i], sourceIndex == _source);
 			}
 			_download.interactable = idle && SelectedEntry != null && !IsInstalled(SelectedEntry) &&
 				(SelectedEntry.Plan != OnlineCatalog.DownloadPlan.None || (_source == 0 && _request != null));
@@ -740,10 +892,32 @@ namespace AstroDX.Runtime.Presentation
 				filter.gameObject.SetActive(search);
 				filter.interactable = !_busy;
 			}
+			// Sort direction button: only meaningful for local sorts (Title, Artist, Level)
+			bool localSort = _query.Sort == ChartListSort.Title || _query.Sort == ChartListSort.Artist ||
+				_query.Sort == ChartListSort.LevelAscending || _query.Sort == ChartListSort.LevelDescending;
+			_sortDirection.gameObject.SetActive(search && localSort);
+			_sortDirection.interactable = !_busy && localSort;
+			UiBuilder.SetButtonLabel(_sortDirection, _labels.Get(_sortAscending ? UiText.SortAscending : UiText.SortDescending));
 			UiBuilder.SetButtonLabel(_difficultyFilter, _labels.Get(_query.DifficultyLabel));
 			UiBuilder.SetButtonLabel(_levelFilter, _labels.Get(UiText.LevelFilter) + " " +
 				(_query.LevelLabel ?? _labels.Get(UiText.FilterAll)));
 			UiBuilder.SetButtonLabel(_sortFilter, _labels.Get(_query.SortLabel));
+			// Dropdown rows: the popularity orders are Majdata-only, matching the
+			// community catalogs whose lists arrive unranked; the active row is marked.
+			for (int i = 0; i < _sortOptions.Length; i++)
+			{
+				bool offered = i < 4 || _source == 0;
+				_sortOptions[i].gameObject.SetActive(offered);
+				if (offered)
+				{
+					_sortOptions[i].interactable = !_busy;
+					bool active = i == 3
+						? (_query.Sort == ChartListSort.LevelAscending || _query.Sort == ChartListSort.LevelDescending)
+						: i == (int)_query.Sort;
+					Arcade.SetSelected(_sortOptions[i], active);
+				}
+			}
+			if (!search) CloseSortDropdown();
 			if (!search) CloseSearchPopup();
 			_searchClear.gameObject.SetActive(_search.text.Length != 0);
 		}

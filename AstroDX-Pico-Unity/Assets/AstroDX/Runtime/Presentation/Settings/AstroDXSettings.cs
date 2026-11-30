@@ -52,6 +52,8 @@ namespace AstroDX.Runtime.Presentation
 		const string KeyRenderScale    = "astrodx.renderScale";
 		const string KeyMsaaLevel      = "astrodx.msaaLevel";
 		const string KeyFoveationLevel = "astrodx.foveationLevel";
+		const string KeyMenuStyle = "astrodx.menuStyle";
+		const string KeyCoverOpacity = "astrodx.coverArtOpacity";
 
 		static readonly int[] MsaaOptions = { 1, 2, 4 };
 
@@ -215,6 +217,12 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>PICO fixed foveated rendering level (0=Off, 1=Low, 2=Med, 3=High, 4=TopHigh).</summary>
 		public int FoveationLevel = 2;
 
+		/// <summary>Menu display style: 0=Panel (traditional floating menu), 1=Screen (arcade cabinet display).</summary>
+		public int MenuStyle = 0;
+
+		/// <summary>Cover art opacity on the disc playfield (0..1, default 0.9).</summary>
+		public float CoverArtOpacity = 0.9f;
+
 		public void ApplyGraphicsPreset(int preset)
 		{
 			int clamped = Mathf.Clamp(preset, (int)GraphicsQualityPreset.Low, (int)GraphicsQualityPreset.Ultra);
@@ -317,6 +325,8 @@ namespace AstroDX.Runtime.Presentation
 			RenderScale           = Mathf.Clamp(PlayerPrefs.GetFloat(KeyRenderScale, 1.00f), 0.75f, 1.25f);
 			MsaaLevel             = NormalizeMsaa(PlayerPrefs.GetInt(KeyMsaaLevel, 4));
 			FoveationLevel        = Mathf.Clamp(PlayerPrefs.GetInt(KeyFoveationLevel, 2), 0, 4);
+			MenuStyle             = Mathf.Clamp(PlayerPrefs.GetInt(KeyMenuStyle, 0), 0, 1);
+			CoverArtOpacity       = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyCoverOpacity, 0.9f));
 			SyncGraphicsPresetFromValues();
 		}
 
@@ -357,6 +367,8 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetFloat(KeyRenderScale, RenderScale);
 			PlayerPrefs.SetInt(KeyMsaaLevel, MsaaLevel);
 			PlayerPrefs.SetInt(KeyFoveationLevel, FoveationLevel);
+			PlayerPrefs.SetInt(KeyMenuStyle, MenuStyle);
+			PlayerPrefs.SetFloat(KeyCoverOpacity, CoverArtOpacity);
 			PlayerPrefs.Save();
 		}
 	}

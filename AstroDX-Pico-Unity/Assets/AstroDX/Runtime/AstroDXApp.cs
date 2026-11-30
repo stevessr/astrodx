@@ -560,6 +560,8 @@ namespace AstroDX.Runtime
 			};
 			_menu.ControllerModeCycle = delta => { _settings.ControllerPlayMode = (_settings.ControllerPlayMode + delta + 4) % 4; SettingsChanged(); };
 			_menu.HapticsToggle       = () => { _settings.HapticsEnabled = !_settings.HapticsEnabled; SettingsChanged(); };
+			_menu.MenuStyleCycle      = delta => { _settings.MenuStyle = (_settings.MenuStyle + delta + 2) % 2; SettingsChanged(); };
+			_menu.CoverArtOpacityDelta = delta => { _settings.CoverArtOpacity = Mathf.Clamp01(_settings.CoverArtOpacity + delta); SettingsChanged(); };
 			_menu.CenterDisplayToggle = () => { _settings.ShowCenterDisplay = !_settings.ShowCenterDisplay; SettingsChanged(); };
 			_menu.SnapTurnToggle      = () => { _settings.SnapTurnEnabled = !_settings.SnapTurnEnabled; SettingsChanged(); };
 			_menu.WideWindowCycle = delta =>
@@ -721,8 +723,11 @@ namespace AstroDX.Runtime
 				_phase.Current != AppPhase.Playing && !grabbingCabinet);
 			// Cabinet buttons are physical arcade hardware: every press ticks in menus too, not
 			// only during a chart. Edges come from InputHub so one press plays exactly one tick.
-			if (inputHub != null && (inputHub.Frame.Pressed & 0xFFUL) != 0UL)
+			ulong pressedMask = inputHub != null ? inputHub.Frame.Pressed & 0xFFUL : 0UL;
+			if (inputHub != null && pressedMask != 0UL)
 				_hitSounds?.PlayButtonTick(_settings.ButtonSoundVolume);
+			if (pressedMask != 0UL && _phase.Current != AppPhase.Playing && _menu != null && _settings.MenuStyle == 1)
+				NavigateArcadeMenu(pressedMask);
 
 			_menuTouch.BeginFrame();
 			if (inputHub != null && !pinching && !grabbingCabinet)
@@ -1267,6 +1272,7 @@ namespace AstroDX.Runtime
 			_boardVisual?.SetBackgroundDim(_settings.BackgroundDim);
 			_boardVisual?.SetCenterDisplayVisible(_settings.ShowCenterDisplay);
 			_boardVisual?.SetReducedEffects(_settings.ReducedEffects);
+			_boardVisual?.SetCoverArtOpacity(_settings.CoverArtOpacity);
 			if (_controllerSource != null)
 				_controllerSource.PlayMode = (ControllerPlayMode)_settings.ControllerPlayMode;
 			if (_locomotion != null)
@@ -1940,6 +1946,58 @@ namespace AstroDX.Runtime
 		}
 
 		/// <summary>
+		///     Maimai-style hardware control while the menu is on the cabinet screen: the outer
+		///     buttons page left/right, the bottom button goes back and the top button confirms the
+		///     first row of the active list. Direct hand touches on the screen stay the primary input.
+		///     Sensor ids are 1..8, one bit each in the pressed mask.
+		/// </summary>
+		void NavigateArcadeMenu(ulong pressed)
+		{
+			string panelName = _menu.Current switch
+			{
+				UiPanel.Library => "LibraryPanel",
+				UiPanel.Difficulty => "DifficultyPanel",
+				UiPanel.Skins => "SkinPanel",
+				UiPanel.Settings => "SettingsPanel",
+				UiPanel.Themes => "ThemePanel",
+				UiPanel.DeveloperSettings => "DeveloperPanel",
+				UiPanel.OnlineCatalog => "OnlineCatalogPanel",
+				_ => null
+			};
+			if (panelName == null)
+				return;
+			Transform panel = _menu.Root.Find(panelName);
+			if (panel == null)
+				return;
+
+			// Left/right outer buttons page the active panel, whichever pager it uses.
+			if ((pressed & (1UL << 6)) != 0UL) // sensor 7, left
+				ClickFirst(panel, "PrevPage", "SettingsPagePrev-371", "SettingsPageNext-371");
+			if ((pressed & (1UL << 2)) != 0UL) // sensor 3, right
+				ClickFirst(panel, "NextPage", "SettingsPageNext-371", "SettingsPagePrev-371");
+			if ((pressed & (1UL << 4)) != 0UL) // sensor 5, bottom: back
+				OnBackRequested();
+			if ((pressed & 1UL) != 0UL) // sensor 1, top: confirm the first row of the list
+				ClickFirst(panel, "SongRow0", "ThemeRow0", "SkinRow0", "StartButton");
+		}
+
+		static void ClickFirst(Transform panel, params string[] names)
+		{
+			foreach (string name in names)
+			{
+				Transform found = panel.Find(name);
+				if (found == null)
+					continue;
+				var button = found.GetComponent<UnityEngine.UI.Button>();
+				if (button != null && button.interactable && button.gameObject.activeInHierarchy)
+				{
+					button.onClick.Invoke();
+					return;
+				}
+			}
+		}
+
+		/// <summary>
 		///     Poses the cabinet, HUD and menu against the current board transform. Skips redundant
 		///     UGUI canvas writes while stationary, with zero deadband for slow board rotation.
 		/// </summary>
@@ -1983,7 +2041,19 @@ namespace AstroDX.Runtime
 				_hud.Root.rotation = board.rotation;
 			}
 
-			_menu?.PlaceOnPanel(board, radius * MenuWidthInPlayfieldRadii);
+			if (_settings.MenuStyle == 1)
+			{
+				// Arcade menu style: the canvas stands on the machine's own display, above the
+				// playfield and leaning back with it. Hand touches on that screen ARE the maimai-style
+				// control - the touch router follows the canvas plane wherever it is placed.
+				float screenWidth = radius * ArcadeMenuScreenWidthPerRadius;
+				_menu.Root.localScale = Vector3.one * (screenWidth / UiTheme.DesignWidth);
+				_menu.Root.position = board.TransformPoint(0f, 1.24f, -0.05f);
+				_menu.Root.rotation = board.rotation * Quaternion.Euler(12f, 0f, 0f);
+				EnsureArcadeMenuBezel(_menu.Root);
+			}
+			else
+				_menu?.PlaceOnPanel(board, radius * MenuWidthInPlayfieldRadii);
 
 			_lastBoardPos = board.position;
 			_lastBoardRot = board.rotation;
@@ -1994,6 +2064,31 @@ namespace AstroDX.Runtime
 
 		/// <summary>Menu width as a multiple of the playfield radius (~0.77 m at the 1:1 cabinet, fitting cleanly inside P1).</summary>
 		const float MenuWidthInPlayfieldRadii = 2.4f;
+
+		/// <summary>Screen-mode menu width against the playfield radius, and its board-local stance.</summary>
+		const float ArcadeMenuScreenWidthPerRadius = 1.75f;
+		RectTransform _arcadeMenuBezel;
+
+		void EnsureArcadeMenuBezel(RectTransform menuRoot)
+		{
+			if (_arcadeMenuBezel != null)
+			{
+				if (_arcadeMenuBezel.parent != menuRoot)
+					_arcadeMenuBezel.SetParent(menuRoot, false);
+				return;
+			}
+
+			// A dark glass bezel behind the canvas, so the panel reads as the cabinet's monitor
+			// instead of a floating sheet. Canvas +Z faces away from the viewer, so behind is +Z.
+			var bezel = UiBuilder.CreateRect(menuRoot, "ArcadeMenuBezel");
+			bezel.SetAsFirstSibling();
+			bezel.sizeDelta = new Vector2(UiTheme.DesignWidth + 70f, UiTheme.DesignHeight + 70f);
+			bezel.localPosition = new Vector3(0f, 0f, 0.01f);
+			var image = bezel.gameObject.AddComponent<UnityEngine.UI.Image>();
+			image.color = new Color(0.03f, 0.05f, 0.09f, 0.97f);
+			image.raycastTarget = false;
+			_arcadeMenuBezel = bezel;
+		}
 
 		// ------------------------------------------------------------------ threading
 
