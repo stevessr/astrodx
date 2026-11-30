@@ -63,6 +63,10 @@ namespace AstroDX.Runtime.Presentation
 		float          _rimPulseT = 1f;
 		float          _flashT = 1f;
 		float          _flashStrength = 1f;
+		float          _lastFlashClock = float.NegativeInfinity;
+		float          _lastRimClock = float.NegativeInfinity;
+		float          _lastSweepClock = float.NegativeInfinity;
+		bool           _reducedEffects;
 		float          _sweepT = 1f;
 		float          _bannerT = 1f;
 		Color          _rimColor = Color.white;
@@ -73,6 +77,14 @@ namespace AstroDX.Runtime.Presentation
 		const float    FlashSeconds = 0.20f;
 		const float    SweepSeconds = 0.46f;
 		const float    BannerSeconds = 1.70f;
+
+		// Rate floors. A busy chart judges tens of notes a second and every one would otherwise
+		// restart the whole-face flash and pin the rim at full brightness; W3C's flash guidance for
+		// screens is three flashes in any second, and a headset display sits much closer than that.
+		const float    FlashMinInterval = 0.55f;
+		const float    RimMinInterval   = 0.10f;
+		const float    SweepMinInterval = 0.90f;
+		const float    BreathPeriod     = 2f * Mathf.PI / 1.7f;
 		GameObject     _coverRoot;
 		SpriteRenderer _coverFrame;
 		SpriteRenderer _coverRenderer;
@@ -680,11 +692,60 @@ namespace AstroDX.Runtime.Presentation
 				PlayScreenBoot();
 				_screenBanner.text = string.Empty;
 			}
+			else
+			{
+				ResetScreenOverlay();
+			}
+		}
+
+		/// <summary>
+		///     Accessibility switch: keeps the rim at a steady low level and drops breathing, sweeps
+		///     and the whole-face wash. Judgement feedback still reaches the rim pulse, at reduced
+		///     strength, so timing information is not lost.
+		/// </summary>
+		public void SetReducedEffects(bool reduced)
+		{
+			_reducedEffects = reduced;
+			if (!_screenMode)
+				return;
+			if (reduced)
+			{
+				_sweepT = 1f;
+				_flashT = 1f;
+			}
+			_screenSweep?.SetVisible(false);
+			_screenFlash?.SetVisible(false);
+		}
+
+		/// <summary>Clears every screen-mode effect so leaving the mode cannot leave residue behind.</summary>
+		void ResetScreenOverlay()
+		{
+			_rimPulseT = 1f;
+			_flashT = 1f;
+			_sweepT = 1f;
+			_bannerT = 1f;
+			if (_screenRim != null)
+				_screenRim.SetVisible(false);
+			if (_screenFlash != null)
+				_screenFlash.SetVisible(false);
+			if (_screenSweep != null)
+				_screenSweep.SetVisible(false);
+			if (_screenBannerBack != null)
+				_screenBannerBack.SetVisible(false);
+			if (_screenBannerRenderer != null)
+				_screenBannerRenderer.enabled = false;
+			if (_screenBanner != null)
+				_screenBanner.text = string.Empty;
 		}
 
 		/// <summary>Boot sweep: the scan band crosses the field once and the rim answers it.</summary>
 		public void PlayScreenBoot()
 		{
+			if (!_screenMode || _reducedEffects)
+				return;
+			if (_screenClock - _lastSweepClock < SweepMinInterval)
+				return;
+			_lastSweepClock = _screenClock;
 			_sweepT = 0f;
 			_sweepColor = new Color(0.55f, 0.95f, 1f, 1f);
 			_rimPulseT = 0f;
@@ -694,8 +755,19 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Edge glow in the judgement's colour.</summary>
 		public void FlashScreenEdge(in Color color, float strength = 1f)
 		{
-			_rimColor = color;
-			_rimPulseT = 0f;
+			if (!_screenMode)
+				return;
+			if (_screenClock - _lastRimClock >= RimMinInterval)
+			{
+				_lastRimClock = _screenClock;
+				_rimColor = color;
+				_rimPulseT = 0f;
+			}
+			if (_reducedEffects)
+				return;
+			if (_screenClock - _lastFlashClock < FlashMinInterval)
+				return;
+			_lastFlashClock = _screenClock;
 			_flashColor = color;
 			_flashStrength = Mathf.Clamp01(strength);
 			_flashT = 0f;
@@ -704,6 +776,13 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Vertical colour sweep, for breaks and mode changes.</summary>
 		public void SweepScreen(in Color color)
 		{
+			if (!_screenMode)
+				return;
+			if (_reducedEffects)
+				return;
+			if (_screenClock - _lastSweepClock < SweepMinInterval)
+				return;
+			_lastSweepClock = _screenClock;
 			_sweepColor = color;
 			_sweepT = 0f;
 		}
@@ -723,15 +802,18 @@ namespace AstroDX.Runtime.Presentation
 			if (_screenOverlayRoot == null)
 				return;
 
-			_screenClock += deltaTime;
+			// Wrap at exactly one breath period instead of accumulating forever: a multi-hour
+			// session keeps sine precision, and the phase is continuous across the wrap.
+			_screenClock = Mathf.Repeat(_screenClock + deltaTime, BreathPeriod);
 
 			// Rim: a slow breath while the screen is up, plus a hard pulse after a judgement.
 			float breath = 0.5f + 0.5f * Mathf.Sin(_screenClock * 1.7f);
-			float rim = _screenMode ? 0.16f + breath * 0.10f : 0f;
+			float rim = _screenMode && !_reducedEffects ? 0.16f + breath * 0.10f : (_screenMode ? 0.22f : 0f);
 			if (_rimPulseT < 1f)
 			{
 				_rimPulseT = Mathf.Min(1f, _rimPulseT + deltaTime / RimPulseSeconds);
-				rim += (1f - _rimPulseT) * (1f - _rimPulseT) * 0.90f;
+				float pulseGain = _reducedEffects ? 0.18f : 0.55f;
+				rim += (1f - _rimPulseT) * (1f - _rimPulseT) * pulseGain;
 			}
 			Color rimColor = _rimColor;
 			rimColor.a = Mathf.Clamp01(rim);
@@ -748,7 +830,8 @@ namespace AstroDX.Runtime.Presentation
 				{
 					_flashT = Mathf.Min(1f, _flashT + deltaTime / FlashSeconds);
 					Color flash = _flashColor;
-					flash.a = (1f - _flashT) * (1f - _flashT) * 0.34f * _flashStrength;
+					float wash = _reducedEffects ? 0.45f : 1f;
+					flash.a = (1f - _flashT) * (1f - _flashT) * 0.20f * _flashStrength * wash;
 					_screenFlash.SetColor(flash);
 					_screenFlash.SetVisible(true);
 				}
@@ -767,7 +850,7 @@ namespace AstroDX.Runtime.Presentation
 					float y = Mathf.Lerp(-1.12f, 1.12f, _sweepT);
 					_screenSweep.Renderer.transform.localPosition = new Vector3(0f, y, 0.0072f);
 					Color sweep = _sweepColor;
-					sweep.a = Mathf.Sin(_sweepT * Mathf.PI) * 0.55f;
+					sweep.a = Mathf.Sin(_sweepT * Mathf.PI) * (_reducedEffects ? 0.20f : 0.50f);
 					_screenSweep.SetColor(sweep);
 				}
 				_screenSweep.SetVisible(_sweepT < 1f);

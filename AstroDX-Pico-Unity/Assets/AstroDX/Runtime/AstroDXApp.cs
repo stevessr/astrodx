@@ -178,6 +178,7 @@ namespace AstroDX.Runtime
 			// Board presentation.
 			var materials = new VisualMaterialCache();
 			_boardVisual = new BoardVisual(board, materials);
+			_boardVisual.SetReducedEffects(_settings.ReducedEffects);
 			_boardVisual.SetBackgroundDim(_settings.BackgroundDim);
 			_boardVisual.SetCenterDisplayVisible(_settings.ShowCenterDisplay);
 			_field       = new NoteFieldRenderer(board, _skin, UiTheme.Font, materials);
@@ -273,7 +274,7 @@ namespace AstroDX.Runtime
 			_panelBoardPos = board.position;
 			_panelBoardRot = board.rotation;
 			if (_settings.DisplayMode == 1)
-				ApplyDisplayMode(animate: false);
+				ApplyDisplayMode(animate: false, silent: true);
 
 			if (!string.IsNullOrEmpty(_settings.BuiltInTheme))
 			{
@@ -575,10 +576,21 @@ namespace AstroDX.Runtime
 				_field?.SetMotionStyle(_settings.NoteMotion);
 				SettingsChanged();
 			};
+			_menu.ReducedEffectsToggle = () =>
+			{
+				_settings.ReducedEffects = !_settings.ReducedEffects;
+				_boardVisual?.SetReducedEffects(_settings.ReducedEffects);
+				SettingsChanged();
+			};
 			_menu.DisplayModeCycle = delta =>
 			{
 				int next = Mathf.Clamp(_settings.DisplayMode + delta, 0, AstroDXSettings.DisplayModeSteps);
 				if (next == _settings.DisplayMode)
+					return;
+				// A swing owns the board pose until it lands; a second press mid-flight would either
+				// reverse from a half-way point (velocity jump) or, entering Screen, record an
+				// interpolated pose as "where the panel was". Refuse it until the pose is settled.
+				if (_displayAnimating)
 					return;
 				// Entering Screen: remember the panel plane exactly as the player left it, so the
 				// way back lands on the same machine rather than the authored default.
@@ -1254,6 +1266,7 @@ namespace AstroDX.Runtime
 			_field?.SetMotionStyle(_settings.NoteMotion);
 			_boardVisual?.SetBackgroundDim(_settings.BackgroundDim);
 			_boardVisual?.SetCenterDisplayVisible(_settings.ShowCenterDisplay);
+			_boardVisual?.SetReducedEffects(_settings.ReducedEffects);
 			if (_controllerSource != null)
 				_controllerSource.PlayMode = (ControllerPlayMode)_settings.ControllerPlayMode;
 			if (_locomotion != null)
@@ -1905,17 +1918,25 @@ namespace AstroDX.Runtime
 		Quaternion _displayToRot = Quaternion.identity;
 		float      _displayBlend = 1f;
 		bool       _displayAnimating;
+		Vector3    _lastFlatForward = Vector3.forward;
+		bool       _hasFlatForward;
+		float      _displayChimeAt = float.NegativeInfinity;
+		bool       _displayChimePending;
 		/// <summary>Poses the board for the chosen display mode; animate swings it between the planes.</summary>
-		void ApplyDisplayMode(bool animate)
+		void ApplyDisplayMode(bool animate, bool silent = false)
 		{
 			if (board == null)
 				return;
 
-			_menu?.SetScreenMode(_settings.DisplayMode == 1);
-			_boardVisual?.SetScreenMode(_settings.DisplayMode == 1);
+			// Entering Screen needs a usable heading; without one the board keeps its pose and the
+			// mode flag stays as it is, so a switch pressed during tracking loss can be pressed again.
+			Vector3 screenPos = default;
+			Quaternion screenRot = default;
+			if (_settings.DisplayMode == 1 && !TryScreenPose(out screenPos, out screenRot))
+				return;
+
 			_displayFromPos = board.position;
 			_displayFromRot = board.rotation;
-
 			if (_settings.DisplayMode == 0)
 			{
 				_displayToPos = _panelBoardPos;
@@ -1923,30 +1944,71 @@ namespace AstroDX.Runtime
 			}
 			else
 			{
-				Transform eye = sceneCamera != null ? sceneCamera.transform : transform;
-				Vector3 forward = eye.forward;
-				forward.y = 0f;
-				if (forward.sqrMagnitude < 1e-4f)
-					forward = Vector3.ProjectOnPlane(eye.up, Vector3.forward);
-				if (forward.sqrMagnitude < 1e-4f)
-					forward = Vector3.forward;
-				forward.Normalize();
-				_displayToPos = eye.position + forward * DisplayScreenDistance -
-					Vector3.up * DisplayScreenDrop;
-				// Board +Z points away from the player, same convention as the menu canvas.
-				_displayToRot = Quaternion.LookRotation(forward, Vector3.up);
+				_displayToPos = screenPos;
+				_displayToRot = screenRot;
 			}
+
+			_menu?.SetScreenMode(_settings.DisplayMode == 1);
+			_boardVisual?.SetScreenMode(_settings.DisplayMode == 1);
 
 			_displayAnimating = animate;
 			_displayBlend = animate ? 0f : 1f;
+			_displayChimePending = !silent;
 			if (!animate)
+				FinishDisplayMode();
+		}
+
+		/// <summary>
+		///     Screen pose straight from the eye: 0.62 m ahead, 0.16 m below, facing the player. The flat
+		///     heading falls back to the last one that was valid, so looking straight up or down - where
+		///     forward has no horizontal part - never tilts the board or faces it at the world origin.
+		/// </summary>
+		bool TryScreenPose(out Vector3 position, out Quaternion rotation)
+		{
+			position = default;
+			rotation = default;
+			Transform eye = sceneCamera != null ? sceneCamera.transform : null;
+			if (eye == null)
+				return false;
+
+			Vector3 flat = Vector3.ProjectOnPlane(eye.forward, Vector3.up);
+			bool level = flat.sqrMagnitude > 0.04f;
+			if (level)
+			{
+				_lastFlatForward = flat.normalized;
+				_hasFlatForward = true;
+			}
+			else if (!_hasFlatForward)
+			{
+				return false;
+			}
+
+			position = eye.position + _lastFlatForward * DisplayScreenDistance -
+				Vector3.up * DisplayScreenDrop;
+			rotation = Quaternion.LookRotation(_lastFlatForward, Vector3.up); // board +Z away from the player
+			return true;
+		}
+
+		/// <summary>
+		///     Parks the board at the target pose and closes the transition. The ready chime belongs here,
+			// not on the button, so it confirms the machine is standing before it is heard.
+		void FinishDisplayMode()
+		{
+			if (board != null)
 			{
 				board.position = _displayToPos;
 				board.rotation = _displayToRot;
-				_boardLayoutDirty = true;
 			}
+			_displayBlend = 1f;
+			_displayAnimating = false;
+			_boardLayoutDirty = true;
 
-			_hitSounds?.PlayScreenChime(_settings.ButtonSoundVolume);
+			if (_displayChimePending && Time.unscaledTime - _displayChimeAt >= 0.35f)
+			{
+				_displayChimePending = false;
+				_displayChimeAt = Time.unscaledTime;
+				_hitSounds?.PlayScreenChime(_settings.ButtonSoundVolume);
+			}
 		}
 
 		/// <summary>Advances the plane swing with a smoothstep ease, then parks the board.</summary>
@@ -1961,8 +2023,9 @@ namespace AstroDX.Runtime
 			board.rotation = Quaternion.Slerp(_displayFromRot, _displayToRot, eased);
 			_boardLayoutDirty = true;
 			if (_displayBlend >= 1f)
-				_displayAnimating = false;
+				FinishDisplayMode();
 		}
+
 		void PlaceAgainstBoardIfDirty()
 		{
 			if (board == null)

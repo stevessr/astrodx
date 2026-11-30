@@ -42,6 +42,7 @@ namespace AstroDX.Runtime.Presentation
 		const string KeyMenuSensitivity = "astrodx.menuSensitivity";
 		const string KeyNoteMotion = "astrodx.noteMotion";
 		const string KeyDisplayMode = "astrodx.displayMode";
+		const string KeyReducedEffects = "astrodx.reducedEffects";
 		const string KeyWideWindow = "astrodx.wideWindow";
 		const string KeyBackgroundImage = "astrodx.backgroundImage";
 		const string KeyBuiltInTheme = "astrodx.builtinTheme";
@@ -176,6 +177,13 @@ namespace AstroDX.Runtime.Presentation
 
 		public const int DisplayModeSteps = 1;
 
+		/// <summary>
+		///     Low-motion mode: mutes the screen breath, sweeps and whole-face washes, keeping the
+		///     rim feedback and the notes themselves. For players who find the screen furniture
+		///     fatiguing, and as the shipped escape hatch for flash sensitivity.
+		/// </summary>
+		public bool ReducedEffects = false;
+
 		/// <summary>Step 0..<see cref="WideWindowSteps"/> to a multiplier: 1, 2, 4 or 8 times.</summary>
 		public static double WideWindowScaleFor(int step) =>
 			System.Math.Pow(2.0, Mathf.Clamp(step, 0, WideWindowSteps));
@@ -299,6 +307,7 @@ namespace AstroDX.Runtime.Presentation
 			MenuSensitivity       = Mathf.Clamp(PlayerPrefs.GetFloat(KeyMenuSensitivity, 1f), 0.4f, 2.5f);
 			NoteMotion            = Mathf.Clamp(PlayerPrefs.GetInt(KeyNoteMotion, 0), 0, NoteMotionSteps);
 			DisplayMode           = Mathf.Clamp(PlayerPrefs.GetInt(KeyDisplayMode, 0), 0, DisplayModeSteps);
+			ReducedEffects        = PlayerPrefs.GetInt(KeyReducedEffects, 0) != 0;
 			WideWindow            = Mathf.Clamp(PlayerPrefs.GetInt(KeyWideWindow, 0), 0, WideWindowSteps);
 			BackgroundImage       = PlayerPrefs.GetString(KeyBackgroundImage, string.Empty);
 			BuiltInTheme          = PlayerPrefs.GetString(KeyBuiltInTheme, string.Empty);
@@ -338,6 +347,7 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetFloat(KeyMenuSensitivity, MenuSensitivity);
 			PlayerPrefs.SetInt(KeyNoteMotion, NoteMotion);
 			PlayerPrefs.SetInt(KeyDisplayMode, DisplayMode);
+			PlayerPrefs.SetInt(KeyReducedEffects, ReducedEffects ? 1 : 0);
 			PlayerPrefs.SetInt(KeyWideWindow, WideWindow);
 			PlayerPrefs.SetString(KeyBackgroundImage, BackgroundImage ?? string.Empty);
 			PlayerPrefs.SetString(KeyBuiltInTheme, BuiltInTheme ?? string.Empty);

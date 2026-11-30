@@ -1355,6 +1355,27 @@ namespace AstroDX.Tests
 			visual.Tick(1.80f);
 			Assert.That(banner.enabled, Is.False, "the banner clears itself");
 
+
+			// Reduced effects: no breath, a much smaller pulse, and no whole-face wash at all.
+			var rimRenderer = overlay.Find("ScreenRim").GetComponent<MeshRenderer>();
+			var props = new MaterialPropertyBlock();
+			visual.SetScreenMode(true);
+			visual.SetReducedEffects(true);
+			visual.FlashScreenEdge(new Color(1f, 0.2f, 0.2f, 1f), 1f);
+			visual.Tick(0.02f);
+			rimRenderer.GetPropertyBlock(props);
+			float reducedAlpha = props.GetColor(ShaderProperty.Color).a;
+			Assert.That(reducedAlpha, Is.InRange(0.30f, 0.45f), "reduced effects dims the judgement pulse");
+			Assert.That(overlay.Find("ScreenFlash").GetComponent<MeshRenderer>().enabled, Is.False,
+				"reduced effects drops the whole-face wash");
+
+			visual.SetReducedEffects(false);
+			visual.FlashScreenEdge(new Color(1f, 0.2f, 0.2f, 1f), 1f);
+			visual.Tick(0.02f);
+			rimRenderer.GetPropertyBlock(props);
+			Assert.That(props.GetColor(ShaderProperty.Color).a, Is.GreaterThan(0.55f),
+				"the full pulse answers a hit when effects are on");
+			Assert.That(overlay.Find("ScreenFlash").GetComponent<MeshRenderer>().enabled, Is.True);
 			visual.SetScreenMode(false);
 			Assert.That(overlay.gameObject.activeSelf, Is.False, "panel mode puts the display away");
 		}

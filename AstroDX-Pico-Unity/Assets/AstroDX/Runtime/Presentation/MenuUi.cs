@@ -167,6 +167,7 @@ namespace AstroDX.Runtime.Presentation
 		public Action<float> MenuSensitivityDelta;
 		public Action<int> NoteMotionCycle;
 		public Action<int> DisplayModeCycle;
+		public Action ReducedEffectsToggle;
 		public Action<int> WideWindowCycle;
 		public Action ThemesRequested;
 		public Action<int> ThemeSelected;
@@ -955,6 +956,7 @@ namespace AstroDX.Runtime.Presentation
 			Right(UiText.MenuSensitivity, "Menu sensitivity", () => MenuSensitivityDelta?.Invoke(-0.2f), () => MenuSensitivityDelta?.Invoke(0.2f));
 			Right(UiText.NoteMotion, "Note motion", () => NoteMotionCycle?.Invoke(-1), () => NoteMotionCycle?.Invoke(1));
 			Right(UiText.DisplayMode, "Display mode", () => DisplayModeCycle?.Invoke(-1), () => DisplayModeCycle?.Invoke(1));
+			Right(UiText.ReducedEffects, "Reduced effects", () => ReducedEffectsToggle?.Invoke(), () => ReducedEffectsToggle?.Invoke());
 			ApplySettingsPage(rowsPerPage);
 
 			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
@@ -1309,6 +1311,7 @@ namespace AstroDX.Runtime.Presentation
 			Value(UiText.DisplayMode, _labels.Get(settings.DisplayMode == 1
 				? UiText.DisplayScreen
 				: UiText.DisplayPanel));
+			Value(UiText.ReducedEffects, Toggle(settings.ReducedEffects));
 			Value(UiText.NoteMotion, _labels.Get(settings.NoteMotion switch
 			{
 				1 => UiText.MotionSubtle,
