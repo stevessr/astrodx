@@ -89,6 +89,9 @@ namespace AstroDX.Runtime.Presentation
 
 		int _page;
 		int _selectedRow;
+
+		/// <summary>Let the menu apply its shared popup-open motion to this panel's layers.</summary>
+		internal System.Action<RectTransform> PopupOpened;
 		bool _busy;
 		string _message;
 
@@ -533,6 +536,7 @@ namespace AstroDX.Runtime.Presentation
 			if (_busy || !SourceSearches(_source)) return;
 			_searchPopup.SetAsLastSibling();
 			_searchPopup.gameObject.SetActive(true);
+			PopupOpened?.Invoke(_searchPopup);
 			_search.interactable = true;
 			_search.ActivateInputField();
 			RefreshControls();
@@ -598,6 +602,7 @@ namespace AstroDX.Runtime.Presentation
 			_sourceMenuOpen = true;
 			_sourceMenu.SetAsLastSibling();
 			_sourceMenu.gameObject.SetActive(true);
+			PopupOpened?.Invoke(_sourceMenu);
 			RefreshControls();
 		}
 
@@ -621,6 +626,7 @@ namespace AstroDX.Runtime.Presentation
 			_sortDropdownOpen = true;
 			_sortDropdown.SetAsLastSibling();
 			_sortDropdown.gameObject.SetActive(true);
+			PopupOpened?.Invoke(_sortDropdown);
 			RefreshControls();
 		}
 

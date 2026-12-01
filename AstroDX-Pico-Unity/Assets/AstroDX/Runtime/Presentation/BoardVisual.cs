@@ -594,6 +594,7 @@ namespace AstroDX.Runtime.Presentation
 				_centerComboText.transform.localScale = new Vector3(s, s, 1f);
 			}
 
+			TickDiscCoverFade(deltaTime);
 			TickScreenOverlay(deltaTime);
 		}
 
@@ -1099,6 +1100,10 @@ namespace AstroDX.Runtime.Presentation
 		SpriteRenderer _discCoverRenderer;
 		SpriteRenderer _discCoverFrame;
 		float _coverOpacity = 0.9f;
+		// Fade-in of a freshly set disc cover: the art appears fully transparent and Tick walks
+		// its alpha up to the configured opacity. An explicit SetCoverArtOpacity lands at once.
+		bool _discCoverFadeActive;
+		float _discCoverFadeElapsed;
 
 		SpriteRenderer _skinRing;
 		Sprite _skinRingSprite;
@@ -1117,6 +1122,8 @@ namespace AstroDX.Runtime.Presentation
 
 			if (coverTexture == null)
 			{
+				// Clearing hides immediately: never leave a fade running for a hidden cover.
+				_discCoverFadeActive = false;
 				if (_coverRoot != null)
 					_coverRoot.SetActive(false);
 				if (_discCoverRenderer != null)
@@ -1157,7 +1164,7 @@ namespace AstroDX.Runtime.Presentation
 			float discWidth = aspect >= 1f ? DiscCoverSize : DiscCoverSize * aspect;
 			_discCoverRenderer.sprite = _coverSprite;
 			_discCoverRenderer.transform.localScale = new Vector3(discWidth, discHeight, 1f);
-			ApplyCoverOpacity();
+			StartDiscCoverFade();
 			_discCoverRenderer.gameObject.SetActive(true);
 			if (_discCoverFrame != null)
 				_discCoverFrame.gameObject.SetActive(true);
@@ -1167,6 +1174,8 @@ namespace AstroDX.Runtime.Presentation
 		public void SetCoverArtOpacity(float opacity)
 		{
 			_coverOpacity = Mathf.Clamp01(opacity);
+			// An explicit opacity setting lands immediately; only a freshly set cover fades in.
+			_discCoverFadeActive = false;
 			ApplyCoverOpacity();
 		}
 
@@ -1176,6 +1185,45 @@ namespace AstroDX.Runtime.Presentation
 				_discCoverRenderer.color = new Color(1f, 1f, 1f, _coverOpacity);
 			if (_discCoverFrame != null)
 				_discCoverFrame.color = new Color(1f, 1f, 1f, 0.35f * _coverOpacity + 0.05f);
+		}
+
+		/// <summary>Length of the disc-cover fade-in from transparent to the configured opacity.</summary>
+		public const float DiscCoverFadeSeconds = 0.3f;
+
+		/// <summary>
+		///     Starts the disc-cover fade-in: the art appears fully transparent and Tick walks its
+		///     alpha up to the configured <see cref="SetCoverArtOpacity" /> target.
+		/// </summary>
+		void StartDiscCoverFade()
+		{
+			_discCoverFadeActive = true;
+			_discCoverFadeElapsed = 0f;
+			ApplyDiscCoverFade(0f);
+		}
+
+		void ApplyDiscCoverFade(float fade)
+		{
+			if (_discCoverRenderer != null)
+				_discCoverRenderer.color = new Color(1f, 1f, 1f, _coverOpacity * fade);
+			if (_discCoverFrame != null)
+				_discCoverFrame.color = new Color(1f, 1f, 1f, (0.35f * _coverOpacity + 0.05f) * fade);
+		}
+
+		/// <summary>Walks the fresh cover's alpha up to the configured opacity; called from Tick.</summary>
+		void TickDiscCoverFade(float deltaTime)
+		{
+			if (!_discCoverFadeActive)
+				return;
+
+			_discCoverFadeElapsed += deltaTime;
+			if (_discCoverFadeElapsed >= DiscCoverFadeSeconds)
+			{
+				_discCoverFadeActive = false;
+				ApplyCoverOpacity();
+				return;
+			}
+
+			ApplyDiscCoverFade(_discCoverFadeElapsed / DiscCoverFadeSeconds);
 		}
 
 		const float DiscCoverSize = 0.42f;

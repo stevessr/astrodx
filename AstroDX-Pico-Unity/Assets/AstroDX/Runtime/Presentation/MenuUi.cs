@@ -173,6 +173,19 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _loadingLabel;
 		RectTransform _quickNav;
 
+		// Play/results motion (armed by ShowPanel, advanced from TickMenuAnimations): the result
+		// card slides up and fades in, the rank medallion stamps down onto it, and the loading
+		// label breathes while the loading panel is up.
+		RectTransform _resultsCard;
+		CanvasGroup _resultsCardGroup;
+		Vector2 _resultsCardRestPosition;
+		RectTransform _rankDisc;
+		bool _resultsEntryActive;
+		float _resultsEntryElapsed;
+		bool _rankStampActive;
+		float _rankStampElapsed;
+		float _loadingBreathElapsed;
+
 		// Callbacks (assigned by the app).
 		public Action<int> SongSelected;
 		public Action<int> DifficultySelected;
@@ -282,6 +295,8 @@ namespace AstroDX.Runtime.Presentation
 			_onlineCatalogPanel = new OnlineCatalogPanel(_onlineCatalog, _labels,
 				id => OnlineSongRequested?.Invoke(id), entry => CommunitySongRequested?.Invoke(entry),
 				() => BackRequested?.Invoke());
+			// The shop's source menu, sort dropdown and search bar share the menu's popup-open motion.
+			_onlineCatalogPanel.PopupOpened = AnimatePopupOpen;
 #endif
 
 			// Second menu plane: a console ledge under the panel, tilted up toward the hands. It
@@ -332,6 +347,9 @@ namespace AstroDX.Runtime.Presentation
 			Action action, int fontSize = 38)
 		{
 			Button button = Arcade.Button(parent, name, string.Empty, size, position, action, fontSize);
+			// Press feedback: every button built here stamps to its peak scale on click and
+			// springs back over TickMenuMotion; Arcade.Button-built controls stay unstamped.
+			button.onClick.AddListener(() => StampButton(button));
 			_labels.Bind(button.transform.Find("Label").GetComponent<Text>(), key);
 			return button;
 		}
@@ -1515,6 +1533,9 @@ namespace AstroDX.Runtime.Presentation
 		{
 			if (_activeDropdown != null)
 			{
+				// Closing stays immediate; the popup is put back to rest first, so a half-finished
+				// open animation can never linger on the hidden panel.
+				EndPopupAnimation(_activeDropdown);
 				UiBuilder.SetActive(_activeDropdown.gameObject, false);
 				_activeDropdown = null;
 			}
@@ -1612,6 +1633,7 @@ namespace AstroDX.Runtime.Presentation
 			dropdown.anchoredPosition = pos;
 
 			dropdown.gameObject.SetActive(true);
+			AnimatePopupOpen(dropdown);
 			dropdown.SetAsLastSibling();
 			_activeDropdown = dropdown;
 		}
@@ -1840,8 +1862,12 @@ namespace AstroDX.Runtime.Presentation
 
 		void ChangeThemePage(int delta)
 		{
-			_themePageIndex = Mathf.Clamp(_themePageIndex + delta, 0, Mathf.Max(0, _themePageCount - 1));
+			int page = Mathf.Clamp(_themePageIndex + delta, 0, Mathf.Max(0, _themePageCount - 1));
+			if (page == _themePageIndex)
+				return; // a flip that clamps to the same page keeps the grid at rest
+			_themePageIndex = page;
 			RefreshThemePage();
+			BeginThemeGridFade();
 		}
 
 		Texture2D GenerateThemePreview(Content.BuiltInTheme theme)
@@ -1915,11 +1941,17 @@ namespace AstroDX.Runtime.Presentation
 			out Text dx, out Text counts, out Text timing, out Text record, out Text best)
 		{
 			var panel = BuildBase("ResultsPanel", UiText.Results);
-			Arcade.Panel(panel, "ResultCard", Arcade.Paper, new Vector2(1438f, 550f), new Vector2(0f, -2f));
+			var card = Arcade.Panel(panel, "ResultCard", Arcade.Paper, new Vector2(1438f, 550f), new Vector2(0f, -2f));
+			// Entrance motion state: the card fades through its own canvas group (so the paper
+			// keeps its color) and the rest position anchors the slide-up target.
+			_resultsCard = card.rectTransform;
+			_resultsCardRestPosition = _resultsCard.anchoredPosition;
+			_resultsCardGroup = card.gameObject.AddComponent<CanvasGroup>();
 			title = Arcade.Display(panel, "SongTitle", "", 42, TextAnchor.MiddleLeft,
 				new Vector2(1320f, 70f), new Vector2(0f, 220f), Arcade.Ink, 24);
 			Arcade.Circle(panel, "RankRim", Arcade.Blue, 335f, new Vector2(-456f, -23f));
 			var medallion = Arcade.Circle(panel, "RankDisc", Arcade.Yellow, 295f, new Vector2(-456f, -23f));
+			_rankDisc = medallion.rectTransform;
 			rank = Arcade.Display(medallion.transform, "Rank", "", 118, TextAnchor.MiddleCenter,
 				new Vector2(268f, 130f), new Vector2(0f, 5f), Arcade.Ink, 66);
 
@@ -2006,6 +2038,33 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Length of the results achievement count-up from 0.0 to the real percentage.</summary>
 		public const float ResultsCountUpSeconds = 1.2f;
 
+		/// <summary>Length of the results-card slide-and-fade entrance.</summary>
+		public const float ResultsEntrySeconds = 0.25f;
+
+		/// <summary>How far below its resting spot the result card starts, in canvas pixels.</summary>
+		public const float ResultsEntrySlidePixels = 30f;
+
+		/// <summary>Scale the rank medallion stamps down from.</summary>
+		public const float RankDiscStampStartScale = 1.5f;
+
+		/// <summary>Total length of the medallion stamp: landing plus elastic overshoot settle.</summary>
+		public const float RankDiscStampSeconds = 0.35f;
+
+		/// <summary>Length of the landing phase; the remainder of the stamp is the overshoot settle.</summary>
+		public const float RankDiscStampLandSeconds = 0.2f;
+
+		/// <summary>Elastic overshoot peak the medallion springs to just after landing.</summary>
+		public const float RankDiscStampOvershootScale = 1.06f;
+
+		/// <summary>Length of one full loading-label breath (0.6 up to 1.0 and back).</summary>
+		public const float LoadingBreathSeconds = 1.2f;
+
+		/// <summary>Lowest alpha of the loading-label breath.</summary>
+		public const float LoadingBreathMinAlpha = 0.6f;
+
+		/// <summary>Highest alpha of the loading-label breath.</summary>
+		public const float LoadingBreathMaxAlpha = 1f;
+
 		/// <summary>
 		///     Per-frame menu dynamics: the track-card vinyl disc keeps spinning (one shared
 		///     transform, so the song card and the difficulty card stay perfectly in step) and the
@@ -2023,6 +2082,10 @@ namespace AstroDX.Runtime.Presentation
 				_trackDisc.localRotation = Quaternion.Euler(0f, 0f, _discSpinAngle);
 
 			TickResultsCountUp(deltaTime);
+			TickResultsEntry(deltaTime);
+			TickRankDiscStamp(deltaTime);
+			TickLoadingBreath(deltaTime);
+			TickMenuMotion(deltaTime);
 		}
 
 		void TickResultsCountUp(float deltaTime)
@@ -2042,6 +2105,133 @@ namespace AstroDX.Runtime.Presentation
 				_resultsAchievement.text = text;
 			if (finished)
 				_resultsCountUpQueued = false;
+		}
+
+		// ---------------------------------------------------------------- results entry motion
+
+		/// <summary>
+		///     Arms or resets the results entrance: entering Results restarts the card slide/fade
+		///     and the medallion stamp from their start poses, leaving snaps everything back to
+		///     rest so the next entry always replays cleanly. The start pose is applied here, so
+		///     callers that never tick still see a sane card.
+		/// </summary>
+		void BeginResultsEntryMotion(bool shown)
+		{
+			if (!shown)
+			{
+				_resultsEntryActive = false;
+				_rankStampActive = false;
+				if (_resultsCardGroup != null)
+					_resultsCardGroup.alpha = 1f;
+				if (_resultsCard != null)
+					_resultsCard.anchoredPosition = _resultsCardRestPosition;
+				if (_rankDisc != null)
+					_rankDisc.localScale = Vector3.one;
+				return;
+			}
+
+			_resultsEntryActive = true;
+			_resultsEntryElapsed = 0f;
+			_rankStampActive = true;
+			_rankStampElapsed = 0f;
+			if (_resultsCardGroup != null)
+				_resultsCardGroup.alpha = 0f;
+			if (_resultsCard != null)
+				_resultsCard.anchoredPosition =
+					_resultsCardRestPosition + Vector2.down * ResultsEntrySlidePixels;
+			if (_rankDisc != null)
+				_rankDisc.localScale = Vector3.one * RankDiscStampStartScale;
+		}
+
+		/// <summary>Result card entrance: slides up 30px to rest while alpha eases 0 to 1.</summary>
+		void TickResultsEntry(float deltaTime)
+		{
+			if (!_resultsEntryActive)
+				return;
+
+			_resultsEntryElapsed += deltaTime;
+			bool finished = _resultsEntryElapsed >= ResultsEntrySeconds;
+			float t = finished ? 1f : _resultsEntryElapsed / ResultsEntrySeconds;
+			// Ease-out cubic: the card rushes in and settles softly on its resting spot.
+			float ease = 1f - (1f - t) * (1f - t) * (1f - t);
+			if (_resultsCardGroup != null)
+				_resultsCardGroup.alpha = ease;
+			if (_resultsCard != null)
+				_resultsCard.anchoredPosition =
+					_resultsCardRestPosition + Vector2.down * (ResultsEntrySlidePixels * (1f - ease));
+			if (finished)
+				_resultsEntryActive = false;
+		}
+
+		/// <summary>
+		///     Rank medallion stamp: eases down from 1.5 to its rest scale, then springs past it
+		///     to the 1.06 overshoot peak and settles back on exactly 1.
+		/// </summary>
+		void TickRankDiscStamp(float deltaTime)
+		{
+			if (!_rankStampActive)
+				return;
+
+			_rankStampElapsed += deltaTime;
+			if (_rankDisc != null)
+			{
+				float scale;
+				if (_rankStampElapsed >= RankDiscStampSeconds)
+				{
+					scale = 1f;
+				}
+				else if (_rankStampElapsed <= RankDiscStampLandSeconds)
+				{
+					float u = _rankStampElapsed / RankDiscStampLandSeconds;
+					float ease = 1f - (1f - u) * (1f - u) * (1f - u);
+					scale = RankDiscStampStartScale + (1f - RankDiscStampStartScale) * ease;
+				}
+				else
+				{
+					float u = (_rankStampElapsed - RankDiscStampLandSeconds)
+						/ (RankDiscStampSeconds - RankDiscStampLandSeconds);
+					scale = 1f + (RankDiscStampOvershootScale - 1f) * Mathf.Sin(Mathf.PI * u);
+				}
+				_rankDisc.localScale = new Vector3(scale, scale, 1f);
+			}
+
+			if (_rankStampElapsed >= RankDiscStampSeconds)
+				_rankStampActive = false;
+		}
+
+		/// <summary>
+		///     Arms the loading-label breath: the label alpha oscillates 0.6 to 1.0 on a 1.2 s
+		///     sine while the loading panel is up. The phase restarts on every ShowPanel(Loading).
+		/// </summary>
+		void BeginLoadingBreath(bool shown)
+		{
+			if (!shown)
+				return;
+
+			_loadingBreathElapsed = 0f;
+			ApplyLoadingBreath(0f);
+		}
+
+		void TickLoadingBreath(float deltaTime)
+		{
+			if (Current != UiPanel.Loading)
+				return;
+
+			_loadingBreathElapsed += deltaTime;
+			ApplyLoadingBreath(_loadingBreathElapsed / LoadingBreathSeconds);
+		}
+
+		void ApplyLoadingBreath(float cycles)
+		{
+			if (_loadingLabel == null)
+				return;
+
+			float mid = (LoadingBreathMinAlpha + LoadingBreathMaxAlpha) * 0.5f;
+			float amplitude = (LoadingBreathMaxAlpha - LoadingBreathMinAlpha) * 0.5f;
+			float alpha = mid + amplitude * Mathf.Sin(cycles * (2f * Mathf.PI));
+			var color = _loadingLabel.color;
+			color.a = alpha;
+			_loadingLabel.color = color;
 		}
 
 		// ---------------------------------------------------------------- loading
@@ -2123,12 +2313,273 @@ namespace AstroDX.Runtime.Presentation
 			}
 			UiBuilder.SetActive(_pause.gameObject,      panel == UiPanel.Pause);
 			UiBuilder.SetActive(_results.gameObject,    panel == UiPanel.Results);
+			BeginResultsEntryMotion(panel == UiPanel.Results);
 			UiBuilder.SetActive(_loading.gameObject,    panel == UiPanel.Loading);
+			BeginLoadingBreath(panel == UiPanel.Loading);
 			UiBuilder.SetActive(_themes.gameObject,     panel == UiPanel.Themes);
 			UiBuilder.SetActive(_developer.gameObject,  panel == UiPanel.DeveloperSettings);
 #if UNITY_ANDROID
 			UiBuilder.SetActive(_onlineCatalog.gameObject, panel == UiPanel.OnlineCatalog);
 #endif
+
+			// Menu motion: the entering panel starts transparent and slightly small and eases in
+			// over TickMenuMotion. Activation itself (SetActive + Current) stays immediate and the
+			// old panel is already hidden by the SetActive calls above.
+			BeginPanelIntro(PanelOf(panel));
+		}
+
+		// ---------------------------------------------------------------- menu motion
+		// All frame-driven transitions live here and are advanced from TickMenuMotion (called
+		// by TickMenuAnimations): entering-panel intros, button press stamps, popup opens and
+		// the theme grid page-flip fade. Every animation is procedural, lands exactly on its
+		// rest state, and never delays SetActive/Current in ShowPanel or the immediate close.
+
+		/// <summary>Entering-panel intro: alpha 0→1 and localScale 0.96→1, ease-out.</summary>
+		public const float PanelIntroSeconds = 0.16f;
+
+		/// <summary>Scale the entering panel starts from.</summary>
+		public const float PanelIntroScaleFrom = 0.96f;
+
+		/// <summary>Button press stamp: peak right after the click, springing back within this time.</summary>
+		public const float ButtonStampSeconds = 0.12f;
+
+		/// <summary>Peak scale of the button press stamp.</summary>
+		public const float ButtonStampPeakScale = 1.06f;
+
+		/// <summary>Popup open: scale 0.92→1 plus alpha 0→1, ease-out; closing stays immediate.</summary>
+		public const float PopupOpenSeconds = 0.12f;
+
+		/// <summary>Scale a popup starts from when it opens.</summary>
+		public const float PopupOpenScaleFrom = 0.92f;
+
+		/// <summary>Theme grid page-flip fade: alpha 0.5→1 within this time.</summary>
+		public const float ThemeGridFadeSeconds = 0.12f;
+
+		/// <summary>Alpha the theme grid dips to when the page flips.</summary>
+		public const float ThemeGridFadeFrom = 0.5f;
+
+		RectTransform _introPanel;
+		CanvasGroup _introCanvas;
+		float _introElapsed;
+		readonly System.Collections.Generic.List<(Button Button, float Elapsed)> _buttonStamps = new();
+		RectTransform _popupPanel;
+		CanvasGroup _popupCanvas;
+		float _popupElapsed;
+		CanvasGroup _themeGridCanvas;
+		float _themeGridFadeElapsed;
+		bool _themeGridFadeActive;
+
+		/// <summary>Panel root of a UiPanel; null for None and for panels this build does not carry.</summary>
+		RectTransform PanelOf(UiPanel panel) => panel switch
+		{
+			UiPanel.Library => _library,
+			UiPanel.Difficulty => _difficulty,
+			UiPanel.Skins => _skins,
+			UiPanel.Settings => _settings,
+			UiPanel.Pause => _pause,
+			UiPanel.Results => _results,
+			UiPanel.Loading => _loading,
+			UiPanel.Themes => _themes,
+			UiPanel.DeveloperSettings => _developer,
+#if UNITY_ANDROID
+			UiPanel.OnlineCatalog => _onlineCatalog,
+#endif
+			_ => null
+		};
+
+		/// <summary>
+		///     Panel intro: the panel is already active (ShowPanel keeps SetActive + Current
+		///     immediate), it only starts fully transparent and slightly small, then TickMenuMotion
+		///     eases alpha and scale to full. A running theme-grid fade on the same panel is
+		///     stopped, so exactly one animation owns the panel's alpha at any time.
+		/// </summary>
+		void BeginPanelIntro(RectTransform panel)
+		{
+			if (panel == null)
+				return;
+
+			if (_themeGridFadeActive && panel == _themes)
+				_themeGridFadeActive = false;
+
+			_introPanel = panel;
+			_introCanvas = panel.gameObject.GetComponent<CanvasGroup>();
+			if (_introCanvas == null)
+				_introCanvas = panel.gameObject.AddComponent<CanvasGroup>();
+			_introElapsed = 0f;
+			_introCanvas.alpha = 0f;
+			panel.localScale = Vector3.one * PanelIntroScaleFrom;
+		}
+
+		/// <summary>
+		///     Popup open for any panel MenuUi pops up (the settings dropdowns; the online panel's
+		///     SortDropdown / SourceMenu / SearchPopup can call this the same way). The popup is
+		///     already active when this runs; it only starts below full scale and transparent, and
+		///     TickMenuMotion eases it to rest. Closing keeps its immediate SetActive(false) —
+		///     CloseDropdown puts the popup back at rest first.
+		/// </summary>
+		public void AnimatePopupOpen(RectTransform popup)
+		{
+			if (popup == null)
+				return;
+
+			_popupPanel = popup;
+			_popupCanvas = popup.gameObject.GetComponent<CanvasGroup>();
+			if (_popupCanvas == null)
+				_popupCanvas = popup.gameObject.AddComponent<CanvasGroup>();
+			_popupElapsed = 0f;
+			_popupCanvas.alpha = 0f;
+			popup.localScale = Vector3.one * PopupOpenScaleFrom;
+		}
+
+		/// <summary>Puts a popup back to rest (full size, opaque) and stops its open animation.</summary>
+		void EndPopupAnimation(RectTransform popup)
+		{
+			if (popup != null)
+			{
+				popup.localScale = Vector3.one;
+				CanvasGroup group = popup.gameObject.GetComponent<CanvasGroup>();
+				if (group != null)
+					group.alpha = 1f;
+			}
+
+			if (_popupPanel == popup)
+			{
+				_popupPanel = null;
+				_popupCanvas = null;
+			}
+		}
+
+		/// <summary>
+		///     Theme grid page flip: the whole theme panel dips to half opacity and eases back
+		///     within 0.12 s. It rides the same CanvasGroup the panel intro uses, so a flip that
+		///     lands mid-intro takes over the alpha and leaves the panel at full scale.
+		/// </summary>
+		void BeginThemeGridFade()
+		{
+			if (_introPanel == _themes)
+			{
+				_themes.localScale = Vector3.one;
+				_introPanel = null;
+				_introCanvas = null;
+			}
+
+			_themeGridCanvas = _themes.gameObject.GetComponent<CanvasGroup>();
+			if (_themeGridCanvas == null)
+				_themeGridCanvas = _themes.gameObject.AddComponent<CanvasGroup>();
+			_themeGridFadeElapsed = 0f;
+			_themeGridFadeActive = true;
+			_themeGridCanvas.alpha = ThemeGridFadeFrom;
+		}
+
+		/// <summary>
+		///     Button press stamp: MenuUi.Button registers this on every button it builds, so a
+		///     click pops the button to its peak scale immediately and TickMenuMotion springs it
+		///     back to exactly rest within ButtonStampSeconds. Arcade.Button-built controls stay
+		///     unstamped by design.
+		/// </summary>
+		void StampButton(Button button)
+		{
+			if (button == null)
+				return;
+
+			_buttonStamps.RemoveAll(stamp => stamp.Button == button);
+			_buttonStamps.Add((button, 0f));
+			button.transform.localScale = Vector3.one * ButtonStampPeakScale;
+		}
+
+		/// <summary>Advances every menu motion animation; a cheap set of no-ops when nothing is in flight.</summary>
+		void TickMenuMotion(float deltaTime)
+		{
+			TickPanelIntro(deltaTime);
+			TickButtonStamps(deltaTime);
+			TickPopupOpen(deltaTime);
+			TickThemeGridFade(deltaTime);
+		}
+
+		/// <summary>Shared quadratic ease-out, the same curve family the results count-up uses.</summary>
+		static float MotionEaseOut(float t)
+		{
+			t = Mathf.Clamp01(t);
+			return 1f - (1f - t) * (1f - t);
+		}
+
+		void TickPanelIntro(float deltaTime)
+		{
+			if (_introPanel == null || _introCanvas == null)
+				return;
+
+			_introElapsed += deltaTime;
+			float t = Mathf.Clamp01(_introElapsed / PanelIntroSeconds);
+			float eased = MotionEaseOut(t);
+			_introCanvas.alpha = eased;
+			_introPanel.localScale = Vector3.one * Mathf.Lerp(PanelIntroScaleFrom, 1f, eased);
+			if (t >= 1f)
+			{
+				_introCanvas.alpha = 1f;
+				_introPanel.localScale = Vector3.one;
+				_introPanel = null;
+				_introCanvas = null;
+			}
+		}
+
+		void TickButtonStamps(float deltaTime)
+		{
+			for (int i = _buttonStamps.Count - 1; i >= 0; i--)
+			{
+				(Button button, float elapsed) = _buttonStamps[i];
+				if (button == null)
+				{
+					_buttonStamps.RemoveAt(i);
+					continue;
+				}
+
+				elapsed += deltaTime;
+				float t = Mathf.Clamp01(elapsed / ButtonStampSeconds);
+				button.transform.localScale = Vector3.one * Mathf.Lerp(ButtonStampPeakScale, 1f, MotionEaseOut(t));
+				if (t >= 1f)
+				{
+					button.transform.localScale = Vector3.one;
+					_buttonStamps.RemoveAt(i);
+				}
+				else
+				{
+					_buttonStamps[i] = (button, elapsed);
+				}
+			}
+		}
+
+		void TickPopupOpen(float deltaTime)
+		{
+			if (_popupPanel == null || _popupCanvas == null)
+				return;
+
+			_popupElapsed += deltaTime;
+			float t = Mathf.Clamp01(_popupElapsed / PopupOpenSeconds);
+			float eased = MotionEaseOut(t);
+			_popupCanvas.alpha = eased;
+			_popupPanel.localScale = Vector3.one * Mathf.Lerp(PopupOpenScaleFrom, 1f, eased);
+			if (t >= 1f)
+			{
+				_popupCanvas.alpha = 1f;
+				_popupPanel.localScale = Vector3.one;
+				_popupPanel = null;
+				_popupCanvas = null;
+			}
+		}
+
+		void TickThemeGridFade(float deltaTime)
+		{
+			if (!_themeGridFadeActive || _themeGridCanvas == null)
+				return;
+
+			_themeGridFadeElapsed += deltaTime;
+			float t = Mathf.Clamp01(_themeGridFadeElapsed / ThemeGridFadeSeconds);
+			_themeGridCanvas.alpha = Mathf.Lerp(ThemeGridFadeFrom, 1f, MotionEaseOut(t));
+			if (t >= 1f)
+			{
+				_themeGridCanvas.alpha = 1f;
+				_themeGridFadeActive = false;
+			}
 		}
 
 		/// <summary>
