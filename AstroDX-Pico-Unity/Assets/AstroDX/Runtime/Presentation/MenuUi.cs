@@ -820,6 +820,7 @@ namespace AstroDX.Runtime.Presentation
 			_previousSongPage.interactable = _songPage > 0;
 			_nextSongPage.interactable = _songPage < maxPage;
 			_libraryPage.text = (_songPage + 1) + " / " + (maxPage + 1);
+			BeginRowStagger();
 		}
 
 		void RefreshSelectedCard()
@@ -2677,6 +2678,7 @@ namespace AstroDX.Runtime.Presentation
 
 		void TickMicroPulses(float deltaTime)
 		{
+			TickRowStagger(deltaTime);
 			for (int i = _scalePulses.Count - 1; i >= 0; i--)
 			{
 				ScalePulse pulse = _scalePulses[i];
@@ -2751,6 +2753,72 @@ namespace AstroDX.Runtime.Presentation
 				stars, DxStarBeatDelay, DxStarBeatSpacing);
 		}
 
+		// ---------------------------------------------------------------- maimai list presentation
+
+		/// <summary>
+		///     The song list breathes in the way the arcade cabinet's does: each row fades up one
+		///     beat after the row above it. Only the alpha moves - a row keeps its resting rect, so
+			///     finger targets and layout tests see final geometry from the first frame.
+		/// </summary>
+		public const float RowStaggerSeconds = 0.18f;
+		public const float RowStaggerDelay = 0.03f;
+
+		readonly System.Collections.Generic.List<(CanvasGroup Group, float Delay, float Elapsed)> _rowStagger = new();
+
+		/// <summary>Starts the staggered fade-in for the song rows that are currently visible.</summary>
+		void BeginRowStagger()
+		{
+			_rowStagger.Clear();
+			int beat = 0;
+			for (int i = 0; i < _songRows.Length; i++)
+			{
+				Button row = _songRows[i];
+				if (row == null || !row.gameObject.activeSelf)
+					continue;
+				CanvasGroup group = row.GetComponent<CanvasGroup>();
+				if (group == null)
+					group = row.gameObject.AddComponent<CanvasGroup>();
+				group.alpha = 0f;
+				_rowStagger.Add((group, beat * RowStaggerDelay, 0f));
+				beat++;
+			}
+		}
+
+		void TickRowStagger(float deltaTime)
+		{
+			for (int i = _rowStagger.Count - 1; i >= 0; i--)
+			{
+				(CanvasGroup group, float delay, float elapsed) = _rowStagger[i];
+				if (group == null)
+				{
+					_rowStagger.RemoveAt(i);
+					continue;
+				}
+
+				if (delay > 0f)
+				{
+					delay = Mathf.Max(0f, delay - deltaTime);
+					if (delay > 0f)
+					{
+						_rowStagger[i] = (group, delay, elapsed);
+						continue;
+					}
+				}
+
+				elapsed += deltaTime;
+				float raw = Mathf.Clamp01(elapsed / RowStaggerSeconds);
+				group.alpha = MotionEaseOut(raw);
+				if (raw >= 1f)
+				{
+					group.alpha = 1f;
+					_rowStagger.RemoveAt(i);
+				}
+				else
+				{
+					_rowStagger[i] = (group, 0f, elapsed);
+				}
+			}
+		}
 		/// <summary>Board-local offset of the canvas in front of the panel plane (1 = playfield radius).</summary>
 		const float PanelOffsetUnits = 0.24f;
 	}

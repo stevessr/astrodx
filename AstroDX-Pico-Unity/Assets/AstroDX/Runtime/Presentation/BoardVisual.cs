@@ -52,6 +52,13 @@ namespace AstroDX.Runtime.Presentation
 		const float    ComboPopPeakScale = 1.25f;
 		const float    ComboPopSeconds = 0.15f;
 
+		// Combo milestones: every 100 hits the centre number jumps higher and holds the
+		// flourish a little longer, the beat the arcade cabinet plays on round hundreds.
+		const int      ComboMilestoneStep = 100;
+		const float    ComboMilestonePeakScale = 1.45f;
+		const float    ComboMilestoneSeconds = 0.25f;
+		float          _centerPopDuration = ComboPopSeconds;
+
 		// Screen mode furniture, drawn in the playfield's own space: the rim of the display, a
 		// sweep band that reads as a scan line, and the track banner under the field.
 		GameObject     _screenOverlayRoot;
@@ -492,8 +499,12 @@ namespace AstroDX.Runtime.Presentation
 				if (snapshot.Combo > 0)
 				{
 					// Official combo pop: stand on the peak immediately, then ease back in Tick.
+					// Round hundreds get the taller, longer flourish the cabinet cheers for.
+					bool milestone = snapshot.Combo % ComboMilestoneStep == 0;
+					float peak = milestone ? ComboMilestonePeakScale : ComboPopPeakScale;
+					_centerPopDuration = milestone ? ComboMilestoneSeconds : ComboPopSeconds;
 					_centerPopT = 0f;
-					_centerComboText.transform.localScale = new Vector3(ComboPopPeakScale, ComboPopPeakScale, 1f);
+					_centerComboText.transform.localScale = new Vector3(peak, peak, 1f);
 				}
 				else
 				{
@@ -587,7 +598,7 @@ namespace AstroDX.Runtime.Presentation
 
 			if (_centerPopT < 1f && _centerComboText != null)
 			{
-				_centerPopT = Mathf.Min(1f, _centerPopT + deltaTime / ComboPopSeconds);
+				_centerPopT = Mathf.Min(1f, _centerPopT + deltaTime / _centerPopDuration);
 				// Ease-out: the punch falls gently and lands exactly on the rest scale.
 				float fall = 1f - _centerPopT;
 				float s = 1f + (ComboPopPeakScale - 1f) * fall * fall;
