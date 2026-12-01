@@ -7,10 +7,26 @@ namespace AstroDX.Runtime.Presentation
 {
 	/// <summary>
 	///     Worldspace gameplay HUD above the board: song title, achievement, DX score and combo.
-	///     Strings are rebuilt only when their values change (HudModel events), never per frame.
+	///     Strings are rebuilt only when their values change (HudModel events); the one exception is
+	///     the DX score counter, which animates toward each new snapshot while it rolls.
 	/// </summary>
 	public sealed class HudUi
 	{
+		/// <summary>DX points per second the HUD counter rolls toward a higher snapshot.</summary>
+		public const float ScoreRollPointsPerSecond = 1200f;
+
+		/// <summary>
+		///     DX points per second the counter falls toward a lower snapshot. Restarts jump straight
+		///     to zero instead, so a previous run's score never visibly drains while the menu loads.
+		/// </summary>
+		public const float ScoreRollDownPointsPerSecond = 4800f;
+
+		/// <summary>Time constant of the exponential tail that settles the roll onto the target.</summary>
+		public const float ScoreRollEaseSeconds = 0.08f;
+
+		/// <summary>Sub-point gap at which the roll snaps, so the displayed score lands exactly.</summary>
+		public const float ScoreRollSnapPoints = 0.05f;
+
 		public readonly Canvas Canvas;
 		public readonly RectTransform Root;
 
@@ -29,6 +45,17 @@ namespace AstroDX.Runtime.Presentation
 		string _level;
 
 		readonly HudModel _model = new();
+		float _displayedDxScore;
+		int _targetDxScore;
+
+		/// <summary>Integer DX score currently on screen, counting toward <see cref="TargetDxScore" />.</summary>
+		public int DisplayedDxScore => Mathf.RoundToInt(_displayedDxScore);
+
+		/// <summary>Latest DX score from <see cref="ApplyScore" />; the roll lands on it exactly.</summary>
+		public int TargetDxScore => _targetDxScore;
+
+		/// <summary>True while the displayed DX score is still travelling to the target.</summary>
+		public bool IsScoreRolling => Mathf.Abs(_displayedDxScore - _targetDxScore) > 0.0001f;
 
 		/// <summary>Invoked when the player selects the on-screen pause button (gaze/pinch or mouse).</summary>
 		public Action PauseRequested;
@@ -80,7 +107,7 @@ namespace AstroDX.Runtime.Presentation
 			_labels.Bind(pauseButton.transform.Find("Label").GetComponent<Text>(), UiText.Pause);
 
 			_model.AchievementChanged += OnAchievementChanged;
-			_model.DxChanged          += () => _dx.text          = _model.DxText.ToString();
+			_model.DxChanged          += OnDxChanged;
 			_model.ComboChanged       += OnComboChanged;
 
 			_labels.ApplyFont(Root);
@@ -119,6 +146,9 @@ namespace AstroDX.Runtime.Presentation
 			_songTitle = title;
 			_difficulty = difficulty;
 			_level = level;
+			// A new run owns its DX score from zero: never carry the previous run's roll into it.
+			_displayedDxScore = 0f;
+			_targetDxScore = 0;
 			_model.Reset(title, LocalizedDifficulty(), level);
 			_title.text = _model.ScoreTitleText.ToString();
 		}
@@ -137,6 +167,57 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 		public void ApplyScore(in ScoreSnapshot snapshot) => _model.Apply(in snapshot);
+
+		/// <summary>
+		///     Retargets the DX counter when a snapshot changes it. The visible number keeps rolling
+		///     from where it was instead of jumping; the next <see cref="TickHud" /> frames close the gap.
+		/// </summary>
+		void OnDxChanged()
+		{
+			_targetDxScore = _model.DxScore;
+			// A restart/retry zeros the run: show zero at once instead of draining the last run's score.
+			if (_targetDxScore <= 0)
+				_displayedDxScore = 0f;
+			RenderDxScore();
+		}
+
+		/// <summary>
+		///     Advances the DX score roll by <paramref name="deltaTime" /> seconds and repaints only when
+		///     the displayed integer changes. Call once per frame from the app's Update with the same
+		///     delta the menu ticks use; a zero/negative/NaN delta is a safe no-op.
+		/// </summary>
+		public void TickHud(float deltaTime)
+		{
+			if (!(deltaTime > 0f))
+				return;
+
+			float diff = _targetDxScore - _displayedDxScore;
+			if (diff == 0f)
+				return;
+
+			// The counter scrolls at a fixed points-per-second pace for the bulk of the distance and
+			// eases exponentially over the last few points, so it settles on the target instead of
+			// stopping abruptly. dt drives every step: frame rate never changes where it lands.
+			float speed = diff > 0f ? ScoreRollPointsPerSecond : ScoreRollDownPointsPerSecond;
+			float easing = 1f - Mathf.Exp(-deltaTime / ScoreRollEaseSeconds);
+			float step = Mathf.Min(Mathf.Abs(diff) * easing, speed * deltaTime);
+			_displayedDxScore += Mathf.Sign(diff) * step;
+
+			if (Mathf.Abs(_targetDxScore - _displayedDxScore) <= ScoreRollSnapPoints)
+				_displayedDxScore = _targetDxScore;
+
+			RenderDxScore();
+		}
+
+		void RenderDxScore()
+		{
+			int shown = Mathf.RoundToInt(_displayedDxScore);
+			int stars = GradePalette.GetDxStars(shown, _model.MaxDxScore);
+			string starSuffix = stars > 0 ? " " + GradePalette.FormatDxStars(stars) : string.Empty;
+			string text = "DX " + shown + " / " + _model.MaxDxScore + starSuffix;
+			if (_dx.text != text)
+				_dx.text = text;
+		}
 
 		public void SetStatus(string status)
 		{

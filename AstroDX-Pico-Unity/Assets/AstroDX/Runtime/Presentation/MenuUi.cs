@@ -904,6 +904,7 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			SetDifficultyPager(page, _diffOrder.Count);
+			StampSelectedDifficultyChip();
 			RefreshCoins();
 			UiBuilder.SetActive(_startButton.gameObject, _diffOrder.Count > 0);
 		}
@@ -1662,7 +1663,11 @@ namespace AstroDX.Runtime.Presentation
 			void Value(UiText key, string value)
 			{
 				if (_settingValues.TryGetValue(key, out Text text))
+				{
+					if (text.text != value)
+						PulseValueText(text);
 					text.text = value;
+				}
 				foreach (var alias in _settingValueAliases)
 					if (alias.Key == key)
 						alias.Label.text = value;
@@ -2494,6 +2499,7 @@ namespace AstroDX.Runtime.Presentation
 			TickButtonStamps(deltaTime);
 			TickPopupOpen(deltaTime);
 			TickThemeGridFade(deltaTime);
+			TickMicroPulses(deltaTime);
 		}
 
 		/// <summary>Shared quadratic ease-out, the same curve family the results count-up uses.</summary>
@@ -2600,6 +2606,149 @@ namespace AstroDX.Runtime.Presentation
 			// Canvas local +Z faces away from the viewer (same convention as the board), which makes the
 			// canvas +X axis coincide with the viewer's right → text reads left-to-right correctly.
 			Root.rotation = board.rotation;
+		}
+
+		// ---------------------------------------------------------------- micro feedback
+
+		/// <summary>
+		///     Small reactions that make the arcade menus feel handled: the chosen difficulty
+		///     chip bounces, a changed setting value pulses, and the results DX stars land one
+		///     beat after another. All ride TickMenuAnimations; nothing allocates per frame.
+		/// </summary>
+		public const float ChipBouncePeakScale = 1.12f;
+		public const float ChipBounceSeconds = 0.14f;
+		public const float ValuePulseSeconds = 0.18f;
+		public const float ValuePulseLowAlpha = 0.45f;
+		public const float DxStarBeatSeconds = 0.1f;
+		public const float DxStarBeatDelay = 0.25f;
+		public const float DxStarBeatSpacing = 0.06f;
+		public const float DxStarBeatPeakScale = 1.35f;
+
+		sealed class ScalePulse
+		{
+			public Transform Target;
+			public float Elapsed;
+			public float Delay;
+			public float Gap;
+			public float Peak;
+			public float Duration;
+			public int Beats;
+		}
+
+		readonly System.Collections.Generic.List<ScalePulse> _scalePulses = new();
+		readonly System.Collections.Generic.List<(Text Target, float Elapsed, Color From)> _textPulses = new();
+		int _stampedSongIndex = -1;
+		int _stampedDifficultyIndex = -1;
+
+		void PulseScale(Transform target, float peak, float duration, int beats = 1,
+			float delay = 0f, float gap = 0f)
+		{
+			if (target == null)
+				return;
+			_scalePulses.RemoveAll(pulse => pulse.Target == target);
+			_scalePulses.Add(new ScalePulse
+			{
+				Target = target, Peak = peak, Duration = duration,
+				Beats = Mathf.Max(1, beats), Delay = delay, Gap = gap
+			});
+		}
+
+		void PulseValueText(Text label)
+		{
+			if (label == null)
+				return;
+			Color from = label.color;
+			from.a = ValuePulseLowAlpha;
+			_textPulses.Add((label, 0f, from));
+		}
+
+		/// <summary>Bounces the chip that just became the chosen difficulty (once per change).</summary>
+		void StampSelectedDifficultyChip()
+		{
+			if (_selectedSongIndex < 0 || _selectedDiffIndex < 0 ||
+			    (_selectedSongIndex == _stampedSongIndex && _selectedDiffIndex == _stampedDifficultyIndex))
+				return;
+			_stampedSongIndex = _selectedSongIndex;
+			_stampedDifficultyIndex = _selectedDiffIndex;
+			int slot = _selectedDiffIndex - _selectedDiffIndex / MaxInlineDiffs * MaxInlineDiffs;
+			if (slot >= 0 && slot < _inlineDiffButtons.Length && _inlineDiffButtons[slot] != null)
+				PulseScale(_inlineDiffButtons[slot].transform, ChipBouncePeakScale, ChipBounceSeconds);
+		}
+
+		void TickMicroPulses(float deltaTime)
+		{
+			for (int i = _scalePulses.Count - 1; i >= 0; i--)
+			{
+				ScalePulse pulse = _scalePulses[i];
+				if (pulse.Target == null)
+				{
+					_scalePulses.RemoveAt(i);
+					continue;
+				}
+
+				if (pulse.Delay > 0f)
+				{
+					pulse.Delay -= deltaTime;
+					continue;
+				}
+
+				pulse.Elapsed += deltaTime;
+				if (pulse.Elapsed < 0f)
+					continue; // between beats, resting at full size
+				float raw = Mathf.Clamp01(pulse.Elapsed / pulse.Duration);
+				pulse.Target.localScale = Vector3.one * Mathf.Lerp(pulse.Peak, 1f, MotionEaseOut(raw));
+				if (raw < 1f)
+					continue;
+
+				pulse.Target.localScale = Vector3.one;
+				pulse.Beats--;
+				if (pulse.Beats <= 0)
+					_scalePulses.RemoveAt(i);
+				else
+					pulse.Elapsed = -pulse.Gap;
+			}
+
+			for (int i = _textPulses.Count - 1; i >= 0; i--)
+			{
+				(Text target, float elapsed, Color from) = _textPulses[i];
+				if (target == null)
+				{
+					_textPulses.RemoveAt(i);
+					continue;
+				}
+
+				elapsed += deltaTime;
+				float raw = Mathf.Clamp01(elapsed / ValuePulseSeconds);
+				Color color = target.color;
+				color.a = Mathf.Lerp(from.a, 1f, MotionEaseOut(raw));
+				target.color = color;
+				if (raw >= 1f)
+				{
+					color.a = from.a;
+					target.color = color;
+					_textPulses.RemoveAt(i);
+				}
+				else
+				{
+					_textPulses[i] = (target, elapsed, from);
+				}
+			}
+		}
+
+		/// <summary>
+		///     Results: the DX stars land one beat after another. The string keeps its single
+		///     text object, so each beat bounces the DX line - one beat per star, at most three.
+		/// </summary>
+		void BeginDxStarBeats()
+		{
+			if (_resultsDx == null)
+				return;
+			ScoreSnapshot score = _lastScore ?? default;
+			int stars = Mathf.Clamp(GradePalette.GetDxStars(score.DxScore, score.MaxDxScore), 0, 3);
+			if (stars <= 0)
+				return;
+			PulseScale(_resultsDx.transform, DxStarBeatPeakScale, DxStarBeatSeconds,
+				stars, DxStarBeatDelay, DxStarBeatSpacing);
 		}
 
 		/// <summary>Board-local offset of the canvas in front of the panel plane (1 = playfield radius).</summary>

@@ -5,9 +5,10 @@ namespace AstroDX.Runtime.Presentation
 	/// <summary>
 	///     Board calibration and recenter logic: positions/rotates the board transform relative to the
 	///     head (camera) with default radius .32m, distance .80m, vertical -.45m, panel tilt 20° and a
-	///     smooth 2s travel. Recenter aligns board local XY with the current camera yaw (front = -Z
-	///     toward the viewer) and leans the panel back by the cabinet's screen angle, and does NOT
-	///     follow every head frame — only on explicit recenter or settings change.
+	///     smooth 2s travel with a small ease-out-back dock overshoot. Recenter aligns board local XY
+	///     with the current camera yaw (front = -Z toward the viewer) and leans the panel back by the
+	///     cabinet's screen angle, and does NOT follow every head frame — only on explicit recenter
+	///     or settings change.
 	/// </summary>
 	public sealed class BoardCalibration
 	{
@@ -25,6 +26,16 @@ namespace AstroDX.Runtime.Presentation
 		float      _travelDuration = 1f;
 
 		public bool IsTraveling => _travelT < 1f;
+
+		/// <summary>
+		///     Peak overshoot of the recenter dock as a fraction of the travel distance. The official
+		///     cabinet glides a touch past its home pose and settles back; a pure ease-out reads as
+		///     stopping short.
+		/// </summary>
+		public const float DockOvershoot = 0.03f;
+
+		/// <summary>Hard safety ceiling for the dock curve's overshoot (5%), kept below the visible knob.</summary>
+		public const float DockOvershootLimit = 0.05f;
 
 		// Screen stance expressed against the radius knob: at the 0.32 m default face the board
 		// stands 0.62 m ahead and 0.16 m below the eyes, upright. Both follow the radius so the
@@ -44,6 +55,26 @@ namespace AstroDX.Runtime.Presentation
 			Camera       = camera;
 			Settings     = settings;
 			_travelT     = 1f;
+		}
+
+		/// <summary>
+		///     Ease-out-back curve used by the recenter dock: exactly 0 at the start, exactly 1 at
+		///     the end, and a ~3% overshoot in between that settles back onto the target pose. The
+		///     endpoint branches keep a finished travel bit-exact instead of leaving float dust.
+		/// </summary>
+		public static float EaseOutBack(float t)
+		{
+			if (t <= 0f)
+				return 0f;
+			if (t >= 1f)
+				return 1f;
+
+			// c1 = 0.9 gives the classic back curve a ~3% peak overshoot.
+			const float c1 = 0.9f;
+			const float c3 = c1 + 1f;
+			float u      = t - 1f;
+			float eased  = 1f + c3 * u * u * u + c1 * u * u;
+			return Mathf.Clamp(eased, 0f, 1f + DockOvershootLimit);
 		}
 
 		/// <summary>
@@ -117,16 +148,33 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 		/// <summary>Per-frame travel update; cheap, no allocations.</summary>
-		public void Tick()
+		public void Tick() => Tick(Time.deltaTime);
+
+		/// <summary>
+		///     Deterministic travel update for callers that already own a frame delta. The dock curve
+		///     springs ~3% past the target and settles, but the final step writes the exact target pose and
+		///     zero/negative/NaN deltas are ignored, so a finished travel never jitters.
+		/// </summary>
+		public void Tick(float deltaTime)
 		{
 			if (Board == null || _travelT >= 1f)
 				return;
+			if (!(deltaTime > 0f))
+				return;
 
-			_travelT = Mathf.Min(1f, _travelT + Time.deltaTime / _travelDuration);
-			var t    = Mathf.SmoothStep(0f, 1f, _travelT);
+			_travelT = Mathf.Min(1f, _travelT + deltaTime / _travelDuration);
+			var t    = EaseOutBack(_travelT);
 
-			Board.position = Vector3.Lerp(_fromPos, _toPos, t);
-			Board.rotation = Quaternion.Slerp(_fromRot, _toRot, t);
+			// Unclamped interpolation lets the back curve carry the board past its home pose.
+			Board.position = Vector3.LerpUnclamped(_fromPos, _toPos, t);
+			Board.rotation = Quaternion.SlerpUnclamped(_fromRot, _toRot, t);
+
+			if (_travelT >= 1f)
+			{
+				// Land on the computed pose itself, not on float dust left by the curve.
+				Board.position = _toPos;
+				Board.rotation = _toRot;
+			}
 		}
 
 		/// <summary>

@@ -799,6 +799,7 @@ namespace AstroDX.Runtime
 
 			// Menu-side motion (spinning jacket disc, results count-up) rides the same frame.
 			_menu?.TickMenuAnimations(dt);
+			_hud?.TickHud(dt);
 
 			if (_phase.Current == AppPhase.Playing)
 				TickPlaying();
