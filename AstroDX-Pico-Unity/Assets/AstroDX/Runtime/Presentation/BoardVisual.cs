@@ -48,6 +48,9 @@ namespace AstroDX.Runtime.Presentation
 		int            _lastCenterCombo = -1;
 		int            _lastCenterAchBasis = -1;
 		float          _centerPopT = 1f;
+		// Official combo pop: the counter punches straight to the peak, then eases back to rest.
+		const float    ComboPopPeakScale = 1.25f;
+		const float    ComboPopSeconds = 0.15f;
 
 		// Screen mode furniture, drawn in the playfield's own space: the rim of the display, a
 		// sweep band that reads as a scan line, and the track banner under the field.
@@ -487,7 +490,17 @@ namespace AstroDX.Runtime.Presentation
 						? new Color(0.72f, 0.96f, 1f, 0.94f)
 						: new Color(1f, 1f, 1f, 0.90f);
 				if (snapshot.Combo > 0)
+				{
+					// Official combo pop: stand on the peak immediately, then ease back in Tick.
 					_centerPopT = 0f;
+					_centerComboText.transform.localScale = new Vector3(ComboPopPeakScale, ComboPopPeakScale, 1f);
+				}
+				else
+				{
+					// MISS resets the counter: no bounce, snap any leftover pop back to rest.
+					_centerPopT = 1f;
+					_centerComboText.transform.localScale = Vector3.one;
+				}
 			}
 
 			int achBasis = Mathf.RoundToInt((float)(snapshot.Achievement * 100.0));
@@ -574,8 +587,10 @@ namespace AstroDX.Runtime.Presentation
 
 			if (_centerPopT < 1f && _centerComboText != null)
 			{
-				_centerPopT = Mathf.Min(1f, _centerPopT + deltaTime * 8f);
-				float s = Mathf.Lerp(1.18f, 1.0f, _centerPopT);
+				_centerPopT = Mathf.Min(1f, _centerPopT + deltaTime / ComboPopSeconds);
+				// Ease-out: the punch falls gently and lands exactly on the rest scale.
+				float fall = 1f - _centerPopT;
+				float s = 1f + (ComboPopPeakScale - 1f) * fall * fall;
 				_centerComboText.transform.localScale = new Vector3(s, s, 1f);
 			}
 

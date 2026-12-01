@@ -18,10 +18,13 @@ namespace AstroDX.Runtime.Presentation
 			public float Duration;
 			public Vector2 Position;
 			public Color Color;
+			public bool Rainbow;
 		}
 
 		const int PoolSize = 24;
 		const float Duration = 0.55f;
+		/// <summary>Hue revolutions per second of the CRITICAL PERFECT rainbow.</summary>
+		const float RainbowHueCyclesPerSecond = 1f;
 
 		static readonly string[] Names =
 		{
@@ -111,6 +114,10 @@ namespace AstroDX.Runtime.Presentation
 				label = Names[(int)judgement.Grade];
 			}
 
+			// Official CRITICAL PERFECT wears a rainbow whose hue cycles frame by frame in
+			// Tick; every other judgement keeps its official grade color untouched.
+			entry.Rainbow = !isMine && judgement.Grade == JudgeGrade.CriticalPerfect;
+
 			entry.Text.text = label;
 			entry.Text.color = entry.Color;
 
@@ -146,6 +153,12 @@ namespace AstroDX.Runtime.Presentation
 				entry.Text.transform.localPosition = new Vector3(pos.x, pos.y, -0.05f);
 
 				var color = entry.Color;
+				if (entry.Rainbow)
+				{
+					// The rainbow rides the popup's own clock, so the hue advances every frame.
+					Color.RGBToHSV(entry.Color, out float hue, out float sat, out float val);
+					color = Color.HSVToRGB(Mathf.Repeat(hue + entry.T * RainbowHueCyclesPerSecond, 1f), sat, val);
+				}
 				color.a = 1f - progress * progress;
 				entry.Text.color = color;
 			}

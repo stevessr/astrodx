@@ -54,6 +54,7 @@ namespace AstroDX.Runtime.Presentation
 		const string KeyFoveationLevel = "astrodx.foveationLevel";
 		const string KeyMenuStyle = "astrodx.menuStyle";
 		const string KeyCoverOpacity = "astrodx.coverArtOpacity";
+		const string KeyMenuPalette = "astrodx.menuPalette";
 
 		static readonly int[] MsaaOptions = { 1, 2, 4 };
 
@@ -223,6 +224,14 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Cover art opacity on the disc playfield (0..1, default 0.9).</summary>
 		public float CoverArtOpacity = 0.9f;
 
+		/// <summary>
+		///     Arcade menu color palette: 0 = standard deep blue, 1 = official DX
+		///     (paper white, maimai pink, teal accent). Applied by
+		///     <see cref="AstroDX.Runtime.Presentation.ArcadeMenuStyle.ApplyPalette"/>
+		///     before the menu is built, so an in-game change takes effect on the next launch.
+		/// </summary>
+		public int MenuPalette = 0;
+
 		public void ApplyGraphicsPreset(int preset)
 		{
 			int clamped = Mathf.Clamp(preset, (int)GraphicsQualityPreset.Low, (int)GraphicsQualityPreset.Ultra);
@@ -327,6 +336,7 @@ namespace AstroDX.Runtime.Presentation
 			FoveationLevel        = Mathf.Clamp(PlayerPrefs.GetInt(KeyFoveationLevel, 2), 0, 4);
 			MenuStyle             = Mathf.Clamp(PlayerPrefs.GetInt(KeyMenuStyle, 0), 0, 1);
 			CoverArtOpacity       = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyCoverOpacity, 0.9f));
+			MenuPalette           = Mathf.Clamp(PlayerPrefs.GetInt(KeyMenuPalette, 0), 0, 1);
 			SyncGraphicsPresetFromValues();
 		}
 
@@ -369,6 +379,7 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetInt(KeyFoveationLevel, FoveationLevel);
 			PlayerPrefs.SetInt(KeyMenuStyle, MenuStyle);
 			PlayerPrefs.SetFloat(KeyCoverOpacity, CoverArtOpacity);
+			PlayerPrefs.SetInt(KeyMenuPalette, MenuPalette);
 			PlayerPrefs.Save();
 		}
 	}

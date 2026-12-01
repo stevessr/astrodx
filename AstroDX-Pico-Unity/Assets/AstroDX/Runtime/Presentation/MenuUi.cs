@@ -129,6 +129,13 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _startSummary;
 		CoverArtLoader _coverLoader;
 		ScoreRecords  _records;
+		// Official dynamics: the track-card vinyl disc spins on its own pivot while the results
+		// achievement counts up. One shared angle keeps the song and the difficulty card in step.
+		RectTransform _trackDisc;
+		float _discSpinAngle;
+		float _resultsCountUpElapsed;
+		double _resultsAchievementTarget;
+		bool _resultsCountUpQueued;
 		// Each row is the five controls that visually belong together; the pager moves and
 		// shows/hides the whole group, so no orphan label or stepper is ever left behind.
 		readonly System.Collections.Generic.List<RectTransform[]> _settingRowsLeft = new System.Collections.Generic.List<RectTransform[]>();
@@ -218,6 +225,7 @@ namespace AstroDX.Runtime.Presentation
 		public Action MirrorRightToggle;
 		public Action<int> MenuStyleCycle;
 		public Action<float> CoverArtOpacityDelta;
+		public Action<int> MenuPaletteCycle;
 
 		ContentIndex _libraryIndex;
 		int _songPage;
@@ -448,15 +456,20 @@ namespace AstroDX.Runtime.Presentation
 			Arcade.Circle(card, "CoverRimHighlight", Arcade.Cyan, 221f, coverPosition);
 			var coverFrame = Arcade.Circle(card, "CoverFrame", Arcade.Ink, 209f, coverPosition);
 			coverFrame.gameObject.AddComponent<Mask>().showMaskGraphic = true;
-			Arcade.Circle(coverFrame.transform, "DiscTrack", Arcade.Blue, 169f, Vector2.zero);
-			Arcade.Circle(coverFrame.transform, "DiscLabel", Arcade.Pink, 94f, Vector2.zero);
-			Arcade.Circle(coverFrame.transform, "DiscSpindle", Arcade.Ink, 22f, Vector2.zero);
+			// The vinyl disc (track + label + spindle + dots) spins on its own pivot in
+			// TickMenuAnimations, without turning the jacket that sits on top of it.
+			var disc = UiBuilder.CreateRect(coverFrame.transform, "Disc");
+			disc.sizeDelta = coverFrame.rectTransform.sizeDelta;
+			Arcade.Circle(disc, "DiscTrack", Arcade.Blue, 169f, Vector2.zero);
+			Arcade.Circle(disc, "DiscLabel", Arcade.Pink, 94f, Vector2.zero);
+			Arcade.Circle(disc, "DiscSpindle", Arcade.Ink, 22f, Vector2.zero);
 			for (int i = 0; i < 8; i++)
 			{
 				float angle = i * Mathf.PI / 4f;
 				var center = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 68f;
-				Arcade.Circle(coverFrame.transform, "DiscDot" + i, Arcade.Cyan, 11f, center);
+				Arcade.Circle(disc, "DiscDot" + i, Arcade.Cyan, 11f, center);
 			}
+			_trackDisc = disc;
 
 			var cover = UiBuilder.CreateRect(coverFrame.transform, "TrackCover");
 			cover.sizeDelta = new Vector2(209f, 209f);
@@ -1166,6 +1179,11 @@ namespace AstroDX.Runtime.Presentation
 			RightDropdown(UiText.MenuStyle, "Menu style", 2, i => _labels.Get(i == 1 ? UiText.DisplayScreen : UiText.DisplayPanel),
 				i => { var current = _settingsValues?.MenuStyle ?? 0; MenuStyleCycle?.Invoke((i - current + 2) % 2); },
 				() => MenuStyleCycle?.Invoke(-1), () => MenuStyleCycle?.Invoke(1));
+			// Official DX palette choice (0 standard deep blue / 1 official DX); applied on
+			// the next launch, when AstroDXApp calls ArcadeMenuStyle.ApplyPalette before the menu builds.
+			RightDropdown(UiText.MenuPalette, "Menu palette", 2, i => _labels.Get(i == 1 ? UiText.PaletteOfficialDx : UiText.PaletteStandard),
+				i => { var current = _settingsValues?.MenuPalette ?? 0; MenuPaletteCycle?.Invoke((i - current + 2) % 2); },
+				() => MenuPaletteCycle?.Invoke(-1), () => MenuPaletteCycle?.Invoke(1));
 			Right(UiText.CoverOpacity, "Cover opacity", () => CoverArtOpacityDelta?.Invoke(-0.1f), () => CoverArtOpacityDelta?.Invoke(0.1f));
 			ApplySettingsPage(rowsPerPage);
 
@@ -1695,6 +1713,7 @@ namespace AstroDX.Runtime.Presentation
 			}));
 			Value(UiText.MenuStyle, _labels.Get(settings.MenuStyle == 1 ? UiText.DisplayScreen : UiText.DisplayPanel));
 			Value(UiText.CoverOpacity, Percent(settings.CoverArtOpacity));
+			Value(UiText.MenuPalette, _labels.Get(settings.MenuPalette == 1 ? UiText.PaletteOfficialDx : UiText.PaletteStandard));
 		}
 
 
@@ -1947,11 +1966,17 @@ namespace AstroDX.Runtime.Presentation
 			_resultsRecord.text = isNewRecord ? _labels.Get(hasPreviousBest ? UiText.NewRecord : UiText.FirstRecord) : string.Empty;
 			_resultsBest.text = hasPreviousBest ? _labels.Format(UiText.PreviousBest, previousBest) : string.Empty;
 			RefreshResults(in score, achievement);
+			// Official count-up: the achievement re-rolls from 0.0000% on the next animation tick.
+			_resultsCountUpElapsed = 0f;
+			_resultsCountUpQueued = true;
 		}
 
 		void RefreshResults(in ScoreSnapshot score, double achievement)
 		{
 			_resultsRank.text = GradePalette.GetRank(achievement);
+			_resultsAchievementTarget = achievement;
+			// The final percentage shows immediately, so a caller that never ticks (tests,
+			// language refreshes) still reads the real result; the count-up re-rolls it.
 			_resultsAchievement.text = achievement.ToString("F4") + "%";
 			_resultsClear.text = DescribeClear(score.ClearStatus);
 			int stars = GradePalette.GetDxStars(score.DxScore, score.MaxDxScore);
@@ -1972,6 +1997,52 @@ namespace AstroDX.Runtime.Presentation
 			ClearStatus.Clear          => UiText.Clear,
 			_                          => UiText.Failed
 		});
+
+		// ---------------------------------------------------------------- official dynamics
+
+		/// <summary>Turntable speed of the track-card vinyl, in degrees per second (official maimai DX feel).</summary>
+		public const float DiscSpinDegreesPerSecond = 30f;
+
+		/// <summary>Length of the results achievement count-up from 0.0 to the real percentage.</summary>
+		public const float ResultsCountUpSeconds = 1.2f;
+
+		/// <summary>
+		///     Per-frame menu dynamics: the track-card vinyl disc keeps spinning (one shared
+		///     transform, so the song card and the difficulty card stay perfectly in step) and the
+		///     results achievement counts up from 0.0 to the real value and freezes on it. Call from
+		///     the app's Update with the frame delta; the tick is a cheap no-op when idle.
+		/// </summary>
+		public void TickMenuAnimations(float deltaTime)
+		{
+			if (deltaTime <= 0f)
+				return;
+
+			// The angle only grows with time, so the disc never snaps back on a card refresh.
+			_discSpinAngle = Mathf.Repeat(_discSpinAngle + DiscSpinDegreesPerSecond * deltaTime, 360f);
+			if (_trackDisc != null)
+				_trackDisc.localRotation = Quaternion.Euler(0f, 0f, _discSpinAngle);
+
+			TickResultsCountUp(deltaTime);
+		}
+
+		void TickResultsCountUp(float deltaTime)
+		{
+			if (!_resultsCountUpQueued)
+				return;
+
+			_resultsCountUpElapsed += deltaTime;
+			bool finished = _resultsCountUpElapsed >= ResultsCountUpSeconds;
+			float t = Mathf.Clamp01(_resultsCountUpElapsed / ResultsCountUpSeconds);
+			// Ease-out: the counter sprints from 0.0000% and gently settles on the final value.
+			double shown = finished
+				? _resultsAchievementTarget
+				: _resultsAchievementTarget * (1.0 - (1.0 - t) * (1.0 - t));
+			string text = shown.ToString("F4") + "%";
+			if (_resultsAchievement.text != text)
+				_resultsAchievement.text = text;
+			if (finished)
+				_resultsCountUpQueued = false;
+		}
 
 		// ---------------------------------------------------------------- loading
 

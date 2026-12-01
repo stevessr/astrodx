@@ -157,6 +157,9 @@ namespace AstroDX.Runtime
 			}
 
 			_settings.Load();
+			// The menu palette must be set before the menus are built: every UI color reads the
+			// static palette at construction time, so a change lands on the next launch.
+			ArcadeMenuStyle.ApplyPalette(_settings.MenuPalette);
 			QualitySettings.vSyncCount = 0;
 #if UNITY_STANDALONE_LINUX
 			Application.runInBackground = true;
@@ -561,6 +564,7 @@ namespace AstroDX.Runtime
 			_menu.ControllerModeCycle = delta => { _settings.ControllerPlayMode = (_settings.ControllerPlayMode + delta + 4) % 4; SettingsChanged(); };
 			_menu.HapticsToggle       = () => { _settings.HapticsEnabled = !_settings.HapticsEnabled; SettingsChanged(); };
 			_menu.MenuStyleCycle      = delta => { _settings.MenuStyle = (_settings.MenuStyle + delta + 2) % 2; SettingsChanged(); };
+			_menu.MenuPaletteCycle   = delta => { _settings.MenuPalette = (_settings.MenuPalette + delta + 2) % 2; SettingsChanged(); };
 			_menu.CoverArtOpacityDelta = delta => { _settings.CoverArtOpacity = Mathf.Clamp01(_settings.CoverArtOpacity + delta); SettingsChanged(); };
 			_menu.CenterDisplayToggle = () => { _settings.ShowCenterDisplay = !_settings.ShowCenterDisplay; SettingsChanged(); };
 			_menu.SnapTurnToggle      = () => { _settings.SnapTurnEnabled = !_settings.SnapTurnEnabled; SettingsChanged(); };
@@ -792,6 +796,9 @@ namespace AstroDX.Runtime
 				_boardVisual.Tick(dt);
 				_boardVisual.UpdateCenterDisplay(_session.Score, _phase.Current == AppPhase.Playing);
 			}
+
+			// Menu-side motion (spinning jacket disc, results count-up) rides the same frame.
+			_menu?.TickMenuAnimations(dt);
 
 			if (_phase.Current == AppPhase.Playing)
 				TickPlaying();
