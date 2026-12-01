@@ -606,6 +606,7 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			TickDiscCoverFade(deltaTime);
+			TickPlaySectors(deltaTime);
 			TickScreenOverlay(deltaTime);
 		}
 
@@ -634,6 +635,72 @@ namespace AstroDX.Runtime.Presentation
 			var color = new Color(0.45f, 0.95f, 1.0f, intensity * (idx < BoardLayout.TapCount ? 0.92f : 0.78f));
 			glow.SetColor(in color);
 			glow.SetVisible(true);
+		}
+
+
+		// ---------------------------------------------------------------- panel judgement accents
+
+		/// <summary>One sector in each lane, behind the notes, reused for panel-mode judgements.</summary>
+		void BuildPlaySectors()
+		{
+			for (int i = 0; i < ScreenSectorCount; i++)
+			{
+				var mesh = new ProceduralMesh(Root, _materials.Solid, "PlayJudgementSector" + i);
+				mesh.Renderer.transform.localPosition = new Vector3(0f, 0f, -0.004f);
+				ApplyMesh(mesh, PlaySectorVertices(i), SectorTriangles(), new Color(1f, 1f, 1f, 0f));
+				mesh.SetVisible(false);
+				_playSectors[i] = mesh;
+				_playSectorT[i] = 1f;
+			}
+		}
+
+		Vector2[] PlaySectorVertices(int sector)
+		{
+			const int Step = 12;
+			var verts = new Vector2[(Step + 1) * 2];
+			float centre = SectorCentreDegrees(sector) * Mathf.Deg2Rad;
+			float half = 11f * Mathf.Deg2Rad;
+			for (int i = 0; i <= Step; i++)
+			{
+				float a = centre - half + half * 2f * i / Step;
+				var dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+				verts[i * 2] = dir * 0.62f;
+				verts[i * 2 + 1] = dir * 1.0f;
+			}
+			return verts;
+		}
+
+		/// <summary>Flash one playfield lane in its judgement grade color (Panel mode only).</summary>
+		public void FlashPlaySector(int sensorId, in Color gradeColor)
+		{
+			if (sensorId < 0 || sensorId >= ScreenSectorCount)
+				return;
+			_playSectorColor[sensorId] = gradeColor;
+			_playSectorT[sensorId] = 0f;
+			_playSectorAlpha[sensorId] = PlaySectorPeakAlpha;
+			_playSectors[sensorId].SetColor(new Color(gradeColor.r, gradeColor.g, gradeColor.b, PlaySectorPeakAlpha));
+			_playSectors[sensorId].SetVisible(true);
+		}
+
+		/// <summary>Current panel-sector flash opacity, exposed for diagnostics and edit-mode coverage.</summary>
+		public float GetPlaySectorAlpha(int sensorId) =>
+			(uint)sensorId < ScreenSectorCount ? _playSectorAlpha[sensorId] : 0f;
+
+		void TickPlaySectors(float deltaTime)
+		{
+			for (int i = 0; i < ScreenSectorCount; i++)
+			{
+				if (_playSectorT[i] >= 1f)
+					continue;
+				_playSectorT[i] = Mathf.Min(1f, _playSectorT[i] + deltaTime / PlaySectorFadeSeconds);
+				float fade = 1f - _playSectorT[i];
+				Color grade = _playSectorColor[i];
+				grade.a = PlaySectorPeakAlpha * fade * fade;
+				_playSectorAlpha[i] = grade.a;
+				_playSectors[i].SetColor(in grade);
+				if (_playSectorT[i] >= 1f)
+					_playSectors[i].SetVisible(false);
+			}
 		}
 
 		// ---------------------------------------------------------------- screen overlay
@@ -674,6 +741,7 @@ namespace AstroDX.Runtime.Presentation
 			_screenBannerBack = bannerBack;
 
 			BuildScreenSectors();
+			BuildPlaySectors();
 
 			var bannerGo = new GameObject("ScreenBanner");
 			bannerGo.transform.SetParent(_screenOverlayRoot.transform, false);
@@ -717,6 +785,15 @@ namespace AstroDX.Runtime.Presentation
 		const float BootSectorSeconds = 0.62f;
 
 		readonly ProceduralMesh[] _screenSectors = new ProceduralMesh[ScreenSectorCount];
+
+		// Panel-mode judgement accents use their own reusable meshes and timers; Screen mode has
+		// the scan overlay sectors above, so the two presentations never double-flash.
+		readonly ProceduralMesh[] _playSectors = new ProceduralMesh[ScreenSectorCount];
+		readonly float[] _playSectorT = new float[ScreenSectorCount];
+		readonly float[] _playSectorAlpha = new float[ScreenSectorCount];
+		readonly Color[] _playSectorColor = new Color[ScreenSectorCount];
+		const float PlaySectorFadeSeconds = 0.22f;
+		const float PlaySectorPeakAlpha = 0.55f;
 		readonly float[] _screenSectorT = new float[ScreenSectorCount];
 		readonly Color[] _screenSectorColor = new Color[ScreenSectorCount];
 		float _screenBootT = 1f;

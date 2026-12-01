@@ -68,6 +68,33 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void PanelJudgementFlashesOneSectorAndFadesItAway()
+		{
+			var visual = new BoardVisual(board, new VisualMaterialCache());
+			Assert.That(visual.GetPlaySectorAlpha(3), Is.EqualTo(0f));
+
+			visual.FlashPlaySector(3, Color.green);
+			Assert.That(visual.GetPlaySectorAlpha(3), Is.EqualTo(0.55f).Within(0.001f));
+			Assert.That(visual.Root.Find("PlayJudgementSector3").GetComponent<MeshRenderer>().enabled, Is.True);
+			Assert.That(visual.Root.Find("PlayJudgementSector2").GetComponent<MeshRenderer>().enabled, Is.False);
+
+			visual.Tick(0.11f);
+			Assert.That(visual.GetPlaySectorAlpha(3), Is.EqualTo(0.1375f).Within(0.01f));
+			visual.Tick(0.11f);
+			Assert.That(visual.GetPlaySectorAlpha(3), Is.EqualTo(0f).Within(0.001f));
+			Assert.That(visual.Root.Find("PlayJudgementSector3").GetComponent<MeshRenderer>().enabled, Is.False);
+		}
+
+		[Test]
+		public void ScreenFlashDoesNotTurnOnPanelSectorGeometry()
+		{
+			var visual = new BoardVisual(board, new VisualMaterialCache());
+			visual.SetScreenMode(true);
+			visual.FlashScreenSector(3, Color.magenta, 1f);
+			Assert.That(visual.Root.Find("ScreenOverlay/ScreenSector3").GetComponent<MeshRenderer>().enabled, Is.True);
+			Assert.That(visual.Root.Find("PlayJudgementSector3").GetComponent<MeshRenderer>().enabled, Is.False);
+		}
+		[Test]
 		public void ComboMilestoneThrowsATallerFlourishOnlyOnRoundHundreds()
 		{
 			var visual = new BoardVisual(board, new VisualMaterialCache());

@@ -1533,6 +1533,8 @@ namespace AstroDX.Runtime
 				// colour: a whole-face wash stops meaning anything on a dense chart.
 				if (_settings.DisplayMode == 1)
 					_boardVisual?.FlashScreenSector(sensorId, gradeColor, 1f);
+				else
+					_boardVisual?.FlashPlaySector(sensorId, gradeColor);
 			}
 
 			if ((judgement.Flags & NoteFlags.Break) != 0 && judgement.Grade != JudgeGrade.Miss)

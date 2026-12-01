@@ -490,6 +490,7 @@ namespace AstroDX.Runtime.Presentation
 			_trackDisc = disc;
 
 			var cover = UiBuilder.CreateRect(coverFrame.transform, "TrackCover");
+			BindCardPresentation(null, cover);
 			cover.sizeDelta = new Vector2(209f, 209f);
 			cardCover = cover.gameObject.AddComponent<RawImage>();
 			cardCover.raycastTarget = false;
@@ -504,6 +505,7 @@ namespace AstroDX.Runtime.Presentation
 
 			Label(card, "DifficultyTitle", UiText.Difficulty, 31, TextAnchor.MiddleLeft,
 				new Vector2(280f, 45f), new Vector2(-225f, -13f), Arcade.Ink);
+			BindCardDifficultyHeader(card.transform.Find("DifficultyTitle").GetComponent<Text>());
 			for (int i = 0; i < MaxInlineDiffs; i++)
 			{
 				var slot = i;
@@ -666,8 +668,11 @@ namespace AstroDX.Runtime.Presentation
 
 		public void SelectSong(int songIndex)
 		{
+			int previous = _selectedSongIndex;
 			if (songIndex != _selectedSongIndex)
 				SetSelection(songIndex);
+			if (previous >= 0 && songIndex != previous)
+				BeginCoverSlide(songIndex - previous);
 			RefreshLibraryRows();
 			RefreshSelectedCard();
 		}
@@ -906,6 +911,9 @@ namespace AstroDX.Runtime.Presentation
 
 			SetDifficultyPager(page, _diffOrder.Count);
 			StampSelectedDifficultyChip();
+			int accentIndex = _selectedDiffIndex >= 0 && _selectedDiffIndex < diffs.Length
+				? diffs[_selectedDiffIndex].Index : 0;
+			BeginDifficultyAccent(accentIndex);
 			RefreshCoins();
 			UiBuilder.SetActive(_startButton.gameObject, _diffOrder.Count > 0);
 		}
@@ -2092,6 +2100,10 @@ namespace AstroDX.Runtime.Presentation
 			TickRankDiscStamp(deltaTime);
 			TickLoadingBreath(deltaTime);
 			TickMenuMotion(deltaTime);
+			TickDifficultyAccent(deltaTime);
+			TickCoverSlide(deltaTime);
+			TickIdleBreath(deltaTime);
+			TickMicroPulses(deltaTime);
 		}
 
 		void TickResultsCountUp(float deltaTime)
@@ -2607,8 +2619,150 @@ namespace AstroDX.Runtime.Presentation
 			// Canvas local +Z faces away from the viewer (same convention as the board), which makes the
 			// canvas +X axis coincide with the viewer's right → text reads left-to-right correctly.
 			Root.rotation = board.rotation;
+			_rootBaseRotation = board.rotation;
 		}
 
+		// ---------------------------------------------------------------- maimai presentation
+
+		/// <summary>Difficulty accent: the official chip colour a chart index owns.</summary>
+		public static Color DifficultyAccent(int index)
+		{
+			switch (index)
+			{
+				case 1: return new Color(0.20f, 0.56f, 0.85f, 1f); // EASY
+				case 2: return new Color(0.18f, 0.68f, 0.36f, 1f); // BASIC
+				case 3: return new Color(0.84f, 0.56f, 0.16f, 1f); // ADVANCED
+				case 4: return new Color(0.85f, 0.24f, 0.33f, 1f); // EXPERT
+				case 5: return new Color(0.58f, 0.28f, 0.80f, 1f); // MASTER
+				case 6: return new Color(0.72f, 0.60f, 0.86f, 1f); // Re:MASTER
+				default: return Arcade.Ink;
+			}
+		}
+
+		/// <summary>Seconds the difficulty chip colour eases into the newly picked chart.</summary>
+		public const float DifficultyAccentSeconds = 0.18f;
+
+
+		Text _cardDifficultyHeader;
+
+		/// <summary>Wires the presentation helpers to the card parts built by BuildLibrary.</summary>
+		public void BindCardPresentation(Text difficultyHeader, RectTransform trackCover)
+		{
+			_cardDifficultyHeader = difficultyHeader;
+			_trackCoverRect = trackCover;
+		}
+
+		/// <summary>Late binding when only the header is known at build time.</summary>
+		public void BindCardDifficultyHeader(Text difficultyHeader)
+		{
+			_cardDifficultyHeader = difficultyHeader;
+		}
+		Color _accentFrom, _accentTo;
+		float _accentElapsed = 1f;
+
+		void BeginDifficultyAccent(int index)
+		{
+			if (_cardDifficultyHeader == null)
+				return;
+			Color target = DifficultyAccent(index);
+			_accentFrom = _difficultyTitle.color;
+			_accentTo = target;
+			_accentElapsed = 0f;
+		}
+
+		void TickDifficultyAccent(float deltaTime)
+		{
+			if (_cardDifficultyHeader == null || _accentElapsed >= 1f)
+				return;
+			_accentElapsed = Mathf.Min(1f, _accentElapsed + deltaTime / DifficultyAccentSeconds);
+			_cardDifficultyHeader.color = Color.Lerp(_accentFrom, _accentTo, _accentElapsed);
+		}
+
+		/// <summary>Seconds the jacket slides in after a song change.</summary>
+		public const float CoverSlideSeconds = 0.2f;
+		public const float CoverSlidePixels = 18f;
+
+		RectTransform _trackCoverRect;
+		float _coverSlideElapsed = 1f;
+		float _coverSlideFrom;
+
+		void BeginCoverSlide(int direction)
+		{
+			if (_trackCoverRect == null)
+				return;
+			_coverSlideFrom = (direction >= 0 ? 1f : -1f) * CoverSlidePixels;
+			_coverSlideElapsed = 0f;
+			_trackCoverRect.anchoredPosition = new Vector2(_coverSlideFrom, 0f);
+			if (_cardCover != null)
+			{
+				Color color = _cardCover.color;
+				color.a = 0f;
+				_cardCover.color = color;
+			}
+		}
+
+		void TickCoverSlide(float deltaTime)
+		{
+			if (_trackCoverRect == null || _coverSlideElapsed >= 1f)
+				return;
+			_coverSlideElapsed = Mathf.Min(1f, _coverSlideElapsed + deltaTime / CoverSlideSeconds);
+			float eased = MotionEaseOut(_coverSlideElapsed);
+			_trackCoverRect.anchoredPosition = new Vector2(Mathf.Lerp(_coverSlideFrom, 0f, eased), 0f);
+			if (_cardCover != null)
+			{
+				if (_cardCover.enabled)
+				{
+					Color color = _cardCover.color;
+					color.a = Mathf.Lerp(0f, 1f, eased);
+					_cardCover.color = color;
+				}
+				else
+				{
+					_trackCoverRect.anchoredPosition = Vector2.zero;
+					_coverSlideElapsed = 1f;
+				}
+			}
+		}
+
+		/// <summary>Seconds of menu idleness before the cabinet starts to breathe.</summary>
+		public const float IdleBreathSeconds = 5f;
+		public const float IdleBreathDegrees = 0.15f;
+		public const float IdleBreathDelay = 2f;
+
+		Quaternion _rootBaseRotation = Quaternion.identity;
+		float _idleSeconds;
+
+		bool MenuIsIdle =>
+			_activeDropdown == null && _buttonStamps.Count == 0 &&
+			_scalePulses.Count == 0 && _textPulses.Count == 0 && _rowStagger.Count == 0;
+
+		void TickIdleBreath(float deltaTime)
+		{
+			if (Current != UiPanel.Library && Current != UiPanel.Skins && Current != UiPanel.Difficulty)
+			{
+				_idleSeconds = 0f;
+				Root.rotation = _rootBaseRotation;
+				return;
+			}
+
+			if (!MenuIsIdle)
+			{
+				_idleSeconds = 0f;
+				Root.rotation = _rootBaseRotation;
+				return;
+			}
+
+			_idleSeconds += deltaTime;
+			if (_idleSeconds < IdleBreathDelay)
+			{
+				Root.rotation = _rootBaseRotation;
+				return;
+			}
+
+			float phase = (_idleSeconds - IdleBreathDelay) * Mathf.PI * 2f / IdleBreathSeconds;
+			float angle = Mathf.Sin(phase) * IdleBreathDegrees;
+			Root.rotation = _rootBaseRotation * Quaternion.Euler(0f, 0f, angle);
+		}
 		// ---------------------------------------------------------------- micro feedback
 
 		/// <summary>
