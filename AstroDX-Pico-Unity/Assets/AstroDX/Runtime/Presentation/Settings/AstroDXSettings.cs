@@ -218,7 +218,7 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>PICO fixed foveated rendering level (0=Off, 1=Low, 2=Med, 3=High, 4=TopHigh).</summary>
 		public int FoveationLevel = 2;
 
-		/// <summary>Menu display style: 0=Panel (traditional floating menu), 1=Screen (arcade cabinet display).</summary>
+		/// <summary>Menu display style: 0=Spatial (floating content panel and control console), 1=maimai (cabinet display only).</summary>
 		public int MenuStyle = 0;
 
 		/// <summary>Cover art opacity on the disc playfield (0..1, default 0.9).</summary>

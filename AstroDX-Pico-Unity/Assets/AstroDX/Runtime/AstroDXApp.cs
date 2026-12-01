@@ -204,7 +204,7 @@ namespace AstroDX.Runtime
 			HookMenuCallbacks();
 
 			_menuTouch = new MenuTouchRouter(_eventSystem, sceneCamera,
-				new[] { _menu.Canvas, _hud.Canvas }, uiParent);
+				new[] { _menu.Canvas, _menu.ConsoleCanvas, _hud.Canvas }, uiParent);
 			_menuTouch.SetPlayBoard(board);
 			_menuTouch.RayFeedback = (rayId, isClick) => XrHaptics.PulseUi(rayId, isClick, _settings.HapticsEnabled);
 			// The visible controller beam is redrawn with the newest pose right before rendering,
@@ -962,6 +962,7 @@ namespace AstroDX.Runtime
 			_recenterApplied = false;
 			_background?.Dispose();
 			_menuTouch?.Dispose();
+			_menu?.ReleaseThemePreviews();
 			_cabinet?.Dispose();
 
 			if (_session != null)
@@ -1933,7 +1934,6 @@ namespace AstroDX.Runtime
 				return;
 
 			bool screen = _settings.DisplayMode == 1;
-			_menu?.SetScreenMode(screen);
 			_boardVisual?.SetScreenMode(screen);
 
 			_displayChimeSilent = silent;
@@ -2051,6 +2051,7 @@ namespace AstroDX.Runtime
 				_hud.Root.rotation = board.rotation;
 			}
 
+			_menu?.SetSpatialMenu(_settings.MenuStyle == 0);
 			if (_settings.MenuStyle == 1)
 			{
 				// Arcade menu style: the canvas stands on the machine's own display, above the
@@ -2061,9 +2062,14 @@ namespace AstroDX.Runtime
 				_menu.Root.position = board.TransformPoint(0f, 1.24f, -0.05f);
 				_menu.Root.rotation = board.rotation * Quaternion.Euler(12f, 0f, 0f);
 				EnsureArcadeMenuBezel(_menu.Root);
+				UiBuilder.SetActive(_arcadeMenuBezel.gameObject, true);
 			}
 			else
+			{
+				if (_arcadeMenuBezel != null)
+					UiBuilder.SetActive(_arcadeMenuBezel.gameObject, false);
 				_menu?.PlaceOnPanel(board, radius * MenuWidthInPlayfieldRadii);
+			}
 
 			_lastBoardPos = board.position;
 			_lastBoardRot = board.rotation;

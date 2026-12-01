@@ -6,6 +6,7 @@ using AstroDX.Runtime.Content;
 using AstroDX.Runtime.Presentation;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -1313,26 +1314,42 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
-		public void ScreenModeShowsTheSecondMenuPlaneAndNamesTheSetting()
+		public void FloatingMenuUsesAnIndependentConsolePlane()
 		{
 			var menu = new MenuUi(root.transform, camera);
-
-			// The console ledge under the screen is the second menu plane; it stays out of the way
-			// until the display mode asks for it.
 			var quickNav = menu.Root.Find("QuickNav").gameObject;
-			Assert.That(quickNav, Is.Not.Null, "the menu builds a console ledge under the panel");
-			Assert.That(quickNav.activeSelf, Is.False, "the ledge is panel-mode furniture: hidden by default");
-			Assert.That(quickNav.transform.Find("QuickSongs"), Is.Not.Null);
-			Assert.That(quickNav.transform.Find("QuickSkins"), Is.Not.Null);
-			Assert.That(quickNav.transform.Find("QuickSettings"), Is.Not.Null);
-			Assert.That(quickNav.transform.Find("QuickBack"), Is.Not.Null);
-			Assert.That(((RectTransform)quickNav.transform).localRotation.eulerAngles.x,
-				Is.EqualTo(54f).Within(0.01f), "the ledge tilts up toward hand level");
+			Assert.That(quickNav.activeSelf, Is.False);
+			Assert.That(quickNav.transform.Find("Navigation/QuickSongs"), Is.Not.Null);
+			Assert.That(quickNav.transform.Find("Navigation/QuickSkins"), Is.Not.Null);
+			Assert.That(quickNav.transform.Find("Navigation/QuickSettings"), Is.Not.Null);
+			Assert.That(quickNav.transform.Find("Navigation/QuickBack"), Is.Not.Null);
+			Assert.That(menu.ConsoleCanvas, Is.Not.SameAs(menu.Canvas));
+			Assert.That(quickNav.transform.localRotation.eulerAngles.x, Is.EqualTo(54f).Within(0.01f));
+			Assert.That(quickNav.transform.localPosition.z, Is.LessThan(0f), "console sits nearer the player");
 
-			menu.SetScreenMode(true);
-			Assert.That(quickNav.activeSelf, Is.True, "screen mode stands the ledge up");
-			menu.SetScreenMode(false);
-			Assert.That(quickNav.activeSelf, Is.False, "panel mode puts it away");
+			menu.ShowPanel(UiPanel.Settings);
+			menu.SetSpatialMenu(true);
+			Assert.That(quickNav.activeSelf, Is.True);
+			var previous = quickNav.transform.Find("SettingsActions/Previous").GetComponent<Button>();
+			var next = quickNav.transform.Find("SettingsActions/Next").GetComponent<Button>();
+			Assert.That(previous.interactable, Is.False);
+			next.onClick.Invoke();
+			Assert.That(previous.interactable, Is.True);
+			Assert.That(menu.Root.Find("SettingsPanel/SettingsPageLabel-371").GetComponent<Text>().text, Is.EqualTo("2 / 3"));
+
+			menu.Root.Find("SettingsPanel/EditPause").GetComponent<Button>().onClick.Invoke();
+			Assert.That(quickNav.activeSelf, Is.False, "the placement editor is modal");
+			menu.Root.Find("SettingsPanel/LayoutEditor/Done").GetComponent<Button>().onClick.Invoke();
+			Assert.That(quickNav.activeSelf, Is.True);
+
+			menu.ShowPanel(UiPanel.None);
+			Assert.That(quickNav.activeSelf, Is.False, "no floating buttons during a song");
+			menu.ShowPanel(UiPanel.Library);
+			Assert.That(quickNav.activeSelf, Is.True);
+			Assert.That(quickNav.transform.Find("LibraryActions").gameObject.activeSelf, Is.True);
+			Assert.That(quickNav.transform.Find("SettingsActions").gameObject.activeSelf, Is.False);
+			menu.SetSpatialMenu(false);
+			Assert.That(quickNav.activeSelf, Is.False, "the maimai display stays on one plane");
 
 			// The setting is a two-stop stepper and the row names the current stop.
 			var settings = new AstroDXSettings { DisplayMode = 0, BoardRadius = 0.5f };
@@ -1346,6 +1363,52 @@ namespace AstroDX.Tests
 			menu.SetSettingsValues(settings, string.Empty);
 			Assert.That(menu.Root.Find("SettingsPanel/Display modeValue/Label").GetComponent<UnityEngine.UI.Text>().text,
 				Is.EqualTo("Screen"));
+		}
+
+		[Test]
+		public void ConsoleCoinAndStartShareTheMainPanelsCredits()
+		{
+			const string costKey = "AstroDX.CoinCost";
+			const string valueKey = "AstroDX.CoinValue";
+			bool hadCost = PlayerPrefs.HasKey(costKey), hadValue = PlayerPrefs.HasKey(valueKey);
+			int oldCost = PlayerPrefs.GetInt(costKey), oldValue = PlayerPrefs.GetInt(valueKey);
+			try
+			{
+				PlayerPrefs.SetInt(costKey, 2);
+				PlayerPrefs.SetInt(valueKey, 1);
+				var menu = new MenuUi(root.transform, camera);
+				menu.SetSpatialMenu(true);
+				menu.ShowPanel(UiPanel.Library);
+				menu.SetLibrary(new ContentIndex { Songs = new[] { new SongRecord
+				{
+					Id = "console-chart", Title = "Console chart",
+					Difficulties = new[] { new DifficultyRecord { Index = 1, Name = "Basic" } }
+				} } }, "/tmp", "");
+				menu.Root.Find("LibraryPanel/SongRow0").GetComponent<Button>().onClick.Invoke();
+				var main = menu.Root.Find("LibraryPanel/TrackCard");
+				var console = menu.ConsoleCanvas.transform.Find("LibraryActions");
+				var start = console.Find("Start").GetComponent<Button>();
+				Assert.That(start.interactable, Is.False);
+				console.Find("InsertCoin").GetComponent<Button>().onClick.Invoke();
+				Assert.That(menu.Credits, Is.EqualTo(1));
+				Assert.That(start.interactable, Is.False);
+				main.Find("InsertCoin").GetComponent<Button>().onClick.Invoke();
+				Assert.That(start.interactable, Is.True);
+				Assert.That(console.Find("InsertCoin/Label").GetComponent<Text>().text,
+					Is.EqualTo(main.Find("InsertCoin/Label").GetComponent<Text>().text));
+
+				int starts = 0;
+				menu.StartChartRequested = (_, _) => starts++;
+				start.onClick.Invoke();
+				Assert.That(starts, Is.EqualTo(1));
+				Assert.That(menu.Credits, Is.Zero);
+				Assert.That(start.interactable, Is.False);
+			}
+			finally
+			{
+				if (hadCost) PlayerPrefs.SetInt(costKey, oldCost); else PlayerPrefs.DeleteKey(costKey);
+				if (hadValue) PlayerPrefs.SetInt(valueKey, oldValue); else PlayerPrefs.DeleteKey(valueKey);
+			}
 		}
 
 		[Test]

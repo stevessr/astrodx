@@ -87,6 +87,21 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void LanguageChangesUpdateOpenAndPreviouslyHiddenDropdownOptions()
+		{
+			Panel("ControllerValue").GetComponent<Button>().onClick.Invoke();
+			var controllerOption = Panel("ControllerDropdown/ControllerOption0/Label").GetComponent<Text>();
+			var menuStyleOption = Panel("Menu styleDropdown/Menu styleOption0/Label").GetComponent<Text>();
+			Assert.That(controllerOption.text, Is.EqualTo("Auto"));
+			Assert.That(menuStyleOption.text, Is.EqualTo("Spatial"));
+
+			settings.Language = 1;
+			menu.SetSettingsValues(settings, "Test");
+			Assert.That(controllerOption.text, Is.EqualTo("自动"));
+			Assert.That(menuStyleOption.text, Is.EqualTo("多平面"));
+		}
+
+		[Test]
 		public void LanguageDropdownHasThreeOptions()
 		{
 			Transform dropdown = Panel("LanguageDropdown");
@@ -120,13 +135,13 @@ namespace AstroDX.Tests
 			settings.MenuStyle = 0;
 			menu.SetSettingsValues(settings, "Test");
 			Text valueText = Panel("Menu styleValue/Label").GetComponent<Text>();
-			Assert.That(valueText.text, Does.Contain("Panel").Or.Contain("面板").Or.Contain("パネル"),
-				"MenuStyle 0 displays as Panel");
+			Assert.That(valueText.text, Does.Contain("Spatial").Or.Contain("面板").Or.Contain("パネル"),
+				"MenuStyle 0 displays as Spatial");
 
 			settings.MenuStyle = 1;
 			menu.SetSettingsValues(settings, "Test");
-			Assert.That(valueText.text, Does.Contain("Screen").Or.Contain("屏幕").Or.Contain("スクリーン"),
-				"MenuStyle 1 displays as Screen");
+			Assert.That(valueText.text, Does.Contain("maimai").Or.Contain("屏幕").Or.Contain("スクリーン"),
+				"MenuStyle 1 displays as maimai");
 		}
 
 		[Test]

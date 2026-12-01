@@ -1,4 +1,5 @@
 using AstroDX.Runtime;
+using AstroDX.Runtime.Content;
 using AstroDX.Runtime.Presentation;
 using NUnit.Framework;
 using UnityEngine;
@@ -85,6 +86,54 @@ namespace AstroDX.Tests
 
 			menu.SelectSong(0); // backward
 			Assert.That(cover.anchoredPosition.x, Is.LessThan(rest.x), "a backward move slides from the left");
+		}
+
+		[Test]
+		public void ThemePreviewsReuseTexturesAndReleaseThemWithTheMenu()
+		{
+			var menu = new MenuUi(root.transform, camera);
+			var options = new[]
+			{
+				BackgroundOption.BuiltIn("Starfield", "midnight"),
+				BackgroundOption.Image("Local image", "preview.png"),
+				BackgroundOption.Default("Default"),
+				BackgroundOption.Default("Filler 1"),
+				BackgroundOption.Default("Filler 2"),
+				BackgroundOption.Default("Filler 3"),
+				BackgroundOption.Image("Second page image", "other.png"),
+			};
+			Texture2D Preview(int i) => (Texture2D)menu.Root.Find("ThemePanel/ThemePreview" + i)
+				.GetComponent<RawImage>().texture;
+
+			try
+			{
+				menu.SetThemes(options, "");
+				menu.ShowPanel(UiPanel.Themes);
+				var theme = Preview(0);
+				var image = Preview(1);
+				var fallback = Preview(2);
+				Assert.That(theme.width, Is.EqualTo(340));
+				Assert.That(theme.isReadable, Is.False, "discard the CPU-side pixel buffer");
+				Assert.That(image.width, Is.EqualTo(1), "solid placeholders need only one pixel");
+				Assert.That(fallback.width, Is.EqualTo(1));
+
+				void Page(string name) => menu.Root.Find("ThemePanel/" + name).GetComponent<Button>().onClick.Invoke();
+				Page("ThemePageNext");
+				Assert.That(Preview(0), Is.SameAs(image));
+				Assert.That(menu.Root.Find("ThemePanel/ThemePreview1").gameObject.activeSelf, Is.False);
+				Assert.That(menu.Root.Find("ThemePanel/ThemeCard1").gameObject.activeSelf, Is.False);
+				Page("ThemePagePrev");
+				Assert.That(Preview(0), Is.SameAs(theme));
+				Assert.That(Preview(1), Is.SameAs(image));
+
+				menu.ReleaseThemePreviews();
+				Assert.That(Preview(0), Is.Null);
+				Assert.That(theme == null && image == null && fallback == null, Is.True);
+			}
+			finally
+			{
+				menu.ReleaseThemePreviews();
+			}
 		}
 
 		[Test]

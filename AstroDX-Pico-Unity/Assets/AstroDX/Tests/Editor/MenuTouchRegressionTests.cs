@@ -92,6 +92,36 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void TiltedConsoleAcceptsControllerRayAndFingerOnItsOwnPlane()
+		{
+			var menu = new MenuUi(root.transform, camera);
+			menu.Root.position = new Vector3(0f, 0f, 2f);
+			menu.ShowPanel(UiPanel.Library);
+			menu.SetSpatialMenu(true);
+			menu.TickMenuAnimations(1f);
+			var button = menu.ConsoleCanvas.transform.Find("Navigation/QuickSettings");
+			int clicks = 0;
+			menu.SettingsRequested = () => clicks++;
+			Canvas.ForceUpdateCanvases();
+			camera.Render();
+			using var spatialRouter = new MenuTouchRouter(EventSystem.current, camera,
+				new[] { menu.Canvas, menu.ConsoleCanvas }, visualParent) { DoubleTapToClick = false };
+
+			Vector3 center = button.position;
+			Vector3 normal = button.forward;
+			Vector3 start = center - normal * 0.5f;
+			spatialRouter.ProcessRay(0, start, normal, false, true);
+			spatialRouter.ProcessRay(0, start, normal, true, true);
+			spatialRouter.ProcessRay(0, start, normal, false, true);
+			Assert.That(clicks, Is.EqualTo(1), "controller ray clicks the tilted canvas itself");
+
+			spatialRouter.Process(0, center - normal * 0.12f, true);
+			spatialRouter.Process(0, center - normal * 0.005f, true);
+			spatialRouter.Process(0, center - normal * 0.12f, true);
+			Assert.That(clicks, Is.EqualTo(2), "fingertip depth is measured from the angled plane");
+		}
+
+		[Test]
 		public void OneTapDoesNotClick()
 		{
 			Touch(2, Away());

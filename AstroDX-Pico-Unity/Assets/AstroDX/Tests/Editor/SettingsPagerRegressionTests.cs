@@ -1,3 +1,4 @@
+using System.Linq;
 using AstroDX.Runtime;
 using AstroDX.Runtime.Presentation;
 using NUnit.Framework;
@@ -61,7 +62,7 @@ namespace AstroDX.Tests
 			Assert.That(Y(Panel("Render scaleSurface")), Is.EqualTo(topY).Within(0.01f));
 			Assert.That(Y(Panel("Render scaleLabel")), Is.EqualTo(topY).Within(0.01f),
 				"the row's label re-flows with the surface, no orphan left below the panel");
-			Assert.That(Y(Panel("Render scaleMinus")), Is.EqualTo(Y(Panel("Render scaleMinus"))).Within(0.01f));
+			Assert.That(Y(Panel("Render scaleMinus")), Is.EqualTo(Y(Panel("Render scaleSurface"))).Within(0.01f));
 			Assert.That(Panel("Render scaleValue").gameObject.activeSelf, Is.True);
 			Assert.That(Panel("Render scalePlus").gameObject.activeSelf, Is.True);
 
@@ -72,39 +73,89 @@ namespace AstroDX.Tests
 			Assert.That(Panel("Render scaleSurface").gameObject.activeSelf, Is.False);
 		}
 
-		[Test]
-		public void NoRowControlSitsOutsideThePanelOnAnyPage()
+		static Rect BoundsInParent(RectTransform rect)
 		{
-			string[] pages = { "SettingsPageNext-371", "SettingsPagePrev-371" };
-			foreach (string pager in pages)
+			var bounds = rect.rect;
+			bounds.position += rect.anchoredPosition;
+			return bounds;
+		}
+
+		static void AssertInside(Rect inner, Rect outer, string name)
+		{
+			Assert.That(inner.xMin, Is.GreaterThanOrEqualTo(outer.xMin), name + " left");
+			Assert.That(inner.xMax, Is.LessThanOrEqualTo(outer.xMax), name + " right");
+			Assert.That(inner.yMin, Is.GreaterThanOrEqualTo(outer.yMin), name + " bottom");
+			Assert.That(inner.yMax, Is.LessThanOrEqualTo(outer.yMax), name + " top");
+		}
+
+		[Test]
+		public void EveryPageKeepsRowsAndOpenedDropdownsInsideTheirCard()
+		{
+			var settings = (RectTransform)menu.Root.Find("SettingsPanel");
+			string[] suffixes = { "Surface", "Label", "Minus", "Value", "Plus" };
+			for (int page = 0; page < 3; page++)
 			{
-				Panel(pager).GetComponent<Button>().onClick.Invoke();
-				Transform panelTransform = menu.Root.Find("SettingsPanel");
-				foreach (Transform child in panelTransform)
+				foreach (var surface in settings.Cast<RectTransform>().ToArray())
 				{
-					// Only controls that belong to a stepper row (one whose Surface exists) are
-					// bounds-checked; CoinCost/CoinValue and the bottom buttons are the tool row.
-					string name = child.name;
-					foreach (string suffix in new[] { "Label", "Minus", "Value", "Plus" })
+					const string suffix = "Surface";
+					if (!surface.gameObject.activeSelf || !surface.name.EndsWith(suffix, System.StringComparison.Ordinal))
+						continue;
+					string rowId = surface.name.Substring(0, surface.name.Length - suffix.Length);
+					var card = (RectTransform)Panel(surface.anchoredPosition.x < 0 ? "PlaySettingsCard" : "CabinetSettingsCard");
+					Rect cardBounds = BoundsInParent(card);
+					AssertInside(BoundsInParent(surface), cardBounds, surface.name);
+					for (int i = 1; i < suffixes.Length; i++)
 					{
-						if (!name.EndsWith(suffix, System.StringComparison.Ordinal)) continue;
-						string rowId = name.Substring(0, name.Length - suffix.Length);
-						if (panelTransform.Find(rowId + "Surface") == null) continue;
-						if (!child.gameObject.activeSelf) continue;
-						float y = ((RectTransform)child).anchoredPosition.y;
-						Assert.That(y, Is.LessThanOrEqualTo(318f),
-							name + " pokes above the settings card");
-						Assert.That(y, Is.GreaterThanOrEqualTo(-302f),
-							name + " hangs below the settings card (the old orphan bug)");
+						string part = rowId + suffixes[i];
+						Rect bounds = BoundsInParent((RectTransform)Panel(part));
+						AssertInside(bounds, cardBounds, part);
+						for (int j = 1; j < i; j++)
+							Assert.That(bounds.Overlaps(BoundsInParent((RectTransform)Panel(rowId + suffixes[j]))), Is.False,
+								part + " overlaps " + rowId + suffixes[j]);
 					}
-					if (name.EndsWith("Surface", System.StringComparison.Ordinal) && child.gameObject.activeSelf)
-					{
-						float y = ((RectTransform)child).anchoredPosition.y;
-						Assert.That(y, Is.LessThanOrEqualTo(318f), name + " pokes above the card");
-						Assert.That(y, Is.GreaterThanOrEqualTo(-302f), name + " hangs below the card");
-					}
+
+					var dropdown = (RectTransform)Panel(rowId + "Dropdown");
+					if (dropdown == null) continue;
+					var value = Panel(rowId + "Value").GetComponent<Button>();
+					value.onClick.Invoke();
+					Assert.That(dropdown.gameObject.activeSelf, Is.True);
+					menu.TickMenuAnimations(1f);
+					AssertInside(BoundsInParent(dropdown), cardBounds, dropdown.name);
+					value.onClick.Invoke();
+					// Opening the dropdown moves it to the end of the child list. It is not a row.
 				}
+				Panel("SettingsPageNext-371").GetComponent<Button>().onClick.Invoke();
 			}
+		}
+
+		[Test]
+		public void FooterActionsStayInsideBackdropAndNeverOverlap()
+		{
+			string[] names = { "CoinCost", "CoinValue", "Status", "Back", "Background", "Recenter", "DeveloperPage" };
+			Rect backdrop = BoundsInParent((RectTransform)Panel("ArcadeBackdrop"));
+			for (int i = 0; i < names.Length; i++)
+			{
+				Rect bounds = BoundsInParent((RectTransform)Panel(names[i]));
+				AssertInside(bounds, backdrop, names[i]);
+				for (int j = 0; j < i; j++)
+					Assert.That(bounds.Overlaps(BoundsInParent((RectTransform)Panel(names[j]))), Is.False,
+						names[i] + " overlaps " + names[j]);
+			}
+		}
+
+		[Test]
+		public void RapidValueChangesRestoreFullContrast()
+		{
+			var settings = new AstroDXSettings { NoteSpeed = 4f };
+			var value = Panel("Note speedValue").GetComponent<Text>();
+			float restingAlpha = value.color.a;
+			menu.SetSettingsValues(settings, "");
+			menu.TickMenuAnimations(MenuUi.ValuePulseSeconds / 4f);
+			Assert.That(value.color.a, Is.LessThan(restingAlpha));
+			settings.NoteSpeed = 5f;
+			menu.SetSettingsValues(settings, "");
+			menu.TickMenuAnimations(MenuUi.ValuePulseSeconds);
+			Assert.That(value.color.a, Is.EqualTo(restingAlpha).Within(0.001f));
 		}
 
 		[Test]
