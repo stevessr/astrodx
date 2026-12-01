@@ -38,6 +38,8 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _combo;
 		readonly Text _comboMax;
 		readonly Text _status;
+		RectTransform _difficultyChip;
+		Text _difficultyChipLabel;
 		readonly UiTextBindings _labels = new();
 		int _lastMaxCombo = -1;
 		string _songTitle;
@@ -80,6 +82,14 @@ namespace AstroDX.Runtime.Presentation
 			_title.resizeTextForBestFit = true;
 			_title.resizeTextMinSize = 26;
 			_title.resizeTextMaxSize = 44;
+			// The difficulty chip rides beside the title in the chart's own accent colour, like
+			// the arcade's genre plate under the song name.
+			var chipGo = UiBuilder.CreateButton(Root, "DifficultyChip", string.Empty, new Vector2(260f, 54f),
+				new Vector2(0f, 340f), null, 30);
+			_difficultyChip = (RectTransform)chipGo.transform;
+			_difficultyChipLabel = chipGo.transform.Find("Label").GetComponent<Text>();
+			_difficultyChipLabel.color = Color.white;
+			UiBuilder.SetActive(_difficultyChip.gameObject, false);
 
 			_rank = UiBuilder.CreateLabel(Root, "Rank", "D", 62, TextAnchor.MiddleRight,
 				new Vector2(210f, 76f), new Vector2(260f, 320f), UiTheme.Accent);
@@ -150,10 +160,35 @@ namespace AstroDX.Runtime.Presentation
 			_displayedDxScore = 0f;
 			_targetDxScore = 0;
 			_model.Reset(title, LocalizedDifficulty(), level);
+			ApplyDifficultyChip();
 			_title.text = _model.ScoreTitleText.ToString();
 		}
 
 		string LocalizedDifficulty() => UiLocalization.DifficultyName(_labels.Language, _difficulty);
+
+		/// <summary>Dresses the chip for the current difficulty; hides it when unknown.</summary>
+		void ApplyDifficultyChip()
+		{
+			string name = _difficulty ?? string.Empty;
+			int index;
+			if (name.Equals("Easy", StringComparison.OrdinalIgnoreCase)) index = 1;
+			else if (name.Equals("Basic", StringComparison.OrdinalIgnoreCase)) index = 2;
+			else if (name.Equals("Advanced", StringComparison.OrdinalIgnoreCase)) index = 3;
+			else if (name.Equals("Expert", StringComparison.OrdinalIgnoreCase)) index = 4;
+			else if (name.Equals("Master", StringComparison.OrdinalIgnoreCase)) index = 5;
+			else if (name.Equals("Re:Master", StringComparison.OrdinalIgnoreCase)) index = 6;
+			else index = 0;
+			if (index <= 0)
+			{
+				UiBuilder.SetActive(_difficultyChip.gameObject, false);
+				return;
+			}
+			UiBuilder.SetActive(_difficultyChip.gameObject, true);
+			_difficultyChipLabel.text = LocalizedDifficulty();
+			Image plate = _difficultyChip.GetComponent<Image>();
+			if (plate != null)
+				plate.color = MenuUi.DifficultyAccent(index);
+		}
 
 		public void SetLanguage(int language)
 		{

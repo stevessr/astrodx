@@ -164,6 +164,8 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _resultsRank;
 		readonly Text _resultsAchievement;
 		readonly Text _resultsClear;
+		Transform _clearBadge;
+		float _clearBadgePopT = 1f;
 		readonly Text _resultsDx;
 		readonly Text _resultsCounts;
 		readonly Text _resultsTiming;
@@ -1042,6 +1044,7 @@ namespace AstroDX.Runtime.Presentation
 
 		void RefreshSkinRows()
 		{
+			BeginRowStagger(_skinRows);
 			for (var i = 0; i < ListRows; i++)
 			{
 				var slot = i;
@@ -1975,6 +1978,7 @@ namespace AstroDX.Runtime.Presentation
 			achievement = Arcade.Display(panel, "Achievement", "", 87, TextAnchor.MiddleLeft,
 				new Vector2(630f, 117f), new Vector2(164f, 61f), Arcade.Ink, 44);
 			Arcade.Panel(panel, "ClearPill", Arcade.Cyan, new Vector2(306f, 55f), new Vector2(423f, -55f));
+			_clearBadge = panel.Find("ClearPill");
 			clear = Arcade.Display(panel, "ClearStatus", "", 34, TextAnchor.MiddleCenter,
 				new Vector2(292f, 50f), new Vector2(423f, -55f), Arcade.Ink, 23);
 			dx = Arcade.Display(panel, "DxScore", "", 34, TextAnchor.MiddleLeft,
@@ -2025,6 +2029,14 @@ namespace AstroDX.Runtime.Presentation
 			// language refreshes) still reads the real result; the count-up re-rolls it.
 			_resultsAchievement.text = achievement.ToString("F4") + "%";
 			_resultsClear.text = DescribeClear(score.ClearStatus);
+			bool celebrated = score.ClearStatus >= ClearStatus.FullCombo && score.ClearStatus != ClearStatus.Failed;
+			if (_clearBadge != null && celebrated)
+			{
+				_clearBadgePopT = 0f;
+				_clearBadge.localScale = Vector3.one * ClearBadgePeakScale;
+			}
+			else if (_clearBadge != null)
+				_clearBadge.localScale = Vector3.one;
 			int stars = GradePalette.GetDxStars(score.DxScore, score.MaxDxScore);
 			string starSuffix = stars > 0 ? " " + GradePalette.FormatDxStars(stars) : string.Empty;
 			_resultsDx.text = "DX " + score.DxScore + " / " + score.MaxDxScore + starSuffix;
@@ -2103,7 +2115,18 @@ namespace AstroDX.Runtime.Presentation
 			TickDifficultyAccent(deltaTime);
 			TickCoverSlide(deltaTime);
 			TickIdleBreath(deltaTime);
+			TickClearBadgePop(deltaTime);
 			TickMicroPulses(deltaTime);
+		}
+
+		void TickClearBadgePop(float deltaTime)
+		{
+			if (_clearBadge == null || _clearBadgePopT >= 1f)
+				return;
+			_clearBadgePopT = Mathf.Min(1f, _clearBadgePopT + deltaTime / ClearBadgePopSeconds);
+			_clearBadge.localScale = Vector3.one * Mathf.Lerp(ClearBadgePeakScale, 1f, MotionEaseOut(_clearBadgePopT));
+			if (_clearBadgePopT >= 1f)
+				_clearBadge.localScale = Vector3.one;
 		}
 
 		void TickResultsCountUp(float deltaTime)
@@ -2778,6 +2801,8 @@ namespace AstroDX.Runtime.Presentation
 		public const float DxStarBeatDelay = 0.25f;
 		public const float DxStarBeatSpacing = 0.06f;
 		public const float DxStarBeatPeakScale = 1.35f;
+		public const float ClearBadgePeakScale = 1.22f;
+		public const float ClearBadgePopSeconds = 0.22f;
 
 		sealed class ScalePulse
 		{
@@ -2919,14 +2944,14 @@ namespace AstroDX.Runtime.Presentation
 
 		readonly System.Collections.Generic.List<(CanvasGroup Group, float Delay, float Elapsed)> _rowStagger = new();
 
-		/// <summary>Starts the staggered fade-in for the song rows that are currently visible.</summary>
-		void BeginRowStagger()
+		/// <summary>Starts the staggered fade-in for any row list (song list, skins list).</summary>
+		void BeginRowStagger(Button[] rows)
 		{
 			_rowStagger.Clear();
 			int beat = 0;
-			for (int i = 0; i < _songRows.Length; i++)
+			for (int i = 0; i < rows.Length; i++)
 			{
-				Button row = _songRows[i];
+				Button row = rows[i];
 				if (row == null || !row.gameObject.activeSelf)
 					continue;
 				CanvasGroup group = row.GetComponent<CanvasGroup>();
@@ -2937,6 +2962,9 @@ namespace AstroDX.Runtime.Presentation
 				beat++;
 			}
 		}
+
+		/// <summary>Starts the staggered fade-in for the song rows that are currently visible.</summary>
+		void BeginRowStagger() => BeginRowStagger(_songRows);
 
 		void TickRowStagger(float deltaTime)
 		{
