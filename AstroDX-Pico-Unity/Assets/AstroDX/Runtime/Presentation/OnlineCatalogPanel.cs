@@ -5,13 +5,16 @@ using Arcade = AstroDX.Runtime.Presentation.ArcadeMenuStyle;
 using AstroDX.Runtime.Content;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.Networking;
+using System.IO;
 
 namespace AstroDX.Runtime.Presentation
 {
 	internal sealed class OnlineCatalogPanel
 	{
 		const int RowsPerPage = 7;
-		const int DifficultySlots = 6;
+		const int DifficultySlots = 8;
+		readonly RawImage _detailCover;
 
 		readonly Action<Guid> _request;
 		readonly Action<OnlineCatalog.Entry> _requestCommunity;
@@ -19,6 +22,15 @@ namespace AstroDX.Runtime.Presentation
 		readonly Button[] _rows = new Button[RowsPerPage];
 		readonly Text[] _rowTitles = new Text[RowsPerPage];
 		readonly Text[] _rowArtists = new Text[RowsPerPage];
+		readonly RawImage[] _rowCovers = new RawImage[RowsPerPage];
+		readonly string[] _visibleCoverUrls = new string[RowsPerPage];
+		readonly Dictionary<string, Texture2D> _coverTextures = new(StringComparer.Ordinal);
+		readonly Queue<string> _coverAge = new();
+		UnityWebRequest _coverRequest;
+		string _coverRequestUrl;
+		const int CoverCacheLimit = 28;
+		const int CoverByteLimit = 2 * 1024 * 1024;
+
 		readonly Image[] _rowMarkers = new Image[RowsPerPage];
 		readonly Image[] _difficultyChips = new Image[DifficultySlots];
 		readonly Text[] _difficultyLabels = new Text[DifficultySlots];
@@ -34,8 +46,8 @@ namespace AstroDX.Runtime.Presentation
 		readonly Image _progressFill;
 		readonly Button _sourceButton;
 		readonly RectTransform _sourceMenu;
-		readonly Button[] _sourceMenuItems = new Button[5];
-		readonly Text[] _sourceMenuDescriptions = new Text[5];
+		readonly Button[] _sourceMenuItems = new Button[6];
+		readonly Text[] _sourceMenuDescriptions = new Text[6];
 		readonly Button _sourceMenuBack;
 		readonly Text _catalogTitle;
 		readonly Text _difficultyMissing;
@@ -43,6 +55,8 @@ namespace AstroDX.Runtime.Presentation
 		readonly ChartBrowseQuery _query = new();
 		readonly Button _difficultyFilter;
 		readonly Button _levelFilter;
+		readonly RectTransform _levelDropdown;
+		readonly Button[] _levelOptions = new Button[8];
 		readonly Button _sortFilter;
 		readonly Button _sortDirection;
 		readonly RectTransform _sortDropdown;
@@ -129,7 +143,7 @@ namespace AstroDX.Runtime.Presentation
 			_loadCommunity = communityLoader ?? (source => Task.Run<IReadOnlyList<OnlineCatalog.Entry>>(() => source switch
 			{
 				1 => CommunityChartCatalog.LoadInote(), 2 => CommunityChartCatalog.LoadWmc(),
-				4 => CommunityChartCatalog.LoadTalo(), _ => Array.Empty<OnlineCatalog.Entry>()
+				4 => CommunityChartCatalog.LoadTalo(), 5 => CommunityChartCatalog.LoadMai2(), _ => Array.Empty<OnlineCatalog.Entry>()
 			}));
 			_request = request;
 			_requestCommunity = requestCommunity;
@@ -151,11 +165,11 @@ namespace AstroDX.Runtime.Presentation
 			// Source submenu: an overlay covering the song list while open. Each row names a
 			// source and its description; picking one switches the catalog (SelectSource, which
 			// keeps the paging and late-response guards) and returns to the list.
-			_sourceMenu = Arcade.Panel(panel, "SourceMenu", Arcade.Paper, new Vector2(1000f, 560f),
+			_sourceMenu = Arcade.Panel(panel, "SourceMenu", Arcade.Paper, new Vector2(1000f, 620f),
 				new Vector2(0f, 20f)).rectTransform;
 			_sourceMenu.GetComponent<Image>().raycastTarget = true;
 			_sourceMenuBack = Arcade.Button(_sourceMenu, "SourceMenuBack", string.Empty, new Vector2(200f, 60f),
-				new Vector2(360f, 220f), CloseSourceMenu, 30);
+				new Vector2(360f, 254f), CloseSourceMenu, 30);
 			BindButton(_sourceMenuBack, UiText.Back);
 			// The menu lists the sources in the old tab order; TaloBot is source 4 and the
 			// web-source hub is source 3, matching SelectSourceAsync's indices.
@@ -164,12 +178,13 @@ namespace AstroDX.Runtime.Presentation
 				("INOTE", "Community curated collection", 1),
 				("AWMC", "AWMC-MaiArchive community charts", 2),
 				("TaloBot", "TaloBot community collection", 4),
+				("Mai2 / OneCat", "Direct HTTPS · chart catalog", 5),
 				("WebSources", "External links & web sources", 3)
 			};
 			for (int i = 0; i < sourceInfo.Length; i++)
 			{
 				int sourceIndex = sourceInfo[i].index;
-				float y = 140f - i * 76f;
+				float y = 166f - i * 76f;
 				_sourceMenuItems[i] = Arcade.Button(_sourceMenu, "Source" + i, sourceInfo[i].name,
 					new Vector2(880f, 64f), new Vector2(-40f, y), () => SelectSourceFromMenu(sourceIndex), 28);
 				Text name = _sourceMenuItems[i].transform.Find("Label").GetComponent<Text>();
@@ -179,7 +194,7 @@ namespace AstroDX.Runtime.Presentation
 				_sourceMenuDescriptions[i] = Arcade.Display(_sourceMenuItems[i].transform, "Desc", sourceInfo[i].desc,
 					22, TextAnchor.MiddleLeft, new Vector2(840f, 24f), new Vector2(0f, -16f), Arcade.Muted, 16);
 			}
-			BindButton(_sourceMenuItems[4], UiText.MoreSources);
+			BindButton(_sourceMenuItems[5], UiText.MoreSources);
 			_sourceMenu.SetAsLastSibling();
 			_sourceMenu.gameObject.SetActive(false);
 
@@ -212,7 +227,13 @@ namespace AstroDX.Runtime.Presentation
 			_difficultyFilter = Arcade.Button(panel, "DifficultyFilter", "", new Vector2(195f, 50f),
 				new Vector2(-628f, 275f), () => ChangeFilter(0), 25);
 			_levelFilter = Arcade.Button(panel, "LevelFilter", "", new Vector2(135f, 50f),
-				new Vector2(-443f, 275f), () => ChangeFilter(1), 25);
+				new Vector2(-443f, 275f), ToggleLevelDropdown, 25);
+			_levelDropdown = MenuUi.MakeLevelDropdown(panel, new Vector2(-443f, 57f), _levelOptions,
+				() => _query.LevelBand, band =>
+				{
+					CloseLevelDropdown();
+					if (!_busy) SetFilters(_query.Difficulty, band, _query.Sort);
+				}, _labels);
 			// Sort is a dropdown now: the button shows the current sort and opens the list;
 			// a separate direction toggle flips ASC/DESC for the local sorts.
 			_sortFilter = Arcade.Button(panel, "SortFilter", "", new Vector2(150f, 50f),
@@ -247,13 +268,14 @@ namespace AstroDX.Runtime.Presentation
 				Button button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(744f, 60f),
 					new Vector2(-356f, 170f - i * 65f), () => SelectRow(row), 31);
 				_rows[i] = button;
+				_rowCovers[i] = MenuUi.CreateRowCover(button.transform, -313f);
 				Text title = button.transform.Find("Label").GetComponent<Text>();
 				title.alignment = TextAnchor.MiddleLeft;
-				title.rectTransform.sizeDelta = new Vector2(672f, 32f);
-				title.rectTransform.anchoredPosition = new Vector2(13f, 10f);
+				title.rectTransform.sizeDelta = new Vector2(628f, 32f);
+				title.rectTransform.anchoredPosition = new Vector2(39f, 10f);
 				_rowTitles[i] = title;
 				_rowArtists[i] = Arcade.Display(button.transform, "Artist", "", 23, TextAnchor.MiddleLeft,
-					new Vector2(672f, 22f), new Vector2(13f, -18f), Arcade.Muted, 19);
+					new Vector2(628f, 22f), new Vector2(39f, -18f), Arcade.Muted, 19);
 				_rowMarkers[i] = Arcade.Panel(button.transform, "SelectedMarker", Arcade.Cyan,
 					new Vector2(8f, 40f), new Vector2(-348f, 0f));
 			}
@@ -270,20 +292,23 @@ namespace AstroDX.Runtime.Presentation
 			RectTransform card = Arcade.Panel(panel, "TrackCard", Arcade.Paper, new Vector2(702f, 640f),
 				new Vector2(404f, -49f)).rectTransform;
 			Arcade.Panel(card, "TrackHeader", Arcade.Lilac, new Vector2(660f, 222f), new Vector2(0f, 186f));
-			_trackTitle = Arcade.Display(card, "TrackTitle", "", 56, TextAnchor.MiddleCenter,
-				new Vector2(610f, 108f), new Vector2(0f, 213f), Arcade.Ink, 32);
-			_trackArtist = Arcade.Display(card, "TrackArtist", "", 32, TextAnchor.MiddleCenter,
-				new Vector2(610f, 49f), new Vector2(0f, 135f), Arcade.Muted, 22);
+			_detailCover = MenuUi.CreateRowCover(card, -217f);
+			_detailCover.rectTransform.anchoredPosition = new Vector2(-217f, 186f);
+			_detailCover.rectTransform.sizeDelta = new Vector2(170f, 170f);
+			_trackTitle = Arcade.Display(card, "TrackTitle", "", 50, TextAnchor.MiddleLeft,
+				new Vector2(420f, 112f), new Vector2(101f, 218f), Arcade.Ink, 26);
+			_trackArtist = Arcade.Display(card, "TrackArtist", "", 30, TextAnchor.MiddleLeft,
+				new Vector2(420f, 52f), new Vector2(101f, 139f), Arcade.Muted, 20);
 			_labels.Bind(Arcade.Display(card, "DifficultyTitle", string.Empty, 31, TextAnchor.MiddleLeft,
 				new Vector2(620f, 45f), new Vector2(0f, 39f), Arcade.Ink), UiText.Difficulties);
 
 			for (int i = 0; i < DifficultySlots; i++)
 			{
-				Vector2 position = new Vector2(-157f + (i % 2) * 314f, -19f - (i / 2) * 62f);
-				Image chip = Arcade.Panel(card, "Difficulty" + i, Arcade.Tint, new Vector2(302f, 52f), position);
+				Vector2 position = new Vector2(-157f + (i % 2) * 314f, -10f - (i / 2) * 48f);
+				Image chip = Arcade.Panel(card, "Difficulty" + i, Arcade.Tint, new Vector2(302f, 44f), position);
 				_difficultyChips[i] = chip;
 				_difficultyLabels[i] = Arcade.Display(chip.transform, "Label", "", 32, TextAnchor.MiddleCenter,
-					new Vector2(278f, 50f), Vector2.zero, Arcade.Ink, 20);
+					new Vector2(278f, 42f), Vector2.zero, Arcade.Ink, 20);
 			}
 
 			_difficultyMissing = Arcade.Display(card, "DifficultyMissing", "", 28, TextAnchor.MiddleCenter,
@@ -316,7 +341,7 @@ namespace AstroDX.Runtime.Presentation
 
 		static readonly OnlineCatalog.Entry[] WebSources =
 		{
-			new("Mai2", "mai2.moant.cn", "https://mai2.moant.cn/"),
+			new("Mai2 / OneCat", "dw.moant.cn", CommunityChartCatalog.Mai2Site),
 			new("TaloBot", "adx.talobot.top", "https://adx.talobot.top/"),
 			new("INOTE", "adxdls.saop.cc", "https://adxdls.saop.cc/charts"),
 			new("Majdata.Net", "majdata.net", "https://majdata.net/"),
@@ -336,7 +361,7 @@ namespace AstroDX.Runtime.Presentation
 
 		internal async Task SelectSourceAsync(int source)
 		{
-			if (_busy || source < 0 || source > 4) return;
+			if (_busy || source < 0 || source > 5) return;
 			if (_source == source && !_sourceFailed &&
 			    ((source == 0 && _majdataLoaded) || source == 3 || HasNativePlan(_entries))) return;
 			int request = ++_sourceRequest;
@@ -493,6 +518,7 @@ namespace AstroDX.Runtime.Presentation
 		internal void TickRemoteQueries(float dt)
 		{
 			if (_panel == null || !_panel.gameObject.activeInHierarchy) return;
+			TickCovers();
 			if (!_liveStarted)
 			{
 				_liveStarted = true;
@@ -508,6 +534,8 @@ namespace AstroDX.Runtime.Presentation
 
 		void Suspend()
 		{
+			CloseLevelDropdown();
+			CancelCoverRequest();
 			CloseSearchPopup();
 			++_sourceRequest;
 			++_majdataGeneration;
@@ -527,11 +555,13 @@ namespace AstroDX.Runtime.Presentation
 					Owner.ApplySearch(Field.text);
 			}
 			void OnDisable() => Owner?.Suspend();
+			void OnDestroy() => Owner?.DisposeCovers();
 		}
 
 		/// <summary>Opens or closes the search bar. Opening focuses the field, which summons the system keyboard.</summary>
 		public void ToggleSearchPopup()
 		{
+			CloseLevelDropdown();
 			if (_searchPopup.gameObject.activeSelf) { CloseSearchPopup(); return; }
 			if (_busy || !SourceSearches(_source)) return;
 			_searchPopup.SetAsLastSibling();
@@ -597,6 +627,7 @@ namespace AstroDX.Runtime.Presentation
 
 		void ToggleSourceMenu()
 		{
+			CloseLevelDropdown();
 			if (_sourceMenuOpen) { CloseSourceMenu(); return; }
 			if (_busy) return;
 			_sourceMenuOpen = true;
@@ -619,8 +650,26 @@ namespace AstroDX.Runtime.Presentation
 			SelectSource(source);
 		}
 
+		void CloseLevelDropdown()
+		{
+			if (_levelDropdown != null) UiBuilder.SetActive(_levelDropdown.gameObject, false);
+		}
+
+		void ToggleLevelDropdown()
+		{
+			if (_busy || _levelDropdown.gameObject.activeSelf) { CloseLevelDropdown(); return; }
+			CloseSortDropdown();
+			CloseSearchPopup();
+			CloseSourceMenu();
+			MenuUi.RefreshLevelDropdown(_levelOptions, _query.LevelBand, _labels);
+			_levelDropdown.SetAsLastSibling();
+			_levelDropdown.gameObject.SetActive(true);
+			PopupOpened?.Invoke(_levelDropdown);
+		}
+
 		void ToggleSortDropdown()
 		{
+			CloseLevelDropdown();
 			if (_sortDropdownOpen) { CloseSortDropdown(); return; }
 			if (_busy) return;
 			_sortDropdownOpen = true;
@@ -808,6 +857,138 @@ namespace AstroDX.Runtime.Presentation
 				_request?.Invoke(entry.Id);
 		}
 
+		// Only the currently visible page is fetched: one bounded request in flight and
+		// a small cache (including misses) shared by search results and page revisits.
+		void TickCovers()
+		{
+			if (_coverRequest != null)
+			{
+				if (Array.IndexOf(_visibleCoverUrls, _coverRequestUrl) < 0)
+					CancelCoverRequest();
+				else if (!_coverRequest.isDone)
+					return;
+				else
+				{
+					var bytes = _coverRequest.result == UnityWebRequest.Result.Success
+						? ((CoverBuffer)_coverRequest.downloadHandler).Bytes : null;
+					string url = _coverRequestUrl;
+					string error = _coverRequest.error;
+					CancelCoverRequest();
+					var texture = DecodeCover(bytes);
+					if (texture == null)
+						Debug.LogWarning("[AstroDX] Catalog cover unavailable from " + new Uri(url).Host + ": " + (error ?? "unsupported image"));
+					if (SelectedEntry?.CoverUrl == url)
+						MenuUi.SetRowCover(_detailCover, texture);
+					_coverTextures[url] = texture;
+					_coverAge.Enqueue(url);
+					for (int i = 0; i < RowsPerPage; i++)
+						if (_visibleCoverUrls[i] == url)
+							MenuUi.SetRowCover(_rowCovers[i], texture);
+
+					while (_coverAge.Count > CoverCacheLimit)
+					{
+						string old = _coverAge.Dequeue();
+						if (Array.IndexOf(_visibleCoverUrls, old) >= 0)
+						{
+							_coverAge.Enqueue(old);
+							continue;
+						}
+						if (_coverTextures[old] != null)
+							UnityEngine.Object.Destroy(_coverTextures[old]);
+						_coverTextures.Remove(old);
+					}
+				}
+			}
+
+			string next = SelectedEntry?.CoverUrl;
+			if (!NeedsCover(next))
+			{
+				next = null;
+				foreach (string candidate in _visibleCoverUrls)
+					if (NeedsCover(candidate)) { next = candidate; break; }
+			}
+			if (next == null) return;
+			_coverRequestUrl = next;
+			_coverRequest = new UnityWebRequest(next, "GET", new CoverBuffer(), null)
+			{ timeout = 7, redirectLimit = 3 };
+			_coverRequest.SendWebRequest();
+		}
+
+		bool NeedsCover(string url) => !string.IsNullOrEmpty(url) && !_coverTextures.ContainsKey(url);
+
+		void CancelCoverRequest()
+		{
+			_coverRequest?.Dispose();
+			_coverRequest = null;
+			_coverRequestUrl = null;
+		}
+
+		void DisposeCovers()
+		{
+			CancelCoverRequest();
+			foreach (var texture in _coverTextures.Values)
+				if (texture != null)
+					UnityEngine.Object.Destroy(texture);
+			_coverTextures.Clear();
+			_coverAge.Clear();
+		}
+
+		sealed class CoverBuffer : DownloadHandlerScript
+		{
+			readonly MemoryStream _buffer = new();
+			internal byte[] Bytes => _buffer.ToArray();
+			internal CoverBuffer() : base(new byte[16384]) { }
+			protected override bool ReceiveData(byte[] data, int length)
+			{
+				if (data == null || length < 0 || _buffer.Length + length > CoverByteLimit)
+					return false;
+				_buffer.Write(data, 0, length);
+				return true;
+			}
+		}
+
+		static Texture2D DecodeCover(byte[] bytes)
+		{
+			if (bytes == null || bytes.Length < 12)
+				return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+			// Decode all Android jackets via BitmapFactory to bound texture size and support WebP.
+			{
+				try
+				{
+					using var factory = new AndroidJavaClass("android.graphics.BitmapFactory");
+					using var options = new AndroidJavaObject("android.graphics.BitmapFactory$Options");
+					options.Set("inJustDecodeBounds", true);
+					factory.CallStatic<AndroidJavaObject>("decodeByteArray", bytes, 0, bytes.Length, options)?.Dispose();
+					int size = Mathf.Max(options.Get<int>("outWidth"), options.Get<int>("outHeight"));
+					if (size <= 0 || size > 8192)
+						return null;
+					int sample = 1;
+					while (size / sample > 384) sample *= 2;
+					options.Set("inJustDecodeBounds", false);
+					options.Set("inSampleSize", sample);
+					using var bitmap = factory.CallStatic<AndroidJavaObject>("decodeByteArray", bytes, 0, bytes.Length, options);
+					if (bitmap == null) return null;
+					using var stream = new AndroidJavaObject("java.io.ByteArrayOutputStream");
+					using var formats = new AndroidJavaClass("android.graphics.Bitmap$CompressFormat");
+					using var format = formats.GetStatic<AndroidJavaObject>("PNG");
+					if (!bitmap.Call<bool>("compress", format, 100, stream)) return null;
+					bytes = stream.Call<byte[]>("toByteArray");
+					bitmap.Call("recycle");
+				}
+				catch (AndroidJavaException) { return null; }
+			}
+#endif
+			var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+			if (!ImageConversion.LoadImage(texture, bytes, markNonReadable: true))
+			{
+				UnityEngine.Object.Destroy(texture);
+				return null;
+			}
+			texture.wrapMode = TextureWrapMode.Clamp;
+			return texture;
+		}
+
 		void RefreshPage()
 		{
 			for (int i = 0; i < RowsPerPage; i++)
@@ -815,10 +996,15 @@ namespace AstroDX.Runtime.Presentation
 				int entryIndex = FirstEntry + i;
 				bool visible = entryIndex < Visible.Count;
 				UiBuilder.SetActive(_rows[i].gameObject, visible);
+				_visibleCoverUrls[i] = visible ? Visible[entryIndex].CoverUrl : null;
 				if (!visible)
 					continue;
 
 				OnlineCatalog.Entry entry = Visible[entryIndex];
+				Texture2D jacket = null;
+				if (!string.IsNullOrEmpty(entry.CoverUrl))
+					_coverTextures.TryGetValue(entry.CoverUrl, out jacket);
+				MenuUi.SetRowCover(_rowCovers[i], jacket);
 				_rowTitles[i].text = entry.Title;
 				_rowArtists[i].text = IsInstalled(entry)
 					? $"{_labels.Get(UiText.CatalogDownloaded)} · {entry.Artist}" : entry.Artist;
@@ -827,7 +1013,7 @@ namespace AstroDX.Runtime.Presentation
 			_pageLabel.text = PageCount > 0 ? $"{_page + 1} / {PageCount}" +
 				(_source == 0 && _majdataLoaded && _majdataHasMore ? "+" : "") : "";
 			_catalogTitle.text = _source == 0 ? _labels.Get(UiText.MajdataCatalog) :
-				_source == 1 ? "INOTE" : _source == 2 ? "AWMC-MaiArchive" : _source == 4 ? "TaloBot" : _labels.Get(UiText.MoreSources);
+				_source == 1 ? "INOTE" : _source == 2 ? "AWMC-MaiArchive" : _source == 4 ? "TaloBot" : _source == 5 ? "Mai2 / OneCat" : _labels.Get(UiText.MoreSources);
 			RefreshSelection();
 			RefreshStatus();
 			RefreshControls();
@@ -844,6 +1030,11 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			OnlineCatalog.Entry entry = SelectedEntry;
+			Texture2D selectedCover = null;
+			if (!string.IsNullOrEmpty(entry?.CoverUrl))
+				_coverTextures.TryGetValue(entry.CoverUrl, out selectedCover);
+			MenuUi.SetRowCover(_detailCover, selectedCover);
+			_detailCover.enabled = entry != null;
 			_trackTitle.text = entry?.Title ?? (_sourceLoading ? _catalogTitle.text : _labels.Get(UiText.NoMatchingCharts));
 			_difficultyMissing.gameObject.SetActive(entry != null && entry.Difficulties.Count == 0);
 			_trackArtist.text = entry?.Artist ?? "";
@@ -877,7 +1068,7 @@ namespace AstroDX.Runtime.Presentation
 			// Source button shows current source name
 			_sourceButton.interactable = !_busy;
 			string sourceName = _source switch {
-				0 => "Majdata.Net", 1 => "INOTE", 2 => "AWMC", 4 => "TaloBot",
+				0 => "Majdata.Net", 1 => "INOTE", 2 => "AWMC", 4 => "TaloBot", 5 => "Mai2 / OneCat",
 				_ => _labels.Get(UiText.MoreSources)
 			};
 			UiBuilder.SetButtonLabel(_sourceButton, _labels.Get(UiText.ChartSource) + ": " + sourceName);
@@ -885,12 +1076,13 @@ namespace AstroDX.Runtime.Presentation
 			// Majdata, INOTE, AWMC, TaloBot (source 4) and the web hub (source 3).
 			for (int i = 0; i < _sourceMenuItems.Length; i++)
 			{
-				int sourceIndex = i == 3 ? 4 : i == 4 ? 3 : i;
+				int sourceIndex = i == 3 ? 4 : i == 4 ? 5 : i == 5 ? 3 : i;
 				_sourceMenuItems[i].interactable = !_busy;
 				Arcade.SetSelected(_sourceMenuItems[i], sourceIndex == _source);
 			}
 			_download.interactable = idle && SelectedEntry != null && !IsInstalled(SelectedEntry) &&
-				(SelectedEntry.Plan != OnlineCatalog.DownloadPlan.None || (_source == 0 && _request != null));
+				(SelectedEntry.Plan != OnlineCatalog.DownloadPlan.None || (_source == 0 && _request != null) ||
+				 (_source != 0 && !string.IsNullOrEmpty(SelectedEntry.BrowserUrl)));
 
 			bool search = SourceSearches(_source);
 			foreach (Button filter in new[] { _difficultyFilter, _levelFilter, _sortFilter, _searchButton })

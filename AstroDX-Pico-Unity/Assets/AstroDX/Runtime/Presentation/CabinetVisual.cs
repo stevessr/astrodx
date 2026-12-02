@@ -249,8 +249,47 @@ namespace AstroDX.Runtime.Presentation
 				if (objectName.StartsWith("Touch Hitbox") || objectName.StartsWith("Button Hitbox"))
 					all[i].gameObject.SetActive(false);
 				else if (objectName == "Display P1")
+				{
 					BlankScreen(all[i]);
+					MeasureUpperDisplay(all[i]);
+				}
 			}
+		}
+
+		Transform _upperP1;
+		Vector3 _upperP1Centre;
+		Vector2 _upperP1Size;
+
+		internal bool TryPlaceUpperDisplay(Transform overlay)
+		{
+			if (_upperP1 == null || _instance == null) return false;
+			var model = _instance.transform;
+			overlay.SetPositionAndRotation(model.TransformPoint(_upperP1Centre + Vector3.forward * 0.009f),
+				model.rotation * Quaternion.Euler(0f, 180f, 0f));
+			overlay.localScale = Vector3.one * (model.lossyScale.x *
+				Mathf.Min(_upperP1Size.x / 840f, _upperP1Size.y / 320f) * 0.94f);
+			return true;
+		}
+
+		void MeasureUpperDisplay(Transform display)
+		{
+			if (!display.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null) return;
+			var model = _instance.transform;
+			var bounds = filter.sharedMesh.bounds;
+			var local = new Bounds(model.InverseTransformPoint(display.TransformPoint(bounds.center)), Vector3.zero);
+			for (int i = 0; i < 8; i++)
+			{
+				var corner = bounds.center + Vector3.Scale(bounds.extents,
+					new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+				local.Encapsulate(model.InverseTransformPoint(display.TransformPoint(corner)));
+			}
+			if (local.size.x <= 0.01f || local.size.y <= 0.01f) return;
+			_upperP1 = display;
+			// The FBX combines the circular playfield and upper window in Display P1.
+			// The top 24% of the combined mesh is the separate rectangular window.
+			float windowHeight = local.size.y * 0.24f;
+			_upperP1Centre = new Vector3(local.center.x, local.max.y - windowHeight * 0.5f, local.max.z);
+			_upperP1Size = new Vector2(local.size.x, windowHeight);
 		}
 
 		readonly System.Collections.Generic.Dictionary<Material, Material> _atlasFinishes = new();

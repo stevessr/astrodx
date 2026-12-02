@@ -260,6 +260,7 @@ namespace AstroDX.Runtime
         public string Artist = string.Empty;
         public string AudioPath = string.Empty;
         public string CoverPath = string.Empty;
+        public string SourceName = string.Empty;
         public DifficultyRecord[] Difficulties = Array.Empty<DifficultyRecord>();
     }
 

@@ -286,7 +286,7 @@ namespace AstroDX.Runtime.Presentation
 			if (id < 0 || id >= _noteCount)
 				return;
 
-			_bursts.Push(in judgement, _headPos[id]);
+			_bursts.Push(in judgement, _headPos[id], _skin.HitEffect);
 		}
 
 		public void HandleJudgement(in Judgement judgement)
@@ -298,7 +298,7 @@ namespace AstroDX.Runtime.Presentation
 			var popupPos = _endPos[id];
 
 			_texts.Push(in judgement, popupPos);
-			_bursts.Push(in judgement, popupPos);
+			_bursts.Push(in judgement, popupPos, _skin.HitEffect);
 
 			var activeIndex = _viewOf[id];
 			if (activeIndex < 0 || activeIndex >= _active.Count)

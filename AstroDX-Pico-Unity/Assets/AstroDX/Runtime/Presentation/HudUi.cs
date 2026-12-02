@@ -28,9 +28,13 @@ namespace AstroDX.Runtime.Presentation
 		public const float ScoreRollSnapPoints = 0.05f;
 
 		public readonly Canvas Canvas;
+		public readonly Canvas PauseCanvas;
+		public readonly Button PauseButton;
+		Transform _pauseBoard;
+		const float PauseBoardWidth = 2.35f;
+		const float PauseBoardHeight = 2.25f;
 		public readonly RectTransform Root;
 
-		readonly RectTransform _pauseRect;
 		readonly Text _title;
 		readonly Text _achievement;
 		readonly Text _rank;
@@ -109,18 +113,27 @@ namespace AstroDX.Runtime.Presentation
 			_status = UiBuilder.CreateLabel(Root, "Status", "", 30, TextAnchor.MiddleCenter,
 				new Vector2(1500f, 50f), new Vector2(0f, -420f), UiTheme.TextSecondary);
 
-			var pauseButton = UiBuilder.CreateButton(Root, "PauseButton", string.Empty, PausePlacement.ButtonSize,
-				PausePlacement.Default, () => PauseRequested?.Invoke(), 34);
-			_pauseRect = (RectTransform)pauseButton.transform;
-			// Touching the pause button pauses at once; it never waits for the second tap.
-			pauseButton.gameObject.AddComponent<MenuInstantClick>();
-			_labels.Bind(pauseButton.transform.Find("Label").GetComponent<Text>(), UiText.Pause);
+			// Separate from the overhead score HUD: the input plane is only the size of the button.
+			var pauseRoot = UiBuilder.CreateRect(parent, "AstroDXPauseControl");
+			pauseRoot.sizeDelta = PausePlacement.ButtonSize;
+			pauseRoot.localScale = Root.localScale;
+			PauseCanvas = pauseRoot.gameObject.AddComponent<Canvas>();
+			PauseCanvas.renderMode = RenderMode.WorldSpace;
+			PauseCanvas.worldCamera = camera;
+			PauseCanvas.sortingOrder = 95;
+			pauseRoot.gameObject.AddComponent<GraphicRaycaster>();
+			PauseButton = ArcadeMenuStyle.Button(pauseRoot, "PauseButton", "", PausePlacement.ButtonSize,
+				Vector2.zero, () => PauseRequested?.Invoke(), 36);
+			ArcadeMenuStyle.Paint(PauseButton, ArcadeMenuStyle.Ink, Color.white);
+			PauseButton.gameObject.AddComponent<MenuInstantClick>();
+			_labels.Bind(PauseButton.transform.Find("Label").GetComponent<Text>(), UiText.Pause);
 
 			_model.AchievementChanged += OnAchievementChanged;
 			_model.DxChanged          += OnDxChanged;
 			_model.ComboChanged       += OnComboChanged;
 
 			_labels.ApplyFont(Root);
+			_labels.ApplyFont(PauseCanvas.transform);
 			SetVisible(false);
 		}
 
@@ -195,6 +208,7 @@ namespace AstroDX.Runtime.Presentation
 			if (!_labels.SetLanguage(Root, language))
 				return;
 
+			_labels.ApplyFont(PauseCanvas.transform);
 			string difficulty = LocalizedDifficulty();
 			_title.text = string.IsNullOrEmpty(difficulty) ? _songTitle : $"{_songTitle}  [{difficulty} {_level}]";
 			if (_lastMaxCombo >= 0)
@@ -260,11 +274,24 @@ namespace AstroDX.Runtime.Presentation
 				_status.text = status ?? string.Empty;
 		}
 
+		public void PlacePauseOnBoard(Transform board)
+		{
+			_pauseBoard = board;
+			if (board == null) return;
+			Vector2 pos = PausePlacement.Current;
+			var target = PauseCanvas.transform;
+			target.SetPositionAndRotation(board.TransformPoint(
+				pos.x * PauseBoardWidth / UiTheme.DesignWidth,
+				pos.y * PauseBoardHeight / UiTheme.DesignHeight, -0.10f), board.rotation);
+			float scale = Mathf.Clamp(board.lossyScale.x * PauseBoardWidth / UiTheme.DesignWidth, 0.00039f, 0.00115f);
+			target.localScale = Vector3.one * scale;
+		}
+
 		public void SetVisible(bool visible)
 		{
-			if (visible) _pauseRect.anchoredPosition = PausePlacement.Current;
-			if (Canvas.gameObject.activeSelf != visible)
-				Canvas.gameObject.SetActive(visible);
+			if (visible && _pauseBoard != null) PlacePauseOnBoard(_pauseBoard);
+			UiBuilder.SetActive(Canvas.gameObject, visible);
+			UiBuilder.SetActive(PauseCanvas.gameObject, visible);
 		}
 
 		public void ApplyTheme(bool compact)

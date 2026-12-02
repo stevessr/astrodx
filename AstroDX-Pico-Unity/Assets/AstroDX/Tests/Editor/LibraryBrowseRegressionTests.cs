@@ -145,6 +145,16 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void SkinRefreshCannotLeaveInitialLibraryRowsTransparent()
+		{
+			var menu = BuildMenu(Song("First track", "Artist", Chart(2, "Basic", "5")));
+			menu.SetSkins(new ContentIndex(), "", "", "");
+			var row = menu.Root.Find("LibraryPanel/SongRow0");
+			Assert.That(row.gameObject.activeInHierarchy, Is.True);
+			Assert.That(row.GetComponent<CanvasGroup>().alpha, Is.EqualTo(1f));
+		}
+
+		[Test]
 		public void EmptyFilterResultClearsCardDisablesStartAndKeepsSelection()
 		{
 			var menu = BuildMenu(
@@ -156,8 +166,8 @@ namespace AstroDX.Tests
 			menu.StartChartRequested = (s, d) => started = (s, d);
 
 			// Level band 14+: nothing matches.
-			for (int i = 0; i < 7; i++)
-				Click(panel, "LibraryToolbar/LevelFilter");
+			Click(panel, "LibraryToolbar/LevelFilter");
+			Click(panel, "LevelDropdown/Level7");
 			Assert.That(Label(panel, "LibraryToolbar/LevelFilter/Label"), Is.EqualTo("Level 14+"));
 			Assert.That(Label(panel, "Page"), Is.EqualTo("1 / 1"));
 			Assert.That(panel.Find("NextPage").GetComponent<Button>().interactable, Is.False);
@@ -172,7 +182,8 @@ namespace AstroDX.Tests
 			Assert.That(started, Is.EqualTo((-1, -1)), "start must be unavailable with no visible results");
 
 			// The selection survives the empty page: resetting the level filter restores the card.
-			Click(panel, "LibraryToolbar/LevelFilter"); // 14+ -> All
+			Click(panel, "LibraryToolbar/LevelFilter");
+			Click(panel, "LevelDropdown/Level0");
 			Assert.That(Label(card, "TrackTitle"), Is.EqualTo("Only Easy"));
 			Click(panel, "TrackCard/InsertCoin");
 			Click(panel, "TrackCard/StartButton");

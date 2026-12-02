@@ -19,10 +19,8 @@ namespace AstroDX.Pico
     /// so cupping the hand over the perimeter keys, resting the palm on them or brushing them with
     /// the back of the hand all register — not only a fingertip press. A joint is emitted only when
     /// the hand reports <c>isActive != 0</c>
-    /// and the joint carries the full four validity flags
-    /// (<c>OrientationValid|PositionValid|OrientationTracked|PositionTracked</c>, the SDK's own
-    /// <c>AllStatus</c> gate). A hand that is active while its joints fail that gate is reported as
-    /// "joint validity flags incomplete" instead of silently emitting nothing. Positions are
+    /// and the joint position is both valid and tracked. Contacts do not use orientation,
+    /// so an orientation-only dropout must not interrupt a live fingertip. Positions are
     /// converted with <c>ToVector3()</c> (SDK z-flip) and transformed from XR tracking space into world
     /// space through the shared <see cref="InputContext.TrackingRoot"/>; depth is resolved by
     /// <see cref="InputHub"/>, not here.
@@ -72,13 +70,9 @@ namespace AstroDX.Pico
             (int)HandJoint.JointLittleMetacarpal,
         };
 
-        // Full four-flag validity, matching the contract's "full4flags" gate and the SDK's own
-        // PXR_HandSubsystem reference consumer (its AllStatus = OrientationValid | PositionValid |
-        // OrientationTracked | PositionTracked). A hand that is isActive but whose joints fail this
-        // gate is reported as "joint validity flags incomplete" instead of silently emitting nothing.
+        // Contacts require a current position; never replay a stale contact after loss.
         private const HandLocationStatus RequiredJointFlags =
-            HandLocationStatus.OrientationValid | HandLocationStatus.PositionValid |
-            HandLocationStatus.OrientationTracked | HandLocationStatus.PositionTracked;
+            HandLocationStatus.PositionValid | HandLocationStatus.PositionTracked;
 
         private HandJointLocations _leftLocations;
         private HandJointLocations _rightLocations;
@@ -294,6 +288,8 @@ namespace AstroDX.Pico
                 // SDK z-flip (x, y, -z) then XR tracking space -> world through the shared tracking root.
                 Vector3 trackingLocal = joint.pose.Position.ToVector3();
                 Vector3 world = trackingRoot.TransformPoint(trackingLocal);
+                if (!float.IsFinite(world.x) || !float.IsFinite(world.y) || !float.IsFinite(world.z))
+                    continue;
 
                 // The same world position feeds the menu touch router and the gameplay contact, so a
                 // touching fingertip presses UI and board sensors with one consistent location.

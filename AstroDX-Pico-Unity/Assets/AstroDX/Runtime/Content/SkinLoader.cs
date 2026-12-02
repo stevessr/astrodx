@@ -184,30 +184,19 @@ namespace AstroDX.Runtime.Content
             ("fan_erosion", "fan_erosion.png", 58f)
         };
 
-        private static readonly (string Key, string Property)[] ColorKeys =
-        {
-            ("tap", "tap_color"),
-            ("each", "each_color"),
-            ("break", "break_color"),
-            ("mine", "mine_color"),
-            ("slide", "slide_color")
-        };
-
         private static void ReadColors(SkinManifest manifest, string name, Dictionary<string, Color?> colors,
             List<string> diagnostics)
         {
-            foreach (var (key, property) in ColorKeys)
+            Read("tap", nameof(manifest.tap_color), manifest.tap_color);
+            Read("each", nameof(manifest.each_color), manifest.each_color);
+            Read("break", nameof(manifest.break_color), manifest.break_color);
+            Read("mine", nameof(manifest.mine_color), manifest.mine_color);
+            Read("slide", nameof(manifest.slide_color), manifest.slide_color);
+
+            void Read(string key, string property, string raw)
             {
-                var raw = (string?)typeof(SkinManifest)
-                    .GetField(property)
-                    ?.GetValue(manifest);
-
                 if (string.IsNullOrWhiteSpace(raw))
-                {
-                    colors[key] = null;
-                    continue;
-                }
-
+                    return;
                 if (SkinManifestParser.TryParseColor(raw, out var color))
                     colors[key] = color;
                 else
@@ -224,6 +213,10 @@ namespace AstroDX.Runtime.Content
                 new SkinRecord { BuiltInId = "FinaleClassic", Name = "FiNALE Classic", Designer = "after maimai FiNALE" },
                 new SkinRecord { BuiltInId = "Aurora", Name = "Aurora", Designer = "AstroDX PICO" },
                 new SkinRecord { BuiltInId = "Ember", Name = "Ember", Designer = "AstroDX PICO" },
+                new SkinRecord { BuiltInId = "DXNoteEffects", Name = "DX Note Effects", Designer = "AstroDX original · maimai DX inspired" },
+                new SkinRecord { BuiltInId = "PrismRush", Name = "Prism Rush", Designer = "AstroDX original" },
+                new SkinRecord { BuiltInId = "GoldCircuit", Name = "Gold Circuit", Designer = "AstroDX original" },
+                new SkinRecord { BuiltInId = "MidnightPulse", Name = "Midnight Pulse", Designer = "AstroDX original" },
             };
             var all = new SkinRecord[builtIn.Length + external.Length];
             builtIn.CopyTo(all, 0);

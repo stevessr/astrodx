@@ -1202,6 +1202,11 @@ namespace AstroDX.Runtime.Presentation
 		/// </summary>
 		public void SetCoverArt(Texture2D coverTexture)
 		{
+			if (_playfieldCoverSprite != null)
+			{
+				UnityEngine.Object.DestroyImmediate(_playfieldCoverSprite);
+				_playfieldCoverSprite = null;
+			}
 			if (_coverSprite != null)
 			{
 				UnityEngine.Object.DestroyImmediate(_coverSprite);
@@ -1246,12 +1251,9 @@ namespace AstroDX.Runtime.Presentation
 			_coverRenderer.transform.localScale = new Vector3(fittedWidth, fittedHeight, 1f);
 			_coverRoot.SetActive(true);
 
-			// Same jacket, fitted into the centre disc: the square keeps DiscCoverSize as its
-			// smaller side so wide jackets letterbox instead of spilling over the tap ring.
-			float discHeight = aspect >= 1f ? DiscCoverSize / aspect : DiscCoverSize;
-			float discWidth = aspect >= 1f ? DiscCoverSize : DiscCoverSize * aspect;
-			_discCoverRenderer.sprite = _coverSprite;
-			_discCoverRenderer.transform.localScale = new Vector3(discWidth, discHeight, 1f);
+			_playfieldCoverSprite = CreateCircularJacket(coverTexture);
+			BindCircularJacket(_discCoverRenderer, _playfieldCoverSprite);
+			_discCoverRenderer.transform.localScale = Vector3.one * DiscCoverSize;
 			StartDiscCoverFade();
 			_discCoverRenderer.gameObject.SetActive(true);
 			if (_discCoverFrame != null)
@@ -1272,7 +1274,7 @@ namespace AstroDX.Runtime.Presentation
 			if (_discCoverRenderer != null)
 				_discCoverRenderer.color = new Color(1f, 1f, 1f, _coverOpacity);
 			if (_discCoverFrame != null)
-				_discCoverFrame.color = new Color(1f, 1f, 1f, 0.35f * _coverOpacity + 0.05f);
+				_discCoverFrame.color = new Color(1f, 1f, 1f, 0.12f * _coverOpacity);
 		}
 
 		/// <summary>Length of the disc-cover fade-in from transparent to the configured opacity.</summary>
@@ -1294,7 +1296,7 @@ namespace AstroDX.Runtime.Presentation
 			if (_discCoverRenderer != null)
 				_discCoverRenderer.color = new Color(1f, 1f, 1f, _coverOpacity * fade);
 			if (_discCoverFrame != null)
-				_discCoverFrame.color = new Color(1f, 1f, 1f, (0.35f * _coverOpacity + 0.05f) * fade);
+				_discCoverFrame.color = new Color(1f, 1f, 1f, (0.12f * _coverOpacity) * fade);
 		}
 
 		/// <summary>Walks the fresh cover's alpha up to the configured opacity; called from Tick.</summary>
@@ -1314,7 +1316,69 @@ namespace AstroDX.Runtime.Presentation
 			ApplyDiscCoverFade(_discCoverFadeElapsed / DiscCoverFadeSeconds);
 		}
 
-		const float DiscCoverSize = 0.42f;
+		const float DiscCoverSize = 1.86f;
+		Sprite _playfieldCoverSprite;
+		Texture2D _previewTexture;
+		Sprite _previewSprite;
+		SpriteRenderer _rightPreview;
+
+		static readonly int JacketUv = Shader.PropertyToID("_JacketUV");
+		MaterialPropertyBlock _jacketProperties;
+
+		static Sprite CreateCircularJacket(Texture2D texture)
+		{
+			float side = Mathf.Min(texture.width, texture.height);
+			var crop = new Rect((texture.width - side) * 0.5f, (texture.height - side) * 0.5f, side, side);
+			return Sprite.Create(texture, crop, new Vector2(0.5f, 0.5f), side, 0, SpriteMeshType.FullRect);
+		}
+
+		void BindCircularJacket(SpriteRenderer renderer, Sprite sprite)
+		{
+			renderer.sprite = sprite;
+			_jacketProperties ??= new MaterialPropertyBlock();
+			var r = sprite.rect;
+			var t = sprite.texture;
+			_jacketProperties.SetVector(JacketUv, new Vector4(r.x / t.width, r.y / t.height,
+				t.width / r.width, t.height / r.height));
+			renderer.SetPropertyBlock(_jacketProperties);
+		}
+
+		public void SetRightCoverPreview(Texture2D cover, float opacity)
+		{
+			if (cover == null)
+			{
+				if (_rightPreview != null) _rightPreview.enabled = false;
+				return;
+			}
+			if (_rightPreview == null)
+			{
+				var root = new GameObject("RightCabinetCoverPreview");
+				root.transform.SetParent(Root.parent.parent, false);
+				_rightPreview = root.AddComponent<SpriteRenderer>();
+				_rightPreview.sharedMaterial = _materials.Solid;
+				_rightPreview.sortingOrder = 0;
+			}
+			var board = Root.parent;
+			float offset = (CabinetVisual.ModelPlayfieldCentreX - CabinetVisual.ModelRightPlayfieldCentreX) /
+				CabinetVisual.ModelButtonRingRadius;
+			_rightPreview.transform.SetPositionAndRotation(board.TransformPoint(offset, 0f, 0.001f), board.rotation);
+			_rightPreview.transform.localScale = board.localScale * DiscCoverSize;
+			if (_previewTexture != cover || _previewSprite == null)
+			{
+				if (_previewSprite != null) UnityEngine.Object.Destroy(_previewSprite);
+				_previewTexture = cover;
+				_previewSprite = CreateCircularJacket(cover);
+			}
+			if (_rightPreview.sprite != _previewSprite) BindCircularJacket(_rightPreview, _previewSprite);
+			_rightPreview.color = new Color(1f, 1f, 1f, Mathf.Clamp01(opacity));
+			_rightPreview.enabled = true;
+		}
+
+		public void ReleaseRightCoverPreview()
+		{
+			if (_rightPreview != null) UnityEngine.Object.Destroy(_rightPreview.gameObject);
+			if (_previewSprite != null) UnityEngine.Object.Destroy(_previewSprite);
+		}
 
 		void EnsureDiscCoverObjects()
 		{
@@ -1326,7 +1390,7 @@ namespace AstroDX.Runtime.Presentation
 			// Behind the centre display's combo readout but above the playfield chrome.
 			frameGo.transform.localPosition = new Vector3(0f, 0f, 0.0006f);
 			_discCoverFrame = frameGo.AddComponent<SpriteRenderer>();
-			_discCoverFrame.sprite = ProceduralArt.Get(ProceduralArt.Shape.Square);
+			_discCoverFrame.sprite = ProceduralArt.Get(ProceduralArt.Shape.Circle);
 			_discCoverFrame.color = new Color(1f, 1f, 1f, 0.4f);
 			_discCoverFrame.sortingOrder = 0;
 			_discCoverFrame.sharedMaterial = _materials.Solid;

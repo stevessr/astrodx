@@ -40,6 +40,45 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void CabinetStyleUsesFullDiscAndSeparateUpperScreen()
+		{
+			var menu = new MenuUi(root.transform, null);
+			menu.SetLibrary(new ContentIndex { Songs = new[] {
+				new SongRecord { Title = "First", Difficulties = new[] { new DifficultyRecord { Index = 2, Name = "Basic", Level = "5" } } },
+				new SongRecord { Title = "Second", Difficulties = new[] { new DifficultyRecord { Index = 5, Name = "Master", Level = "13" } } }
+			} }, "/tmp", "");
+			menu.ShowPanel(UiPanel.Library);
+			menu.SetCabinetMenuMode(true);
+			menu.PlaceCabinetMenu(board, 0.32f, null);
+			var disc = (RectTransform)menu.ArcadeDiscCanvas.transform;
+			var upper = menu.ArcadeUpperCanvas.transform;
+			Assert.That(disc.rect.width * disc.lossyScale.x, Is.EqualTo(0.64f).Within(0.001f));
+			Assert.That(board.InverseTransformPoint(disc.position).y, Is.EqualTo(0f).Within(0.001f));
+			Assert.That(menu.Canvas.enabled, Is.False, "do not draw the old rectangular library over the disc");
+			Assert.That(upper.gameObject.activeSelf, Is.True);
+			Assert.That(disc.Find("Categories").gameObject.activeSelf, Is.True);
+			disc.Find("Categories/Folder0").GetComponent<Button>().onClick.Invoke();
+			Assert.That(disc.Find("Songs").gameObject.activeSelf, Is.True);
+			disc.Find("Songs/ArcadeSong3").GetComponent<Button>().onClick.Invoke();
+			Assert.That(upper.Find("TrackTitle").GetComponent<Text>().text, Is.EqualTo("Second"));
+			Assert.That(upper.Find("Details").GetComponent<Text>().text, Does.Contain("13"));
+			Assert.That(menu.ArcadeUpperCanvas.GetComponent<GraphicRaycaster>(), Is.Null);
+			menu.NavigateCabinetDisc(1UL << 3);
+			Assert.That(disc.Find("Charts").gameObject.activeSelf, Is.True);
+			menu.NavigateCabinetDisc(1UL << 3);
+			Assert.That(disc.Find("Options").gameObject.activeSelf, Is.True);
+			menu.NavigateCabinetDisc(1UL << 4);
+			Assert.That(disc.Find("Charts").gameObject.activeSelf, Is.True);
+			menu.ShowPanel(UiPanel.None);
+			Assert.That(menu.ArcadeDiscCanvas.gameObject.activeSelf, Is.False);
+			Assert.That(menu.ArcadeUpperCanvas.gameObject.activeSelf, Is.False);
+			menu.ShowPanel(UiPanel.Library);
+			menu.SetCabinetMenuMode(false);
+			Assert.That(menu.Canvas.enabled, Is.True);
+			Assert.That(menu.ArcadeDiscCanvas.gameObject.activeSelf, Is.False);
+		}
+
+		[Test]
 		public void ArcadeMenuStandsAboveThePlayfieldWithABezel()
 		{
 			menu.PlaceOnPanel(board, 0.32f * 2.4f);
@@ -85,6 +124,11 @@ namespace AstroDX.Tests
 
 				var renderer = discArt.GetComponent<SpriteRenderer>();
 				Assert.That(renderer.sprite, Is.Not.Null, "the disc wears the song jacket");
+				var mask = new MaterialPropertyBlock();
+				renderer.GetPropertyBlock(mask);
+				Assert.That(mask.GetVector(Shader.PropertyToID("_JacketUV")).z, Is.EqualTo(1f),
+					"the jacket shader receives a circle-mask UV transform");
+				Assert.That(discArt.localScale.x, Is.GreaterThan(1.75f), "art covers the playfield, not only the centre");
 
 				visual.SetCoverArtOpacity(0.25f);
 				Assert.That(renderer.color.a, Is.EqualTo(0.25f).Within(0.001f),

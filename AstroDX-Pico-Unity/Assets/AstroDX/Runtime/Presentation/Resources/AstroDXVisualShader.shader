@@ -8,6 +8,7 @@ Shader "AstroDX/UnlitTransparent"
     {
         _MainTex ("Texture", 2D) = "white" {}
         _Color ("Tint", Color) = (1, 1, 1, 1)
+        _JacketUV ("Jacket UV mask", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -57,6 +58,7 @@ Shader "AstroDX/UnlitTransparent"
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
                 half4  _Color;
+                float4 _JacketUV;
             CBUFFER_END
 
             Varyings vert(Attributes IN)
@@ -73,6 +75,12 @@ Shader "AstroDX/UnlitTransparent"
             half4 frag(Varyings IN) : SV_Target
             {
                 half4 texColor = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv);
+                if (_JacketUV.z > 0.0)
+                {
+                    float2 circle = ((IN.uv - _JacketUV.xy) * _JacketUV.zw - 0.5) * 2.0;
+                    float radius = length(circle);
+                    texColor.a *= 1.0 - smoothstep(1.0 - max(fwidth(radius), 0.001), 1.0, radius);
+                }
                 return texColor * IN.color;
             }
             ENDHLSL

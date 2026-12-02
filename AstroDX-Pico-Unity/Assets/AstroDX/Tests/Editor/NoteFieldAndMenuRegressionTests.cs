@@ -63,8 +63,13 @@ namespace AstroDX.Tests
 				Assert.IsFalse(surface.gameObject.activeSelf);
 				var hud = new HudUi(root.transform, camera);
 				hud.SetVisible(true);
-				var button = hud.Root.Find("PauseButton").GetComponent<UnityEngine.UI.Button>();
-				Assert.Less(Vector2.Distance(((RectTransform)button.transform).anchoredPosition, local), 1f);
+				hud.PlacePauseOnBoard(board);
+				var button = hud.PauseButton;
+				Vector3 pauseLocal = board.InverseTransformPoint(button.transform.position);
+				Assert.That(pauseLocal.x, Is.EqualTo(local.x * 2.35f / UiTheme.DesignWidth).Within(0.003f));
+				Assert.That(pauseLocal.y, Is.EqualTo(local.y * 2.25f / UiTheme.DesignHeight).Within(0.003f));
+				Assert.That(pauseLocal.z, Is.LessThan(0f));
+				Assert.That(hud.PauseCanvas, Is.Not.SameAs(hud.Canvas));
 				int pauses = 0;
 				hud.PauseRequested = () => pauses++;
 				button.onClick.Invoke();
@@ -175,8 +180,10 @@ namespace AstroDX.Tests
 				Assert.Less(Vector2.Distance(marker.anchoredPosition, PausePlacement.Default), 1f);
 				var hud = new HudUi(root.transform, camera);
 				hud.SetVisible(true);
-				var pause = hud.Root.Find("PauseButton").GetComponent<RectTransform>();
-				Assert.Less(Vector2.Distance(pause.anchoredPosition, PausePlacement.Default), 1f);
+				hud.PlacePauseOnBoard(board);
+				var local = board.InverseTransformPoint(hud.PauseButton.transform.position);
+				Assert.That(local.x, Is.EqualTo(PausePlacement.Default.x * 2.35f / UiTheme.DesignWidth).Within(0.003f));
+				Assert.That(local.y, Is.EqualTo(PausePlacement.Default.y * 2.25f / UiTheme.DesignHeight).Within(0.003f));
 			}
 			finally
 			{
@@ -196,7 +203,8 @@ namespace AstroDX.Tests
 				PlayerPrefs.SetInt(key, 1);
 				var menu = new MenuUi(root.transform, camera);
 				void Click(string path) => menu.Root.Find(path).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-				Click("SettingsPanel/CoinCost");
+				Click("SettingsPanel/Coins");
+				Click("SettingsPanel/CoinMenu/CoinCost");
 				Assert.AreEqual(2, PlayerPrefs.GetInt(key));
 				menu.SetLibrary(new ContentIndex { Songs = new[] { new SongRecord { Id = "coin", Title = "Coin",
 					Difficulties = new[] { new DifficultyRecord { Index = 1, Name = "Chart" } } } } }, "/tmp", "");
@@ -566,7 +574,7 @@ namespace AstroDX.Tests
 			// The More sources entry (inside the source submenu) hides the whole search popup:
 			// a browser-only source has no native list to filter.
 			Button(sources, "SourceButton").onClick.Invoke();
-			Button(panel.Find("SourceMenu"), "Source4").onClick.Invoke();
+			Button(panel.Find("SourceMenu"), "Source5").onClick.Invoke();
 			Assert.That(panel.Find("SearchPopup").gameObject.activeInHierarchy, Is.False);
 
 			Button(panel, "Back").onClick.Invoke();
@@ -651,6 +659,73 @@ namespace AstroDX.Tests
 				"https://download.wmc.pub/api/download/BUDDiES/1000%20%5BDX%5D/adx"));
 		}
 #endif
+
+		[Test]
+		public void SkinSelectionChangesPreviewAndNotesAndRestoresOriginal()
+		{
+			using var skin = new SkinService();
+			var menu = new MenuUi(root.transform, camera);
+			var field = new NoteFieldRenderer(board, skin, UiTheme.Font);
+			var chart = new RhythmChart { Notes = new[] { new NoteDefinition
+			{
+				Id = 0, Kind = NoteKind.Tap, Location = new BoardLocation(SensorGroup.Tap, 0), Time = 2.0
+			} }, EndTime = 2.5 };
+			var preview = menu.Root.Find("SkinPanel/SkinPreview/Sample0").GetComponent<Image>();
+
+			(Color preview, Color note) Apply(string id)
+			{
+				skin.Apply(id == null ? null : new SkinRecord { BuiltInId = id, Name = id });
+				menu.SetSkinPreview(skin);
+				field.Prepare(chart);
+				field.Tick(1.8, new[] { new NoteState() }, 0.016f);
+				foreach (var renderer in board.Find("NoteField").GetComponentsInChildren<SpriteRenderer>())
+					if (renderer.enabled && renderer.sortingOrder == 5)
+						return (preview.color, renderer.color);
+				throw new InvalidOperationException("Active tap head not found");
+			}
+
+			var original = Apply(null);
+			var aurora = Apply("Aurora");
+			var ember = Apply("Ember");
+			Assert.That((Color32)aurora.preview, Is.EqualTo(new Color32(106, 255, 210, 255)));
+			Assert.That((Color32)ember.preview, Is.EqualTo(new Color32(255, 135, 173, 255)));
+			Assert.That(aurora.note.g, Is.GreaterThan(ember.note.g));
+			Assert.That(Apply(null), Is.EqualTo(original));
+		}
+
+		[Test]
+		public void RecenterKeyRequiresHoldAndOnlyFiresOnceUntilRelease()
+		{
+			var policy = new RecenterPolicy();
+			Assert.That(policy.PollHold(true, 1), Is.False);
+			Assert.That(policy.PollHold(true, 1.5), Is.False);
+			Assert.That(policy.PollHold(false, 1.6), Is.False);
+			Assert.That(policy.PollHold(true, 2), Is.False);
+			Assert.That(policy.PollHold(true, 2.7), Is.True);
+			Assert.That(policy.PollHold(true, 4), Is.False);
+			Assert.That(policy.PollHold(false, 4.1), Is.False);
+			Assert.That(policy.PollHold(true, 5), Is.False);
+			Assert.That(policy.PollHold(true, 5.7), Is.True);
+		}
+
+		[TestCase("DXNoteEffects", HitEffectStyle.Star, ProceduralArt.Shape.Star)]
+		[TestCase("PrismRush", HitEffectStyle.Prism, ProceduralArt.Shape.Square)]
+		[TestCase("GoldCircuit", HitEffectStyle.Star, ProceduralArt.Shape.Star)]
+		[TestCase("MidnightPulse", HitEffectStyle.Pulse, ProceduralArt.Shape.RingThin)]
+		public void BuiltInEffectSkinSelectsPooledEffect(string id, HitEffectStyle effect, ProceduralArt.Shape shape)
+		{
+			using var skin = new SkinService();
+			skin.Apply(new SkinRecord { BuiltInId = id, Name = id });
+			Assert.That(skin.Diagnostics, Is.Empty);
+			Assert.That(skin.HitEffect, Is.EqualTo(effect));
+			var pool = new FeedbackPool(board);
+			var note = new Judgement(0, NoteKind.Tap, NoteFlags.None, JudgeGrade.Perfect, 0);
+			pool.Push(in note, Vector2.zero, skin.HitEffect);
+			Assert.That(board.GetComponentsInChildren<SpriteRenderer>(), Has.Some.Matches<SpriteRenderer>(
+				sprite => sprite.sortingOrder == 9 && sprite.sprite == ProceduralArt.Get(shape)));
+			skin.Apply(null);
+			Assert.That(skin.HitEffect, Is.EqualTo(HitEffectStyle.Standard));
+		}
 
 		[TestCase("Aurora", "#6AFFD2")]
 		[TestCase("Ember", "#FF87AD")]
@@ -950,6 +1025,35 @@ namespace AstroDX.Tests
 			player.PlayJudgement(new Judgement(2, NoteKind.Touch, NoteFlags.None, JudgeGrade.Great, -0.04), 0.85f);
 			player.PlayJudgement(new Judgement(3, NoteKind.Slide, NoteFlags.None, JudgeGrade.Miss, 0.20), 0.85f);
 			player.PlayButtonTick(0.85f);
+		}
+
+		[Test]
+		public void LibraryUsesEachSongsOwnCoverAndAPlaceholderForMissingArt()
+		{
+			var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
+			var image = new Texture2D(8, 4);
+			var covers = new CoverArtLoader();
+			try
+			{
+				File.WriteAllBytes(file, image.EncodeToPNG());
+				var menu = new MenuUi(root.transform, camera);
+				menu.SetCoverLoader(covers);
+				menu.SetLibrary(new ContentIndex { Songs = new[] {
+					new SongRecord { Title = "A", CoverPath = file }, new SongRecord { Title = "B" }
+				} }, Path.GetTempPath(), "");
+				menu.ShowPanel(UiPanel.Library);
+				var first = menu.Root.Find("LibraryPanel/SongRow0/Cover").GetComponent<RawImage>();
+				var second = menu.Root.Find("LibraryPanel/SongRow1/Cover").GetComponent<RawImage>();
+				Assert.That(first.texture, Is.SameAs(covers.Load(file)));
+				Assert.That(first.uvRect.width, Is.EqualTo(0.5f));
+				Assert.That(second.texture, Is.Not.Null.And.Not.SameAs(first.texture));
+			}
+			finally
+			{
+				covers.Dispose();
+				UnityEngine.Object.DestroyImmediate(image);
+				File.Delete(file);
+			}
 		}
 
 		[Test]
@@ -1330,12 +1434,9 @@ namespace AstroDX.Tests
 			menu.ShowPanel(UiPanel.Settings);
 			menu.SetSpatialMenu(true);
 			Assert.That(quickNav.activeSelf, Is.True);
-			var previous = quickNav.transform.Find("SettingsActions/Previous").GetComponent<Button>();
-			var next = quickNav.transform.Find("SettingsActions/Next").GetComponent<Button>();
-			Assert.That(previous.interactable, Is.False);
-			next.onClick.Invoke();
-			Assert.That(previous.interactable, Is.True);
-			Assert.That(menu.Root.Find("SettingsPanel/SettingsPageLabel-371").GetComponent<Text>().text, Is.EqualTo("2 / 3"));
+			var audio = quickNav.transform.Find("SettingsActions/Category1").GetComponent<Button>();
+			audio.onClick.Invoke();
+			Assert.That(menu.Root.Find("SettingsPanel/CategoryTitle").GetComponent<Text>().text, Is.EqualTo("Audio"));
 
 			menu.Root.Find("SettingsPanel/EditPause").GetComponent<Button>().onClick.Invoke();
 			Assert.That(quickNav.activeSelf, Is.False, "the placement editor is modal");
@@ -1511,7 +1612,7 @@ namespace AstroDX.Tests
 
 			var settings = new AstroDXSettings { BoardRadius = 0.5f };
 			menu.SetSettingsValues(settings, "ok");
-			string size = menu.Root.Find("SettingsPanel/Board radiusValue").GetComponent<UnityEngine.UI.Text>().text;
+			string size = menu.Root.Find("SettingsPanel/Board radiusValue/Label").GetComponent<UnityEngine.UI.Text>().text;
 			// Metres plus the factor against the real cabinet: 0.5 m / 0.3226 m ~= 1.55.
 			Assert.That(size, Does.Contain("m").And.Contain("×"));
 			Assert.That(size, Does.Contain("1.55"));

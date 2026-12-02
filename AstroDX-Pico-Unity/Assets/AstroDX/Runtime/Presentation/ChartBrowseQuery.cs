@@ -164,7 +164,8 @@ namespace AstroDX.Runtime.Presentation
 			ChartListSort.HighestRated => UiText.SortRated, ChartListSort.MostDownloaded => UiText.SortDownloaded,
 			ChartListSort.MostCommented => UiText.SortCommented, _ => UiText.SortSource
 		};
-		public string LevelLabel => LevelBand switch
+		public string LevelLabel => LevelBandLabel(LevelBand);
+		internal static string LevelBandLabel(int band) => band switch
 		{
 			1 => "1–6", 2 => "7–9", 3 => "10–11", 4 => "12", 5 => "13", 6 => "14", 7 => "14+", _ => null
 		};

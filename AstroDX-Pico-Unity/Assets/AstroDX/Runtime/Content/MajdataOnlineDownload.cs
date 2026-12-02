@@ -17,6 +17,19 @@ namespace AstroDX.Runtime.Content
         private const int SocketTimeoutMilliseconds = 10000;
         private const int DownloadTimeoutMilliseconds = 25000;
 
+        internal static string CoverUrl(Guid id) => $"{MajdataOrigin}/api3/api/maichart/{id:D}/image";
+
+        internal static string JacketFileName(string path)
+        {
+            using var image = File.OpenRead(path);
+            int a = image.ReadByte(), b = image.ReadByte();
+            if (a == 0xff && b == 0xd8 && image.ReadByte() == 0xff)
+                return "bg.jpg";
+            if (a == 0x89 && b == 'P' && image.ReadByte() == 'N' && image.ReadByte() == 'G')
+                return "bg.png";
+            return null;
+        }
+
         /// <summary>Downloads and publishes one online song. Call from a background thread.</summary>
         public static void Queue(string inboxDirectory, Guid songId, Action<int, long, long> progress = null)
         {
@@ -41,6 +54,17 @@ namespace AstroDX.Runtime.Content
                 string namedTrack = Path.Combine(staging, trackName);
                 File.Move(track, namedTrack);
                 MaidataReader.ReadSong(staging);
+                string cover = Path.Combine(staging, "cover.part");
+                string coverName = null;
+                try
+                {
+                    Download(new Uri(CoverUrl(songId) + "?fullImage=true"), cover, 4 * 1024 * 1024, null);
+                    coverName = JacketFileName(cover);
+                }
+                catch (Exception e) when (e is IOException or WebException or InvalidDataException)
+                {
+                    // A missing/offline jacket must never make a playable chart fail to import.
+                }
 
                 string pending = Path.Combine(staging, "package.part");
                 using (var file = File.Open(pending, FileMode.CreateNew, FileAccess.Write))
@@ -48,6 +72,8 @@ namespace AstroDX.Runtime.Content
                 {
                     archive.CreateEntryFromFile(chart, MaidataReader.MaidataFileName);
                     archive.CreateEntryFromFile(namedTrack, trackName, CompressionLevel.NoCompression);
+                    if (coverName != null)
+                        archive.CreateEntryFromFile(cover, coverName, CompressionLevel.NoCompression);
                     using var source = archive.CreateEntry("SOURCE.txt").Open();
                     byte[] text = Encoding.UTF8.GetBytes($"{MajdataOrigin}/song?id={id}\n");
                     source.Write(text, 0, text.Length);
@@ -124,7 +150,7 @@ namespace AstroDX.Runtime.Content
                     var buffer = new byte[64 * 1024];
                     int size = 0;
                     int lastStep = -1;
-                    progress(0, expected);
+                    progress?.Invoke(0, expected);
                     while (true)
                     {
                         deadline.Token.ThrowIfCancellationRequested();
@@ -139,7 +165,7 @@ namespace AstroDX.Runtime.Content
                         if (step != lastStep)
                         {
                             lastStep = step;
-                            progress(size, expected);
+                            progress?.Invoke(size, expected);
                         }
                     }
 

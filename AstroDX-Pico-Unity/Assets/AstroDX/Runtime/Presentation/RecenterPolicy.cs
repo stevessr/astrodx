@@ -12,6 +12,27 @@ namespace AstroDX.Runtime.Presentation
 	/// </summary>
 	public sealed class RecenterPolicy
 	{
+		const double HoldSeconds = 0.65;
+		double _holdStarted = -1;
+		bool _holdFired;
+
+		/// <summary>Emits one recenter per deliberate key hold; a release resets it.</summary>
+		public bool PollHold(bool pressed, double now)
+		{
+			if (!pressed)
+			{
+				_holdStarted = -1;
+				_holdFired = false;
+				return false;
+			}
+			if (_holdStarted < 0)
+				_holdStarted = now;
+			if (_holdFired || now - _holdStarted < HoldSeconds)
+				return false;
+			_holdFired = true;
+			return true;
+		}
+
 		bool _initialRecenterDone;
 
 		public bool InitialRecenterDone => _initialRecenterDone;

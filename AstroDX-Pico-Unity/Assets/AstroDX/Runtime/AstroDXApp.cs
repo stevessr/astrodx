@@ -204,7 +204,7 @@ namespace AstroDX.Runtime
 			HookMenuCallbacks();
 
 			_menuTouch = new MenuTouchRouter(_eventSystem, sceneCamera,
-				new[] { _menu.Canvas, _menu.ConsoleCanvas, _hud.Canvas }, uiParent);
+				new[] { _menu.Canvas, _menu.ConsoleCanvas, _menu.ArcadeDiscCanvas, _hud.PauseCanvas }, uiParent);
 			_menuTouch.SetPlayBoard(board);
 			_menuTouch.RayFeedback = (rayId, isClick) => XrHaptics.PulseUi(rayId, isClick, _settings.HapticsEnabled);
 			// The visible controller beam is redrawn with the newest pose right before rendering,
@@ -552,7 +552,8 @@ namespace AstroDX.Runtime
 				SettingsChanged();
 			};
 			_menu.BackgroundDimDelta = delta => { _settings.BackgroundDim = Mathf.Clamp(_settings.BackgroundDim + delta, 0f, 0.95f); SettingsChanged(); };
-			_menu.BoardRadiusDelta   = delta => { _settings.BoardRadius = Mathf.Clamp(_settings.BoardRadius + delta, 0.20f, 1.20f); SettingsChanged(); };
+			_menu.BoardRadiusDelta = delta => SetBoardRadius(_settings.BoardRadius + delta);
+			_menu.BoardRadiusChanged = SetBoardRadius;
 			_menu.BoardDistanceDelta = delta => { _settings.BoardDistance = Mathf.Clamp(_settings.BoardDistance + delta, 0.30f, 2.00f); SettingsChanged(); };
 			_menu.BoardVerticalDelta = delta => { _settings.BoardVerticalOffset = Mathf.Clamp(_settings.BoardVerticalOffset + delta, -1.00f, 0.50f); SettingsChanged(); };
 			_menu.CabinetLightDelta  = delta =>
@@ -565,7 +566,13 @@ namespace AstroDX.Runtime
 			_menu.HapticsToggle       = () => { _settings.HapticsEnabled = !_settings.HapticsEnabled; SettingsChanged(); };
 			_menu.MenuStyleCycle      = delta => { _settings.MenuStyle = (_settings.MenuStyle + delta + 2) % 2; SettingsChanged(); };
 			_menu.MenuPaletteCycle   = delta => { _settings.MenuPalette = (_settings.MenuPalette + delta + 2) % 2; SettingsChanged(); };
-			_menu.CoverArtOpacityDelta = delta => { _settings.CoverArtOpacity = Mathf.Clamp01(_settings.CoverArtOpacity + delta); SettingsChanged(); };
+			_menu.CoverArtOpacityChanged = value =>
+			{
+				_settings.CoverArtOpacity = Mathf.Clamp01(value);
+				_boardVisual?.SetCoverArtOpacity(_settings.CoverArtOpacity);
+				UpdateCoverPreview(force: true);
+			};
+			_menu.CoverArtOpacityCommitted = () => _settings.Save();
 			_menu.CenterDisplayToggle = () => { _settings.ShowCenterDisplay = !_settings.ShowCenterDisplay; SettingsChanged(); };
 			_menu.SnapTurnToggle      = () => { _settings.SnapTurnEnabled = !_settings.SnapTurnEnabled; SettingsChanged(); };
 			_menu.WideWindowCycle = delta =>
@@ -785,6 +792,7 @@ namespace AstroDX.Runtime
 				_recenterApplied = true;
 
 			PlaceAgainstBoardIfDirty();
+			UpdateCoverPreview();
 			_background?.Follow(sceneCamera.transform);
 
 			ulong heldMask = inputHub != null ? inputHub.Frame.Held : 0UL;
@@ -912,11 +920,26 @@ namespace AstroDX.Runtime
 			Debug.Log("[AstroDX] " + Text(where));
 		}
 
+		bool _systemRecenterPending;
+
+		/// <summary>Called by the platform adapter after the system Home-button recenter.</summary>
+		public void NotifySystemRecenter() => _systemRecenterPending = true;
+
 		void HandleGlobalKeys()
 		{
 			bool backOrPause = false;
 
 			var keyboard = Keyboard.current;
+			bool recenter = _systemRecenterPending;
+			_systemRecenterPending = false;
+			bool keyboardRecenter = _recenter.PollHold(
+				Application.isFocused && keyboard != null && keyboard.oKey.isPressed, Time.unscaledTimeAsDouble);
+			if (recenter || keyboardRecenter)
+			{
+				OnRecenterRequested();
+				Debug.Log(recenter ? "[AstroDX] Recentered from PICO Home" : "[AstroDX] Recentered from keyboard O");
+			}
+
 			if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
 				backOrPause = true;
 
@@ -975,6 +998,8 @@ namespace AstroDX.Runtime
 			_clock?.Stop();
 			ReleaseClip();
 			_hitSounds?.Dispose();
+			_boardVisual?.ReleaseRightCoverPreview();
+			if (_demoCoverTexture != null) Destroy(_demoCoverTexture);
 			_coverLoader?.Dispose();
 			_skin?.Dispose();
 		}
@@ -1270,6 +1295,44 @@ namespace AstroDX.Runtime
 		{
 			_recenter.ForceRecenter(_calibration, animate: false);
 			PlaceAgainstBoard();
+		}
+
+		void SetBoardRadius(float radius)
+		{
+			_settings.BoardRadius = Mathf.Clamp(radius, 0.20f, 1.20f);
+			SettingsChanged();
+		}
+
+		bool _coverPreviewVisible;
+		Texture2D _coverPreviewTexture;
+		Texture2D _demoCoverTexture;
+		void UpdateCoverPreview(bool force = false)
+		{
+			bool show = _menu != null && _menu.ShowsCoverPreview && _boardVisual != null;
+			if (!force && show == _coverPreviewVisible) return;
+			if (show && !_coverPreviewVisible)
+			{
+				_coverPreviewTexture = _coverLoader?.Load(_menu.SelectedSong?.CoverPath);
+				if (_coverPreviewTexture == null && _index?.Songs != null)
+					foreach (var song in _index.Songs)
+					{
+						_coverPreviewTexture = _coverLoader?.Load(song.CoverPath);
+						if (_coverPreviewTexture != null) break;
+					}
+				if (_coverPreviewTexture == null)
+				{
+					if (_demoCoverTexture == null)
+					{
+						_demoCoverTexture = new Texture2D(2, 2, TextureFormat.RGB24, false);
+						_demoCoverTexture.SetPixels(new[] { Color.magenta, Color.cyan, Color.blue, Color.yellow });
+						_demoCoverTexture.Apply(false, true);
+					}
+					_coverPreviewTexture = _demoCoverTexture;
+				}
+			}
+			if (!show) _coverPreviewTexture = null;
+			_coverPreviewVisible = show;
+			_boardVisual?.SetRightCoverPreview(_coverPreviewTexture, _settings.CoverArtOpacity);
 		}
 
 		void SettingsChanged()
@@ -1832,7 +1895,7 @@ namespace AstroDX.Runtime
 					if (downloadId.HasValue)
 					{
 						_downloadingOnlineSong = null;
-						Debug.LogWarning("[AstroDX] PICO online import failed: " + e.Message);
+						Debug.LogWarning("[AstroDX] PICO online import failed: " + e);
 						SetOnlineCatalogStatus(Text(UiText.OnlineImportError, e.Message));
 						return;
 					}
@@ -1846,7 +1909,8 @@ namespace AstroDX.Runtime
 		{
 			if (_index?.Skins == null || string.IsNullOrEmpty(_settings.SelectedSkin))
 			{
-				_boardVisual.SetSkinRing(null);
+				_skin.Apply(null);
+				ApplySkinToBoard();
 				return;
 			}
 
@@ -1860,7 +1924,8 @@ namespace AstroDX.Runtime
 				}
 			}
 
-			_boardVisual.SetSkinRing(null);
+			_skin.Apply(null);
+			ApplySkinToBoard();
 		}
 
 		void RefreshLibraryText()
@@ -1879,6 +1944,7 @@ namespace AstroDX.Runtime
 				: string.Empty;
 
 			_menu.SetSkins(_index, _settings.SelectedSkin, attribution, diagnostics);
+			_menu.SetSkinPreview(_skin);
 		}
 
 		string DescribeIndex(ContentIndex index)
@@ -1963,9 +2029,10 @@ namespace AstroDX.Runtime
 		/// </summary>
 		void NavigateArcadeMenu(ulong pressed)
 		{
+			if (_menu.NavigateCabinetDisc(pressed)) return;
 			string panelName = _menu.Current switch
 			{
-				UiPanel.Library => "LibraryPanel",
+				UiPanel.Library or UiPanel.ArcadeBrowse => "LibraryPanel",
 				UiPanel.Difficulty => "DifficultyPanel",
 				UiPanel.Skins => "SkinPanel",
 				UiPanel.Settings => "SettingsPanel",
@@ -2049,62 +2116,27 @@ namespace AstroDX.Runtime
 			{
 				_hud.Root.position = board.position + board.up * (radius * 1.55f + 0.35f) - board.forward * (radius * 0.65f);
 				_hud.Root.rotation = board.rotation;
+				_hud.PlacePauseOnBoard(board);
 			}
 
 			_menu?.SetSpatialMenu(_settings.MenuStyle == 0);
+			_menu?.SetCabinetMenuMode(_settings.MenuStyle == 1);
 			if (_settings.MenuStyle == 1)
-			{
-				// Arcade menu style: the canvas stands on the machine's own display, above the
-				// playfield and leaning back with it. Hand touches on that screen ARE the maimai-style
-				// control - the touch router follows the canvas plane wherever it is placed.
-				float screenWidth = radius * ArcadeMenuScreenWidthPerRadius;
-				_menu.Root.localScale = Vector3.one * (screenWidth / UiTheme.DesignWidth);
-				_menu.Root.position = board.TransformPoint(0f, 1.24f, -0.05f);
-				_menu.Root.rotation = board.rotation * Quaternion.Euler(12f, 0f, 0f);
-				EnsureArcadeMenuBezel(_menu.Root);
-				UiBuilder.SetActive(_arcadeMenuBezel.gameObject, true);
-			}
+				_menu?.PlaceCabinetMenu(board, radius, _cabinet);
 			else
-			{
-				if (_arcadeMenuBezel != null)
-					UiBuilder.SetActive(_arcadeMenuBezel.gameObject, false);
 				_menu?.PlaceOnPanel(board, radius * MenuWidthInPlayfieldRadii);
-			}
 
 			_lastBoardPos = board.position;
 			_lastBoardRot = board.rotation;
 			_lastBoardScale = board.localScale;
 			_lastBoardRadius = _settings.BoardRadius;
 			_boardLayoutDirty = false;
+			if (_coverPreviewVisible) UpdateCoverPreview(force: true);
 		}
 
 		/// <summary>Menu width as a multiple of the playfield radius (~0.77 m at the 1:1 cabinet, fitting cleanly inside P1).</summary>
 		const float MenuWidthInPlayfieldRadii = 2.4f;
 
-		/// <summary>Screen-mode menu width against the playfield radius, and its board-local stance.</summary>
-		const float ArcadeMenuScreenWidthPerRadius = 1.75f;
-		RectTransform _arcadeMenuBezel;
-
-		void EnsureArcadeMenuBezel(RectTransform menuRoot)
-		{
-			if (_arcadeMenuBezel != null)
-			{
-				if (_arcadeMenuBezel.parent != menuRoot)
-					_arcadeMenuBezel.SetParent(menuRoot, false);
-				return;
-			}
-
-			// A dark glass bezel behind the canvas, so the panel reads as the cabinet's monitor
-			// instead of a floating sheet. Canvas +Z faces away from the viewer, so behind is +Z.
-			var bezel = UiBuilder.CreateRect(menuRoot, "ArcadeMenuBezel");
-			bezel.SetAsFirstSibling();
-			bezel.sizeDelta = new Vector2(UiTheme.DesignWidth + 70f, UiTheme.DesignHeight + 70f);
-			bezel.localPosition = new Vector3(0f, 0f, 0.01f);
-			var image = bezel.gameObject.AddComponent<UnityEngine.UI.Image>();
-			image.color = new Color(0.03f, 0.05f, 0.09f, 0.97f);
-			image.raycastTarget = false;
-			_arcadeMenuBezel = bezel;
-		}
 
 		// ------------------------------------------------------------------ threading
 

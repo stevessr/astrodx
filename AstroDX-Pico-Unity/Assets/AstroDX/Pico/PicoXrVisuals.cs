@@ -64,8 +64,22 @@ namespace AstroDX.Pico
         private int _lastInputDevice = -1;
         private XrControllerTouchSource _controllerSource;
 
+#if !PICO_OPENXR_SDK
+        private AstroDXApp _app;
+
+        private void OnSystemRecenter()
+        {
+            if (_app != null)
+                _app.NotifySystemRecenter();
+        }
+#endif
+
         private void OnEnable()
         {
+#if !PICO_OPENXR_SDK
+            _app = GetComponent<AstroDXApp>();
+            PXR_Plugin.System.RecenterSuccess += OnSystemRecenter;
+#endif
             if (!_beforeRenderHooked)
             {
                 Application.onBeforeRender += OnBeforeRender;
@@ -75,6 +89,9 @@ namespace AstroDX.Pico
 
         private void OnDisable()
         {
+#if !PICO_OPENXR_SDK
+            PXR_Plugin.System.RecenterSuccess -= OnSystemRecenter;
+#endif
             if (_beforeRenderHooked)
             {
                 Application.onBeforeRender -= OnBeforeRender;

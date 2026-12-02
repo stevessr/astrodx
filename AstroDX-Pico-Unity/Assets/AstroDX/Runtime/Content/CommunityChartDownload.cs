@@ -76,10 +76,26 @@ namespace AstroDX.Runtime.Content
                         FetchToFile(new Uri(entry.DownloadUrl.Substring(split + 1)), track, FileLimit,
                             (received, total) => progress?.Invoke(1, received, total));
                         string archive = Path.Combine(staging, "package.adx");
+                        string cover = Path.Combine(staging, "cover.part");
+                        string coverName = null;
+                        if (!string.IsNullOrEmpty(entry.CoverUrl))
+                        {
+                            try
+                            {
+                                FetchToFile(new Uri(entry.CoverUrl), cover, 4 * 1024 * 1024, null);
+                                coverName = MajdataOnlineDownload.JacketFileName(cover);
+                            }
+                            catch (Exception error) when (error is IOException or WebException or InvalidDataException)
+                            {
+                                // Cover failures do not block chart imports.
+                            }
+                        }
                         using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
                         {
                             zip.CreateEntryFromFile(maidata, "maidata.txt");
                             zip.CreateEntryFromFile(track, "track.mp3");
+                            if (coverName != null)
+                                zip.CreateEntryFromFile(cover, coverName);
                             using var marker = zip.CreateEntry("SOURCE.txt").Open();
                             byte[] text = Encoding.UTF8.GetBytes(
                                 ContentStorage.CommunitySourcePrefix + entry.Key + "\n" + entry.BrowserUrl + "\n");
@@ -173,16 +189,21 @@ namespace AstroDX.Runtime.Content
 
         static void FetchToFile(Uri uri, string destination, long limit, Action<long, long> progress)
         {
+            bool directMai2 = CommunityChartCatalog.IsMai2Origin(uri);
             using var deadline = new CancellationTokenSource(FileTimeoutMilliseconds);
             try
             {
                 for (int redirects = 0; redirects <= MaxRedirects; redirects++)
                 {
-                    if (uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
-                        Array.IndexOf(ApprovedHosts, uri.Host) < 0)
+                    bool mai2 = CommunityChartCatalog.IsMai2Origin(uri);
+                    if (directMai2 && !mai2)
+                        throw new InvalidDataException("Mai2 archive redirect left the approved origin.");
+                    if (!mai2 && (uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
+                        Array.IndexOf(ApprovedHosts, uri.Host) < 0))
                         throw new InvalidDataException("Chart download URL must use HTTPS on an approved host: " + uri.Host);
 
                     var request = (HttpWebRequest)WebRequest.Create(uri);
+                    if (directMai2) request.Proxy = null;
                     request.AllowAutoRedirect = false;
                     request.AutomaticDecompression = DecompressionMethods.None;
                     request.Timeout = SocketTimeoutMilliseconds;

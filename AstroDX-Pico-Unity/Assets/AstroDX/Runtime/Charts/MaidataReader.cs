@@ -100,6 +100,7 @@ namespace AstroDX.Runtime
                 Artist = Unescape(Value(values, "artist")),
                 AudioPath = audio,
                 CoverPath = FindCover(root) ?? string.Empty,
+                SourceName = ReadSourceName(root),
                 Difficulties = difficulties.ToArray()
             };
         }
@@ -326,6 +327,33 @@ namespace AstroDX.Runtime
         private static bool IsTrackFile(string path)
         {
             return string.Equals(Path.GetFileNameWithoutExtension(path), "track", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string ReadSourceName(string root)
+        {
+            try
+            {
+                var marker = new FileInfo(Path.Combine(root, "SOURCE.txt"));
+                if (!marker.Exists || marker.Length > 4096) return "";
+                using var reader = marker.OpenText();
+                for (string line = reader.ReadLine(); line != null; line = reader.ReadLine())
+                {
+                    if (line.StartsWith("astrodx:inote:", StringComparison.Ordinal)) return "INOTE";
+                    if (line.StartsWith("astrodx:awmc:", StringComparison.Ordinal)) return "AWMC";
+                    if (line.StartsWith("astrodx:talobot:", StringComparison.Ordinal)) return "TaloBot";
+                    if (line.StartsWith("astrodx:mai2:", StringComparison.Ordinal)) return "Mai2 / OneCat";
+                    if (Uri.TryCreate(line, UriKind.Absolute, out var url))
+                    {
+                        if (url.Host is "majdata.net" or "www.majdata.net") return "Majdata.Net";
+                        if (url.Host is "adxdls.saop.cc" or "astrodx-charts.saop.cc") return "INOTE";
+                        if (url.Host is "download.wmc.pub" or "when.axql.love") return "AWMC";
+                        if (url.Host == "adx.talobot.top") return "TaloBot";
+                        if (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp) return url.Host;
+                    }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            return "";
         }
 
         private static string FindCover(string root)

@@ -44,12 +44,13 @@ namespace AstroDX.Tests
 		public void PageFlipCarriesLabelAndSteppersWithTheirSurface()
 		{
 			const float topY = 229f;
+			Panel("Category4").GetComponent<Button>().onClick.Invoke();
 			Assert.That(Y(Panel("LanguageSurface")), Is.EqualTo(topY).Within(0.01f));
 			Assert.That(Y(Panel("LanguageLabel")), Is.EqualTo(topY).Within(0.01f),
 				"label starts glued to its surface");
 
 			// The render-scale row lives on page two; its label must ride the same move.
-			Panel("SettingsPageNext-371").GetComponent<Button>().onClick.Invoke();
+			Panel("Category2").GetComponent<Button>().onClick.Invoke();
 
 			Assert.That(Panel("LanguageSurface").gameObject.activeSelf, Is.False);
 			Assert.That(Panel("LanguageLabel").gameObject.activeSelf, Is.False,
@@ -59,15 +60,15 @@ namespace AstroDX.Tests
 			Assert.That(Panel("LanguagePlus").gameObject.activeSelf, Is.False);
 
 			Assert.That(Panel("Render scaleSurface").gameObject.activeSelf, Is.True);
-			Assert.That(Y(Panel("Render scaleSurface")), Is.EqualTo(topY).Within(0.01f));
-			Assert.That(Y(Panel("Render scaleLabel")), Is.EqualTo(topY).Within(0.01f),
+			Assert.That(Y(Panel("Render scaleSurface")), Is.EqualTo(topY - 58f).Within(0.01f));
+			Assert.That(Y(Panel("Render scaleLabel")), Is.EqualTo(topY - 58f).Within(0.01f),
 				"the row's label re-flows with the surface, no orphan left below the panel");
 			Assert.That(Y(Panel("Render scaleMinus")), Is.EqualTo(Y(Panel("Render scaleSurface"))).Within(0.01f));
 			Assert.That(Panel("Render scaleValue").gameObject.activeSelf, Is.True);
 			Assert.That(Panel("Render scalePlus").gameObject.activeSelf, Is.True);
 
 			// Back to page one: the first row returns intact at the top.
-			Panel("SettingsPagePrev-371").GetComponent<Button>().onClick.Invoke();
+			Panel("Category4").GetComponent<Button>().onClick.Invoke();
 			Assert.That(Panel("LanguageSurface").gameObject.activeSelf, Is.True);
 			Assert.That(Y(Panel("LanguageLabel")), Is.EqualTo(topY).Within(0.01f));
 			Assert.That(Panel("Render scaleSurface").gameObject.activeSelf, Is.False);
@@ -93,8 +94,9 @@ namespace AstroDX.Tests
 		{
 			var settings = (RectTransform)menu.Root.Find("SettingsPanel");
 			string[] suffixes = { "Surface", "Label", "Minus", "Value", "Plus" };
-			for (int page = 0; page < 3; page++)
+			for (int page = 0; page < 5; page++)
 			{
+				Panel("Category" + page).GetComponent<Button>().onClick.Invoke();
 				foreach (var surface in settings.Cast<RectTransform>().ToArray())
 				{
 					const string suffix = "Surface";
@@ -104,14 +106,15 @@ namespace AstroDX.Tests
 					var card = (RectTransform)Panel(surface.anchoredPosition.x < 0 ? "PlaySettingsCard" : "CabinetSettingsCard");
 					Rect cardBounds = BoundsInParent(card);
 					AssertInside(BoundsInParent(surface), cardBounds, surface.name);
-					for (int i = 1; i < suffixes.Length; i++)
+					var parts = rowId == "Cover opacity" ? new[] { "Surface", "Label", "Slider", "Value" } : suffixes;
+					for (int i = 1; i < parts.Length; i++)
 					{
-						string part = rowId + suffixes[i];
+						string part = rowId + parts[i];
 						Rect bounds = BoundsInParent((RectTransform)Panel(part));
 						AssertInside(bounds, cardBounds, part);
 						for (int j = 1; j < i; j++)
-							Assert.That(bounds.Overlaps(BoundsInParent((RectTransform)Panel(rowId + suffixes[j]))), Is.False,
-								part + " overlaps " + rowId + suffixes[j]);
+							Assert.That(bounds.Overlaps(BoundsInParent((RectTransform)Panel(rowId + parts[j]))), Is.False,
+								part + " overlaps " + rowId + parts[j]);
 					}
 
 					var dropdown = (RectTransform)Panel(rowId + "Dropdown");
@@ -124,14 +127,13 @@ namespace AstroDX.Tests
 					value.onClick.Invoke();
 					// Opening the dropdown moves it to the end of the child list. It is not a row.
 				}
-				Panel("SettingsPageNext-371").GetComponent<Button>().onClick.Invoke();
 			}
 		}
 
 		[Test]
 		public void FooterActionsStayInsideBackdropAndNeverOverlap()
 		{
-			string[] names = { "CoinCost", "CoinValue", "Status", "Back", "Background", "Recenter", "DeveloperPage" };
+			string[] names = { "Coins", "Status", "Back", "Background", "Recenter", "DeveloperPage" };
 			Rect backdrop = BoundsInParent((RectTransform)Panel("ArcadeBackdrop"));
 			for (int i = 0; i < names.Length; i++)
 			{
@@ -141,6 +143,36 @@ namespace AstroDX.Tests
 					Assert.That(bounds.Overlaps(BoundsInParent((RectTransform)Panel(names[j]))), Is.False,
 						names[i] + " overlaps " + names[j]);
 			}
+		}
+
+		[Test]
+		public void CoinPopupOpensUpwardAndCategoriesCloseIt()
+		{
+			var trigger = (RectTransform)Panel("Coins");
+			var popup = (RectTransform)Panel("CoinMenu");
+			Assert.That(popup.gameObject.activeSelf, Is.False);
+			trigger.GetComponent<Button>().onClick.Invoke();
+			Assert.That(BoundsInParent(popup).yMin, Is.GreaterThan(BoundsInParent(trigger).yMax));
+			Assert.That(popup.Find("CoinCost").gameObject.activeInHierarchy, Is.True);
+			Panel("Category3").GetComponent<Button>().onClick.Invoke();
+			Assert.That(popup.gameObject.activeSelf, Is.False);
+		}
+
+		[Test]
+		public void CabinetDiagramTracksDistanceHeightAndRadius()
+		{
+			Panel("Category3").GetComponent<Button>().onClick.Invoke();
+			var marker = (RectTransform)Panel("CabinetPositionDiagram/Cabinet");
+			var before = marker.anchoredPosition;
+			var size = marker.sizeDelta;
+			menu.SetSettingsValues(new AstroDXSettings { BoardDistance = 1.6f, BoardVerticalOffset = 0.2f, BoardRadius = 0.8f }, "");
+			Assert.That(marker.anchoredPosition.x, Is.GreaterThan(before.x));
+			Assert.That(marker.anchoredPosition.y, Is.GreaterThan(before.y));
+			Assert.That(marker.sizeDelta.x, Is.GreaterThan(size.x));
+			Panel("Category1").GetComponent<Button>().onClick.Invoke();
+			Assert.That(marker.gameObject.activeInHierarchy, Is.False);
+			Assert.That(Panel("Music volumeSurface").gameObject.activeInHierarchy, Is.True);
+			Assert.That(Panel("Board distanceSurface").gameObject.activeInHierarchy, Is.False);
 		}
 
 		[Test]

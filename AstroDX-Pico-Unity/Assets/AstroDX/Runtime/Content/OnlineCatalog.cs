@@ -41,6 +41,15 @@ namespace AstroDX.Runtime.Content
 			public readonly string Title;
 			public readonly string Artist;
 			public readonly string BrowserUrl;
+			public string CoverUrl { get; private set; }
+
+			internal Entry WithCover(string url)
+			{
+				if (Uri.TryCreate(url, UriKind.Absolute, out var image) &&
+				    image.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(image.UserInfo))
+					CoverUrl = image.AbsoluteUri;
+				return this;
+			}
 
 			/// <summary>Stable identity across rescans, e.g. "inote:12061" or "talobot:True Love Song".</summary>
 			public readonly string Key;
@@ -53,6 +62,7 @@ namespace AstroDX.Runtime.Content
 			public Entry(string id, string title, string artist, params Difficulty[] difficulties)
 			{
 				Id = Guid.Parse(id);
+				CoverUrl = MajdataOnlineDownload.CoverUrl(Id);
 				Title = title;
 				Artist = artist;
 				Difficulties = Array.AsReadOnly(difficulties);

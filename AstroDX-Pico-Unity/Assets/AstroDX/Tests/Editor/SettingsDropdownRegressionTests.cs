@@ -61,13 +61,12 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
-		public void CoverOpacityStepperRowExists()
+		public void CoverOpacitySliderRowExists()
 		{
 			Assert.That(Panel("Cover opacitySurface"), Is.Not.Null);
 			Assert.That(Panel("Cover opacityLabel"), Is.Not.Null);
-			Assert.That(Panel("Cover opacityMinus"), Is.Not.Null);
+			Assert.That(Panel("Cover opacitySlider").GetComponent<PausePlacementSlider>(), Is.Not.Null);
 			Assert.That(Panel("Cover opacityValue"), Is.Not.Null);
-			Assert.That(Panel("Cover opacityPlus"), Is.Not.Null);
 		}
 
 		[Test]
@@ -162,19 +161,34 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
-		public void CoverOpacityStepperChangesValue()
+		public void CoverOpacitySliderSynchronizesAndCommitsOnRelease()
 		{
-			int invokeCount = 0;
-			float lastDelta = 0f;
-			menu.CoverArtOpacityDelta = delta => { invokeCount++; lastDelta = delta; };
+			Panel("Category4").GetComponent<Button>().onClick.Invoke();
+			var slider = Panel("Cover opacitySlider").GetComponent<PausePlacementSlider>();
+			settings.CoverArtOpacity = 0.62f;
+			menu.SetSettingsValues(settings, "");
+			Assert.That(slider.Value, Is.EqualTo(0.62f).Within(0.001f));
+			int commits = 0;
+			menu.CoverArtOpacityCommitted = () => commits++;
+			slider.OnPointerUp(null);
+			Assert.That(commits, Is.EqualTo(1));
+		}
 
-			Panel("Cover opacityPlus").GetComponent<Button>().onClick.Invoke();
-			Assert.That(invokeCount, Is.EqualTo(1));
-			Assert.That(lastDelta, Is.EqualTo(0.1f).Within(0.001f));
-
-			Panel("Cover opacityMinus").GetComponent<Button>().onClick.Invoke();
-			Assert.That(invokeCount, Is.EqualTo(2));
-			Assert.That(lastDelta, Is.EqualTo(-0.1f).Within(0.001f));
+		[Test]
+		public void CabinetRadiusDropdownSupportsPresetAndManualValue()
+		{
+			float radius = 0f;
+			menu.BoardRadiusChanged = value => radius = value;
+			Panel("Category3").GetComponent<Button>().onClick.Invoke();
+			Panel("Board radiusValue").GetComponent<Button>().onClick.Invoke();
+			Panel("Board radiusDropdown/Board radiusOption2").GetComponent<Button>().onClick.Invoke();
+			Assert.That(radius, Is.EqualTo(0.45f));
+			Panel("Board radiusValue").GetComponent<Button>().onClick.Invoke();
+			Panel("Board radiusDropdown/Board radiusOption4").GetComponent<Button>().onClick.Invoke();
+			Panel("BoardRadiusInput/Value").GetComponent<InputField>().text = "0.73";
+			Panel("BoardRadiusInput/Apply").GetComponent<Button>().onClick.Invoke();
+			Assert.That(radius, Is.EqualTo(0.73f));
+			Assert.That(Panel("BoardRadiusInput").gameObject.activeSelf, Is.False);
 		}
 
 		[Test]
@@ -201,7 +215,7 @@ namespace AstroDX.Tests
 			Assert.That(dropdown.gameObject.activeSelf, Is.True);
 
 			// Flip to page 2
-			Panel("SettingsPageNext-371").GetComponent<Button>().onClick.Invoke();
+			Panel("Category2").GetComponent<Button>().onClick.Invoke();
 
 			// Dropdown should be closed
 			Assert.That(dropdown.gameObject.activeSelf, Is.False, "page flip closes dropdown");
@@ -210,7 +224,7 @@ namespace AstroDX.Tests
 		[Test]
 		public void NoControlExceedsPanelBoundsOnAnyPage()
 		{
-			string[] pagers = { "SettingsPageNext-371", "SettingsPageNext-371", "SettingsPagePrev-371" };
+			string[] pagers = { "Category0", "Category1", "Category2", "Category3", "Category4" };
 			foreach (string pager in pagers)
 			{
 				Transform pagerTransform = Panel(pager);

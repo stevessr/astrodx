@@ -3,6 +3,7 @@ using UnityEngine;
 
 namespace AstroDX.Runtime.Presentation
 {
+	public enum HitEffectStyle { Standard, Star, Prism, Pulse }
 	/// <summary>
 	///     Judgement burst feedback (break gold burst, EX tint, mine red, plain hit pop) rendered as
 	///     pooled sprites. Per-frame work touches only slots currently animating; no allocations.
@@ -13,6 +14,7 @@ namespace AstroDX.Runtime.Presentation
 		{
 			public SpriteRenderer Glow;
 			public SpriteRenderer Ring;
+			public HitEffectStyle Effect;
 			public float T;
 			public float Duration;
 			public Vector2 Position;
@@ -34,7 +36,9 @@ namespace AstroDX.Runtime.Presentation
 			_entries = new Entry[PoolSize];
 		}
 
-		public void Push(in Judgement judgement, in Vector2 position)
+		public void Push(in Judgement judgement, in Vector2 position, bool dxEffects) => Push(in judgement, in position, dxEffects ? HitEffectStyle.Star : HitEffectStyle.Standard);
+
+		public void Push(in Judgement judgement, in Vector2 position, HitEffectStyle effect = HitEffectStyle.Standard)
 		{
 			if (judgement.Grade == JudgeGrade.Miss && (judgement.Flags & NoteFlags.Mine) == 0)
 				return;
@@ -47,6 +51,9 @@ namespace AstroDX.Runtime.Presentation
 				: GradePalette.Get(judgement.Flags, judgement.Grade);
 
 			SpawnEntry(position, color, scale, Duration);
+			if (effect != HitEffectStyle.Standard && judgement.Grade != JudgeGrade.Miss)
+				SpawnEntry(position, Color.Lerp(color, Color.white, 0.3f), scale * 0.85f,
+					effect == HitEffectStyle.Pulse ? 0.36f : 0.29f, effect);
 
 			if ((isBreak || isFireworks) && judgement.Grade != JudgeGrade.Miss)
 			{
@@ -57,7 +64,7 @@ namespace AstroDX.Runtime.Presentation
 			}
 		}
 
-		void SpawnEntry(in Vector2 position, in Color color, float scale, float duration)
+		void SpawnEntry(in Vector2 position, in Color color, float scale, float duration, HitEffectStyle effect = HitEffectStyle.Standard)
 		{
 			var index = _next++ % PoolSize;
 			ref var entry = ref _entries[index];
@@ -67,15 +74,23 @@ namespace AstroDX.Runtime.Presentation
 			entry.Position = position;
 			entry.Color    = color;
 			entry.Scale    = scale;
+			entry.Effect = effect;
 
 			var glow = entry.Glow ?? (entry.Glow = _pool.Get());
 			var ring = entry.Ring ?? (entry.Ring = _pool.Get());
 			entry.Active = true;
 
 			glow.enabled = true;
-			glow.sprite  = ProceduralArt.Get(ProceduralArt.Shape.Glow);
+			glow.sprite  = ProceduralArt.Get(effect switch
+			{
+				HitEffectStyle.Star => ProceduralArt.Shape.Star,
+				HitEffectStyle.Prism => ProceduralArt.Shape.Square,
+				HitEffectStyle.Pulse => ProceduralArt.Shape.RingThin,
+				_ => ProceduralArt.Shape.Glow
+			});
 			glow.color   = entry.Color;
-			glow.sortingOrder = 7;
+			glow.sortingOrder = effect != HitEffectStyle.Standard ? 9 : 7;
+			glow.transform.localRotation = Quaternion.identity;
 
 			ring.enabled = true;
 			ring.sprite  = ProceduralArt.Get(ProceduralArt.Shape.RingThin);
@@ -110,6 +125,9 @@ namespace AstroDX.Runtime.Presentation
 
 				var glowScale = entry.Scale * (1f + progress * 1.7f);
 				entry.Glow.transform.localScale = new Vector3(glowScale, glowScale, 1f);
+				if (entry.Effect == HitEffectStyle.Star || entry.Effect == HitEffectStyle.Prism)
+					entry.Glow.transform.localRotation = Quaternion.Euler(0f, 0f,
+						entry.Effect == HitEffectStyle.Prism ? 45f + progress * 90f : progress * 65f);
 				var color = entry.Color;
 				color.a = (1f - progress) * 0.9f;
 				entry.Glow.color = color;

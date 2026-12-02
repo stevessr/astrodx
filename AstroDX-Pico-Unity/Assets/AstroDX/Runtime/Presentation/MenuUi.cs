@@ -21,7 +21,8 @@ namespace AstroDX.Runtime.Presentation
 		OnlineCatalog,
 		Themes,
 		/// <summary>Hidden developer page behind the last settings page (wide-window debugging).</summary>
-		DeveloperSettings
+		DeveloperSettings,
+		ArcadeBrowse
 	}
 
 	/// <summary>
@@ -58,6 +59,21 @@ namespace AstroDX.Runtime.Presentation
 		static readonly Vector2 PauseCardSize = new(360f, 480f);
 
 		public readonly Canvas Canvas;
+		public readonly Canvas ArcadeDiscCanvas;
+		public readonly Canvas ArcadeUpperCanvas;
+		const float ArcadeDiscDesign = 900f;
+		bool _arcadeMode;
+		readonly Button[] _arcadeSongs = new Button[LibraryRows];
+		readonly RawImage[] _arcadeCovers = new RawImage[LibraryRows];
+		Button _arcadeStart, _arcadePrev, _arcadeNext;
+		Text _arcadeCoin, _arcadeDifficulty, _arcadeUpperTitle, _arcadeUpperSubtitle, _arcadeStepTitle;
+		RectTransform _arcadeCategoryRail, _arcadeSongRail, _arcadeChartRail, _arcadeOptionRail;
+		readonly Button[] _arcadeCharts = new Button[3];
+		enum CabinetStep { Category, Song, Difficulty, Options }
+		CabinetStep _cabinetStep;
+		static readonly Color CnSky = new(0.05f, 0.65f, 0.94f);
+		static readonly Color CnOrange = new(1f, 0.48f, 0.06f);
+		static readonly Color CnBlue = new(0.03f, 0.42f, 0.78f);
 		public readonly Canvas ConsoleCanvas;
 		public readonly RectTransform Root;
 
@@ -119,6 +135,7 @@ namespace AstroDX.Runtime.Presentation
 
 		// Inline maimai track/difficulty card inside LibraryPanel.
 		readonly RawImage _cardCover;
+		readonly RawImage[] _songCovers = new RawImage[LibraryRows];
 		readonly Text _cardTitle;
 		readonly Text _cardArtist;
 		readonly Text _cardDesigner;
@@ -140,9 +157,8 @@ namespace AstroDX.Runtime.Presentation
 		bool _resultsCountUpQueued;
 		// Each row is the five controls that visually belong together; the pager moves and
 		// shows/hides the whole group, so no orphan label or stepper is ever left behind.
-		readonly System.Collections.Generic.List<RectTransform[]> _settingRowsLeft = new System.Collections.Generic.List<RectTransform[]>();
-				readonly System.Collections.Generic.List<RectTransform[]> _settingRowsRight = new System.Collections.Generic.List<RectTransform[]>();
-		readonly System.Collections.Generic.List<Text> _settingsPageLabels = new System.Collections.Generic.List<Text>();
+		readonly System.Collections.Generic.List<(int Page, RectTransform[] Parts)> _settingRowsLeft = new();
+		readonly System.Collections.Generic.List<(int Page, RectTransform[] Parts)> _settingRowsRight = new();
 		int _settingsPage;
 
 		readonly Text _difficultyTitle;
@@ -177,7 +193,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly Text _loadingLabel;
 		RectTransform _quickNav;
 		RectTransform _quickLibrary, _quickSettings;
-		Button _quickPrevSong, _quickNextSong, _quickStart, _quickPrevSettings, _quickNextSettings;
+		Button _quickPrevSong, _quickNextSong, _quickStart;
 		Text _quickCoinLabel;
 		bool _spatialMenu;
 
@@ -245,7 +261,13 @@ namespace AstroDX.Runtime.Presentation
 		public Action<float> ButtonSoundVolumeDelta;
 		public Action MirrorRightToggle;
 		public Action<int> MenuStyleCycle;
-		public Action<float> CoverArtOpacityDelta;
+		public Action<float> CoverArtOpacityChanged;
+		public Action CoverArtOpacityCommitted;
+		public Action<float> BoardRadiusChanged;
+		PausePlacementSlider _coverOpacityTrack;
+		InputField _radiusInput;
+		public bool ShowsCoverPreview => Current == UiPanel.Settings && _settingsPage == 4 &&
+			!_pauseEditor.gameObject.activeSelf;
 		public Action<int> MenuPaletteCycle;
 
 		ContentIndex _libraryIndex;
@@ -346,16 +368,313 @@ namespace AstroDX.Runtime.Presentation
 			RefreshCoinLabels();
 
 			_quickSettings = QuickRow("SettingsActions", -52f);
-			_quickPrevSettings = QuickCell(_quickSettings, "Previous", UiText.Previous, -495f, () => ChangeSettingsPage(-1));
-			_quickNextSettings = QuickCell(_quickSettings, "Next", UiText.Next, -165f, () => ChangeSettingsPage(1));
-			QuickCell(_quickSettings, "Background", UiText.Background, 165f, () => ThemesRequested?.Invoke());
-			QuickCell(_quickSettings, "Recenter", UiText.Recenter, 495f, () => RecenterRequested?.Invoke());
+			BuildCategoryButtons(_quickSettings, _quickCategoryButtons, 0f, 258f, 240f, 88f);
+
 			_quickNav.gameObject.SetActive(false);
+			ArcadeDiscCanvas = BuildArcadeDisc(parent, camera);
+			ArcadeUpperCanvas = BuildArcadeUpper(parent, camera);
+			_labels.ApplyFont(ArcadeDiscCanvas.transform);
+			_labels.ApplyFont(ArcadeUpperCanvas.transform);
+
 			_labels.ApplyFont(Root);
 			RefreshLibraryRows();
 			RefreshSelectedCard();
 			ShowPanel(UiPanel.None);
 		}
+
+		Canvas CreateArcadeCanvas(Transform parent, Camera camera, string name, Vector2 size, int order, bool interactive)
+		{
+			var rect = UiBuilder.CreateRect(parent, name);
+			rect.sizeDelta = size;
+			var canvas = rect.gameObject.AddComponent<Canvas>();
+			canvas.renderMode = RenderMode.WorldSpace;
+			canvas.worldCamera = camera;
+			canvas.sortingOrder = order;
+			if (interactive) rect.gameObject.AddComponent<GraphicRaycaster>();
+			return canvas;
+		}
+
+		Canvas BuildArcadeDisc(Transform parent, Camera camera)
+		{
+			var canvas = CreateArcadeCanvas(parent, camera, "ArcadeDiscMenu", Vector2.one * ArcadeDiscDesign, 99, true);
+			var root = canvas.transform;
+			Arcade.Circle(root, "Rim", new Color(0.83f, 0.95f, 0.99f), 900f, Vector2.zero);
+			Arcade.Circle(root, "RoundScreen", CnSky, 871f, Vector2.zero);
+			Arcade.Circle(root, "InnerTrack", CnOrange, 635f, Vector2.zero);
+			Arcade.Circle(root, "InnerFill", CnSky, 573f, Vector2.zero);
+			Arcade.Circle(root, "Header", CnOrange, 167f, new Vector2(0f, 301f));
+			_arcadeStepTitle = Arcade.Display(root, "StepTitle", "", 34, TextAnchor.MiddleCenter,
+				new Vector2(362f, 56f), new Vector2(0f, 303f), Color.white, 24);
+			Arcade.Panel(root, "CarouselTrack", new Color(0.86f, 0.96f, 1f), new Vector2(706f, 236f), Vector2.zero);
+
+			_arcadeCategoryRail = UiBuilder.CreateRect(root, "Categories");
+			_arcadeSongRail = UiBuilder.CreateRect(root, "Songs");
+			_arcadeChartRail = UiBuilder.CreateRect(root, "Charts");
+			_arcadeOptionRail = UiBuilder.CreateRect(root, "Options");
+
+			UiText[] categories = { UiText.FilterAll, UiText.SortTitle, UiText.LevelFilter };
+			for (int i = 0; i < categories.Length; i++)
+			{
+				int slot = i;
+				var folder = Button(_arcadeCategoryRail, "Folder" + i, categories[i], new Vector2(184f, 153f),
+					new Vector2((i - 1) * 205f, 0f), () => ChooseCabinetCategory(slot), 30);
+				Arcade.Paint(folder, CnBlue, Color.white);
+			}
+			for (int i = 0; i < _arcadeSongs.Length; i++)
+			{
+				int slot = i;
+				_arcadeSongs[i] = Arcade.Button(_arcadeSongRail, "ArcadeSong" + i, "", new Vector2(116f, 196f),
+					Vector2.zero, () => ChooseCabinetSong(slot), 19);
+				var label = _arcadeSongs[i].transform.Find("Label").GetComponent<Text>();
+				label.rectTransform.anchoredPosition = new Vector2(0f, -64f);
+				label.rectTransform.sizeDelta = new Vector2(115f, 52f);
+				_arcadeCovers[i] = CreateRowCover(_arcadeSongs[i].transform, 0f);
+				_arcadeCovers[i].rectTransform.anchoredPosition = new Vector2(0f, 22f);
+			}
+			for (int i = 0; i < _arcadeCharts.Length; i++)
+			{
+				int offset = i - 1;
+				_arcadeCharts[i] = Arcade.Button(_arcadeChartRail, "Chart" + i, "", new Vector2(184f, 166f),
+					new Vector2(offset * 199f, 0f), () =>
+					{
+						if (offset != 0) MoveCabinetDifficulty(offset);
+						SetCabinetStep(CabinetStep.Options);
+					}, 33);
+			}
+			Button(_arcadeOptionRail, "ArcadeSettings", UiText.Settings, new Vector2(190f, 110f),
+				new Vector2(-212f, 0f), () => SettingsRequested?.Invoke(), 29);
+			var coin = Arcade.Button(_arcadeOptionRail, "InsertCoin", "", new Vector2(190f, 110f),
+				Vector2.zero, InsertCoin, 26);
+			_arcadeCoin = coin.transform.Find("Label").GetComponent<Text>();
+			_arcadeStart = Button(_arcadeOptionRail, "Start", UiText.Start, new Vector2(190f, 110f),
+				new Vector2(212f, 0f), OnStartClicked, 35);
+			Arcade.Paint(_arcadeStart, new Color(0.27f, 0.73f, 0.17f), Color.white);
+
+			_arcadePrev = Arcade.Button(root, "Previous", "◀", new Vector2(75f, 62f), new Vector2(-300f, -135f),
+				() => MoveCabinetSelection(-1), 31);
+			_arcadeNext = Arcade.Button(root, "Next", "▶", new Vector2(75f, 62f), new Vector2(300f, -135f),
+				() => MoveCabinetSelection(1), 31);
+			Arcade.Paint(_arcadePrev, Color.white, CnBlue);
+			Arcade.Paint(_arcadeNext, Color.white, CnBlue);
+			_arcadeDifficulty = Arcade.Display(root, "Selection", "", 29, TextAnchor.MiddleCenter,
+				new Vector2(430f, 49f), new Vector2(0f, -182f), Color.white, 22);
+			Arcade.Paint(Button(root, "Back", UiText.Back, new Vector2(164f, 56f), new Vector2(-110f, -310f),
+				BackCabinetStep, 30), CnBlue, Color.white);
+			Arcade.Paint(Button(root, "Confirm", UiText.Confirm, new Vector2(164f, 56f), new Vector2(110f, -310f),
+				ConfirmCabinetStep, 30), CnOrange, Color.white);
+			Button(root, "Browse", UiText.OnlineImport, new Vector2(168f, 45f), new Vector2(0f, 214f),
+				() => OnlineImportRequested?.Invoke(), 23);
+			Button(root, "ArcadeSkins", UiText.Skins, new Vector2(136f, 44f), new Vector2(-165f, 214f),
+				() => SkinsRequested?.Invoke(), 23);
+			Button(root, "SettingsShortcut", UiText.Settings, new Vector2(136f, 44f), new Vector2(165f, 214f),
+				() => SettingsRequested?.Invoke(), 23);
+			return canvas;
+		}
+
+		Canvas BuildArcadeUpper(Transform parent, Camera camera)
+		{
+			var canvas = CreateArcadeCanvas(parent, camera, "ArcadeUpperDisplay", new Vector2(840f, 320f), 101, false);
+			var root = canvas.transform;
+			Arcade.Panel(root, "Glass", Arcade.Ink, new Vector2(840f, 320f), Vector2.zero);
+			Arcade.Panel(root, "Accent", Arcade.Cyan, new Vector2(794f, 11f), new Vector2(0f, 128f));
+			_arcadeUpperTitle = Arcade.Display(root, "TrackTitle", "", 69, TextAnchor.MiddleCenter,
+				new Vector2(792f, 125f), new Vector2(0f, 24f), Arcade.White, 32);
+			_arcadeUpperSubtitle = Arcade.Display(root, "Details", "", 39, TextAnchor.MiddleCenter,
+				new Vector2(790f, 70f), new Vector2(0f, -84f), Arcade.Cyan, 22);
+			return canvas;
+		}
+
+		void SetCabinetStep(CabinetStep step)
+		{
+			_cabinetStep = step;
+			RefreshArcadeDisc();
+		}
+
+		void ChooseCabinetCategory(int category)
+		{
+			_query.Difficulty = 0;
+			_query.LevelBand = 0;
+			_query.Sort = category == 1 ? ChartListSort.Title : category == 2 ? ChartListSort.LevelAscending : ChartListSort.Source;
+			RequeryLibrary();
+			SetCabinetStep(CabinetStep.Song);
+		}
+
+		int CabinetSongIndex => _libraryOrder.IndexOf(_selectedSongIndex);
+
+		void ChooseCabinetSong(int slot)
+		{
+			int index = Mathf.Max(0, CabinetSongIndex) + slot - 2;
+			if ((uint)index >= (uint)_libraryOrder.Count) return;
+			if (index == CabinetSongIndex) ConfirmCabinetStep();
+			else SelectSong(_libraryOrder[index]);
+		}
+
+		void MoveCabinetDifficulty(int delta)
+		{
+			int next = _diffOrder.IndexOf(_selectedDiffIndex) + delta;
+			if ((uint)next >= (uint)_diffOrder.Count) return;
+			_selectedDiffIndex = _diffOrder[next];
+			RefreshSelectedCard();
+		}
+
+		void MoveCabinetSelection(int delta)
+		{
+			if (_cabinetStep == CabinetStep.Difficulty)
+				MoveCabinetDifficulty(delta);
+			else if (_cabinetStep == CabinetStep.Song)
+			{
+				int index = CabinetSongIndex + delta;
+				if ((uint)index < (uint)_libraryOrder.Count) SelectSong(_libraryOrder[index]);
+			}
+		}
+
+		void ConfirmCabinetStep()
+		{
+			switch (_cabinetStep)
+			{
+				case CabinetStep.Category: ChooseCabinetCategory(0); break;
+				case CabinetStep.Song: if (_diffOrder.Count > 0) SetCabinetStep(CabinetStep.Difficulty); break;
+				case CabinetStep.Difficulty: if (_diffOrder.Count > 0) SetCabinetStep(CabinetStep.Options); break;
+				case CabinetStep.Options: if (_arcadeStart.interactable) OnStartClicked(); break;
+			}
+		}
+
+		void BackCabinetStep()
+		{
+			if (_cabinetStep != CabinetStep.Category) SetCabinetStep((CabinetStep)((int)_cabinetStep - 1));
+		}
+
+		void RefreshArcadeDisc()
+		{
+			if (ArcadeDiscCanvas == null || !_arcadeMode) return;
+			var selected = CardSong;
+			var diffs = selected?.Difficulties;
+			int chart = _diffOrder.IndexOf(_selectedDiffIndex);
+			string difficulty = _selectedDiffIndex >= 0 && _selectedDiffIndex < (diffs?.Length ?? 0)
+				? DifficultyDisplayName(diffs[_selectedDiffIndex]) + "  " + diffs[_selectedDiffIndex].Level : "—";
+			if (Current == UiPanel.Library)
+			{
+				var step = _cabinetStep;
+				int focus = Mathf.Max(0, CabinetSongIndex);
+				UiBuilder.SetActive(_arcadeCategoryRail.gameObject, step == CabinetStep.Category);
+				UiBuilder.SetActive(_arcadeSongRail.gameObject, step == CabinetStep.Song);
+				UiBuilder.SetActive(_arcadeChartRail.gameObject, step == CabinetStep.Difficulty);
+				UiBuilder.SetActive(_arcadeOptionRail.gameObject, step == CabinetStep.Options);
+				if (step == CabinetStep.Song)
+				{
+					for (int i = 0; i < _arcadeSongs.Length; i++)
+					{
+						int offset = i - 2;
+						int index = focus + offset;
+						bool visible = i < 5 && (uint)index < (uint)_libraryOrder.Count;
+						UiBuilder.SetActive(_arcadeSongs[i].gameObject, visible);
+						if (!visible) continue;
+						var song = _libraryIndex.Songs[_libraryOrder[index]];
+						var rect = (RectTransform)_arcadeSongs[i].transform;
+						rect.anchoredPosition = new Vector2(offset * 122f + Math.Sign(offset) * 27f, offset == 0 ? -8f : 9f);
+						rect.sizeDelta = offset == 0 ? new Vector2(162f, 226f) : new Vector2(116f, 181f);
+						var cover = _arcadeCovers[i].rectTransform;
+						cover.sizeDelta = Vector2.one * (offset == 0 ? 142f : 100f);
+						UiBuilder.SetButtonLabel(_arcadeSongs[i], song.Title);
+						Arcade.Paint(_arcadeSongs[i], offset == 0 ? new Color(1f, 0.79f, 0.13f) : Color.white, Arcade.Ink);
+						SetRowCover(_arcadeCovers[i], _coverLoader?.Load(song.CoverPath));
+					}
+				}
+				if (step == CabinetStep.Difficulty)
+					for (int i = 0; i < _arcadeCharts.Length; i++)
+					{
+						int index = chart + i - 1;
+						bool visible = diffs != null && (uint)index < (uint)_diffOrder.Count;
+						UiBuilder.SetActive(_arcadeCharts[i].gameObject, visible);
+						if (!visible) continue;
+						var diff = diffs[_diffOrder[index]];
+						UiBuilder.SetButtonLabel(_arcadeCharts[i], DifficultyDisplayName(diff) + "\nLv. " + diff.Level);
+						Arcade.Paint(_arcadeCharts[i], DifficultyAccent(diff.Index), Arcade.Ink);
+					}
+				_arcadePrev.interactable = step == CabinetStep.Song ? focus > 0 : step == CabinetStep.Difficulty && chart > 0;
+				_arcadeNext.interactable = step == CabinetStep.Song ? focus + 1 < _libraryOrder.Count :
+					step == CabinetStep.Difficulty && chart + 1 < _diffOrder.Count;
+				_arcadeStart.interactable = _startButton.interactable && _startButton.gameObject.activeSelf;
+			}
+			_arcadeStepTitle.text = _labels.Get(_cabinetStep switch
+			{
+				CabinetStep.Category => UiText.SelectCategory, CabinetStep.Song => UiText.SongSelect,
+				CabinetStep.Difficulty => UiText.Difficulties, _ => UiText.Settings
+			});
+			_arcadeDifficulty.text = _cabinetStep == CabinetStep.Song && _libraryOrder.Count > 0
+				? $"{CabinetSongIndex + 1} / {_libraryOrder.Count}" : _cabinetStep >= CabinetStep.Difficulty ? difficulty : "";
+			_arcadeCoin.text = _coinLabel.text;
+			_arcadeUpperTitle.text = Current == UiPanel.Library || Current == UiPanel.ArcadeBrowse
+				? selected?.Title ?? _labels.Get(UiText.NoSongs)
+				: _labels.Get(Current switch
+				{
+					UiPanel.Settings => UiText.Settings, UiPanel.Skins => UiText.Skins, UiPanel.OnlineCatalog => UiText.OnlineImport,
+					UiPanel.Themes => UiText.Background, UiPanel.Pause => UiText.Pause, UiPanel.Results => UiText.Results,
+					UiPanel.DeveloperSettings => UiText.DeveloperTools, _ => UiText.Songs
+				});
+			_arcadeUpperSubtitle.text = Current == UiPanel.Library || Current == UiPanel.ArcadeBrowse
+				? $"{difficulty}   ·   {_arcadeStepTitle.text}" : selected?.Title ?? "";
+		}
+
+		public void SetCabinetMenuMode(bool enabled)
+		{
+			if (_arcadeMode == enabled) return;
+			_arcadeMode = enabled;
+			if (!enabled && Current == UiPanel.ArcadeBrowse) ShowPanel(UiPanel.Library);
+			UpdateArcadeCanvasVisibility();
+		}
+
+		void UpdateArcadeCanvasVisibility()
+		{
+			if (ArcadeDiscCanvas == null) return;
+			bool main = _arcadeMode && Current == UiPanel.Library;
+			bool show = _arcadeMode && Current != UiPanel.None;
+			UiBuilder.SetActive(ArcadeDiscCanvas.gameObject, show);
+			UiBuilder.SetActive(ArcadeUpperCanvas.gameObject, show);
+			Canvas.enabled = !main;
+			UiBuilder.SetActive(_library.gameObject, !main &&
+				(Current == UiPanel.Library || Current == UiPanel.ArcadeBrowse));
+			foreach (Transform child in ArcadeDiscCanvas.transform)
+				if (child.GetComponent<Button>() != null || child == _arcadeCategoryRail || child == _arcadeSongRail ||
+				    child == _arcadeChartRail || child == _arcadeOptionRail || child.name is "CarouselTrack" or "Selection" or "StepTitle")
+					UiBuilder.SetActive(child.gameObject, main);
+			RefreshArcadeDisc();
+		}
+
+		public bool NavigateCabinetDisc(ulong pressed)
+		{
+			if (!_arcadeMode || Current != UiPanel.Library) return false;
+			if ((pressed & (1UL << 5)) != 0) MoveCabinetSelection(-1); // 6
+			if ((pressed & (1UL << 2)) != 0) MoveCabinetSelection(1);  // 3
+			if ((pressed & (1UL << 7)) != 0 && _cabinetStep == CabinetStep.Song) MoveCabinetDifficulty(-1);
+			if ((pressed & 1UL) != 0 && _cabinetStep == CabinetStep.Song) MoveCabinetDifficulty(1);
+			if ((pressed & (1UL << 4)) != 0) BackCabinetStep(); // 5
+			if ((pressed & (1UL << 3)) != 0) ConfirmCabinetStep(); // 4
+			return true;
+		}
+
+		public void PlaceCabinetMenu(Transform board, float radius, CabinetVisual cabinet)
+		{
+			var disc = ArcadeDiscCanvas.transform;
+			Vector3 forward = board.forward;
+			float yaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+			// The imported cabinet panel remains tilted even when game Display Mode is flat.
+			Quaternion plane = cabinet != null && cabinet.Valid
+				? Quaternion.Euler(CabinetVisual.ModelPanelTiltDegrees, yaw, 0f) : board.rotation;
+			Vector3 front = plane * Vector3.forward;
+			disc.SetPositionAndRotation(board.position - front * (radius * 0.23f), plane);
+			disc.localScale = Vector3.one * (radius * 2f / ArcadeDiscDesign);
+			// Other pages appear inside the circular screen, never in the upper status display.
+			PlaceOnPanel(board, radius * 1.62f);
+			Root.SetPositionAndRotation(disc.position - front * (radius * 0.035f), plane);
+			_rootBaseRotation = plane;
+
+			var upper = ArcadeUpperCanvas.transform;
+			if (cabinet != null && cabinet.TryPlaceUpperDisplay(upper)) return;
+			upper.SetPositionAndRotation(board.TransformPoint(0f, 1.60f, -0.35f), board.rotation);
+			upper.localScale = Vector3.one * (radius * 1.48f / 840f);
+		}
+
 
 		RectTransform BuildBase(string name, UiText? title = null)
 		{
@@ -412,7 +731,41 @@ namespace AstroDX.Runtime.Presentation
 			Arcade.SetSelected(settings, activeTab == UiPanel.Settings);
 		}
 
-		public void SetCoverLoader(CoverArtLoader loader) => _coverLoader = loader;
+		public void SetCoverLoader(CoverArtLoader loader)
+		{
+			_coverLoader = loader;
+			RefreshLibraryRows();
+			RefreshSelectedCard();
+		}
+
+		internal static RawImage CreateRowCover(Transform parent, float x)
+		{
+			var rect = UiBuilder.CreateRect(parent, "Cover");
+			rect.sizeDelta = new Vector2(52f, 52f);
+			rect.anchoredPosition = new Vector2(x, 0f);
+			var cover = rect.gameObject.AddComponent<RawImage>();
+			cover.raycastTarget = false;
+			return cover;
+		}
+
+		internal static void SetRowCover(RawImage cover, Texture2D texture)
+		{
+			if (texture == null)
+			{
+				var icon = ProceduralArt.Get(ProceduralArt.Shape.Star);
+				var bounds = icon.textureRect;
+				cover.texture = icon.texture;
+				cover.color = Arcade.Lilac;
+				cover.uvRect = new Rect(bounds.x / icon.texture.width, bounds.y / icon.texture.height,
+					bounds.width / icon.texture.width, bounds.height / icon.texture.height);
+				return;
+			}
+			cover.texture = texture;
+			cover.color = Color.white;
+			float width = Mathf.Min(1f, (float)texture.height / texture.width);
+			float height = Mathf.Min(1f, (float)texture.width / texture.height);
+			cover.uvRect = new Rect((1f-width)*0.5f, (1f-height)*0.5f, width, height);
+		}
 
 		/// <summary>Personal bests, so the selected chart can show the record standing on it.</summary>
 		public void SetRecords(ScoreRecords records)
@@ -465,7 +818,25 @@ namespace AstroDX.Runtime.Presentation
 				return filter;
 			}
 			difficultyFilter = MakeFilter("DifficultyFilter", 0, () => CycleDifficultyFilter(1));
-			levelFilter = MakeFilter("LevelFilter", 1, () => CycleLevelFilter(1));
+			var levelOptions = new Button[8];
+			var levels = MakeLevelDropdown(panel, new Vector2(-426f, LibraryToolbarY - 214f), levelOptions,
+				() => _query.LevelBand, band =>
+				{
+					CloseDropdown();
+					_query.LevelBand = band;
+					RequeryLibrary();
+				}, _labels);
+			levelFilter = MakeFilter("LevelFilter", 1, () =>
+			{
+				bool open = _activeDropdown != levels;
+				CloseDropdown();
+				if (!open) return;
+				RefreshLevelDropdown(levelOptions, _query.LevelBand, _labels);
+				levels.SetAsLastSibling();
+				levels.gameObject.SetActive(true);
+				_activeDropdown = levels;
+				AnimatePopupOpen(levels);
+			});
 			sortFilter = MakeFilter("SortFilter", 2, () => CycleSortFilter(1));
 			filterLabels = filterLabelArray;
 
@@ -475,12 +846,13 @@ namespace AstroDX.Runtime.Presentation
 				var button = Arcade.Button(panel, "SongRow" + i, "", new Vector2(592f, 60f),
 					new Vector2(-426f, LibraryRowFirstY - i * LibraryRowPitch), () => OnSongRowClicked(rowIndex), 31);
 				_songRows[i] = button;
+				_songCovers[i] = CreateRowCover(button.transform, -244f);
 				_songTitles[i] = button.transform.Find("Label").GetComponent<Text>();
 				_songTitles[i].alignment = TextAnchor.MiddleLeft;
-				_songTitles[i].rectTransform.sizeDelta = new Vector2(514f, 34f);
-				_songTitles[i].rectTransform.anchoredPosition = new Vector2(13f, 10f);
+				_songTitles[i].rectTransform.sizeDelta = new Vector2(486f, 34f);
+				_songTitles[i].rectTransform.anchoredPosition = new Vector2(36f, 10f);
 				_songArtists[i] = Arcade.Display(button.transform, "Artist", "", 22, TextAnchor.MiddleLeft,
-					new Vector2(514f, 24f), new Vector2(13f, -16f), Arcade.Muted, 18);
+					new Vector2(486f, 24f), new Vector2(36f, -16f), Arcade.Muted, 18);
 				_songMarkers[i] = Arcade.Panel(button.transform, "SelectedMarker", Arcade.Cyan,
 					new Vector2(8f, 42f), new Vector2(-273f, 0f));
 			}
@@ -591,7 +963,7 @@ namespace AstroDX.Runtime.Presentation
 			SelectSong(_libraryOrder[view]);
 		}
 
-		SongRecord SelectedSong => _selectedSongIndex >= 0 && _selectedSongIndex < _songCount
+		internal SongRecord SelectedSong => _selectedSongIndex >= 0 && _selectedSongIndex < _songCount
 			? _libraryIndex.Songs[_selectedSongIndex]
 			: null;
 
@@ -680,6 +1052,7 @@ namespace AstroDX.Runtime.Presentation
 			RefreshCoinLabels();
 			if (_startButton != null) _startButton.interactable = _credits >= _coinCost;
 			RefreshQuickActions();
+			RefreshArcadeDisc();
 			CreditsChanged?.Invoke(_credits, _coinCost);
 		}
 		/// <summary>Current virtual credit balance and the cost of one play.</summary>
@@ -818,10 +1191,30 @@ namespace AstroDX.Runtime.Presentation
 			RequeryLibrary();
 		}
 
-		void CycleLevelFilter(int delta)
+		internal static RectTransform MakeLevelDropdown(Transform parent, Vector2 position, Button[] options,
+			Func<int> selected, Action<int> select, UiTextBindings labels)
 		{
-			_query.LevelBand = (_query.LevelBand + delta + 8) % 8;
-			RequeryLibrary();
+			var image = Arcade.Panel(parent, "LevelDropdown", Arcade.Tint, new Vector2(286f, 376f), position);
+			image.raycastTarget = true;
+			for (int i = 0; i < options.Length; i++)
+			{
+				int band = i;
+				options[i] = Arcade.Button(image.transform, "Level" + i, "", new Vector2(266f, 42f),
+					new Vector2(0, 160f - i * 46f), () => select(band), 28);
+			}
+			RefreshLevelDropdown(options, selected(), labels);
+			image.gameObject.SetActive(false);
+			return image.rectTransform;
+		}
+
+		internal static void RefreshLevelDropdown(Button[] options, int selected, UiTextBindings labels)
+		{
+			for (int i = 0; i < options.Length; i++)
+			{
+				options[i].transform.Find("Label").GetComponent<Text>().text =
+					ChartBrowseQuery.LevelBandLabel(i) ?? labels.Get(UiText.FilterAll);
+				Arcade.SetSelected(options[i], i == selected);
+			}
 		}
 
 		void CycleSortFilter(int delta)
@@ -844,6 +1237,9 @@ namespace AstroDX.Runtime.Presentation
 			_filterLabels[2].text = _labels.Get(_query.SortLabel);
 		}
 
+		static string SongByline(SongRecord song) => string.IsNullOrEmpty(song.SourceName) ? song.Artist ?? "" :
+			string.IsNullOrWhiteSpace(song.Artist) ? song.SourceName : song.Artist + " · " + song.SourceName;
+
 		void RefreshLibraryRows()
 		{
 			int maxPage = LibraryMaxPage();
@@ -860,9 +1256,10 @@ namespace AstroDX.Runtime.Presentation
 					continue;
 
 				var song = _libraryIndex.Songs[_libraryOrder[view]];
+				SetRowCover(_songCovers[i], _coverLoader?.Load(song.CoverPath));
 				bool selected = _libraryOrder[view] == _selectedSongIndex;
 				_songTitles[i].text = string.IsNullOrEmpty(song.Title) ? _labels.Get(UiText.Untitled) : song.Title;
-				_songArtists[i].text = song.Artist;
+				_songArtists[i].text = SongByline(song);
 				_songArtists[i].color = selected ? Arcade.Cyan : Arcade.Muted;
 				_songMarkers[i].enabled = selected;
 				Arcade.SetSelected(_songRows[i], selected);
@@ -873,6 +1270,7 @@ namespace AstroDX.Runtime.Presentation
 			_libraryPage.text = (_songPage + 1) + " / " + (maxPage + 1);
 			RefreshQuickActions();
 			BeginRowStagger();
+			RefreshArcadeDisc();
 		}
 
 		void RefreshSelectedCard()
@@ -892,6 +1290,7 @@ namespace AstroDX.Runtime.Presentation
 				_startSummary.text = string.Empty;
 				SetDifficultyPager(0, 0);
 				UiBuilder.SetActive(_startButton.gameObject, false);
+				RefreshArcadeDisc();
 				RefreshQuickActions();
 				return;
 			}
@@ -907,7 +1306,7 @@ namespace AstroDX.Runtime.Presentation
 				_cardCover.uvRect = new Rect((1f - width) * 0.5f, (1f - height) * 0.5f, width, height);
 			}
 			_cardTitle.text = string.IsNullOrEmpty(song.Title) ? _labels.Get(UiText.Untitled) : song.Title;
-			_cardArtist.text = song.Artist ?? string.Empty;
+			_cardArtist.text = SongByline(song);
 
 			// The card lists exactly the difficulty subset the active filter matches. Slots map
 			// through _diffOrder to source chart indices, so Select/Start always report the real
@@ -1051,6 +1450,27 @@ namespace AstroDX.Runtime.Presentation
 
 		// ---------------------------------------------------------------- skins
 
+		readonly Image[] _skinPreviewNotes = new Image[4];
+		static readonly string[] SkinPreviewColors = { "tap", "each", "break", "slide" };
+		static readonly NoteFlags[] SkinPreviewFlags = { 0, NoteFlags.Each, NoteFlags.Break, 0 };
+
+		public void SetSkinPreview(SkinService skin)
+		{
+			for (int i = 0; i < _skinPreviewNotes.Length; i++)
+			{
+				bool slide = i == 3;
+				var sprite = skin?.GetSprite(slide ? SkinKeys.Arrow : SkinKeys.TapFor(SkinPreviewFlags[i]))
+				             ?? skin?.GetSprite(slide ? SkinKeys.Arrow : SkinKeys.Tap)
+				             ?? ProceduralArt.Get(slide ? ProceduralArt.Shape.Arrow : ProceduralArt.Shape.Ring);
+				var fallback = i switch
+				{
+					1 => NotePalette.EachTint, 2 => NotePalette.BreakTint, 3 => NotePalette.Star, _ => NotePalette.TapBase
+				};
+				_skinPreviewNotes[i].sprite = sprite;
+				_skinPreviewNotes[i].color = skin?.GetColor(SkinPreviewColors[i], fallback) ?? fallback;
+			}
+		}
+
 		RectTransform BuildSkins(out Text attribution, out Text diagnostics)
 		{
 			var panel = BuildBase("SkinPanel");
@@ -1061,15 +1481,35 @@ namespace AstroDX.Runtime.Presentation
 			for (var i = 0; i < ListRows; i++)
 			{
 				var rowIndex = i;
-				var button = Arcade.Button(panel, "SkinRow" + i, "", new Vector2(1000f, 62f),
-					new Vector2(0f, 250f - i * 70f), () => SkinSelected?.Invoke(_skinPage * ListRows + rowIndex - 1), 38);
+				var button = Arcade.Button(panel, "SkinRow" + i, "", new Vector2(825f, 62f),
+					new Vector2(-242f, 250f - i * 70f), () => SkinSelected?.Invoke(_skinPage * ListRows + rowIndex - 1), 38);
 				_skinRows[i] = button;
 			}
 
-			Arcade.Button(panel, "PrevPage", "◀", new Vector2(80f, 62f), new Vector2(-580f, 250f - (ListRows / 2) * 70f),
+			Arcade.Button(panel, "PrevPage", "◀", new Vector2(80f, 62f), new Vector2(-713f, 250f - (ListRows / 2) * 70f),
 				() => { if (_skinPage > 0) { _skinPage--; RefreshSkinRows(); } });
-			Arcade.Button(panel, "NextPage", "▶", new Vector2(80f, 62f), new Vector2(580f, 250f - (ListRows / 2) * 70f),
+			Arcade.Button(panel, "NextPage", "▶", new Vector2(80f, 62f), new Vector2(230f, 250f - (ListRows / 2) * 70f),
 				() => { if ((_skinPage + 1) * ListRows - 1 < _skinCount) { _skinPage++; RefreshSkinRows(); } });
+
+			var preview = Arcade.Panel(panel, "SkinPreview", Arcade.Ink, new Vector2(420f, 482f),
+				new Vector2(530f, 40f)).rectTransform;
+			Label(preview, "PreviewTitle", UiText.SkinPreview, 34, TextAnchor.MiddleCenter,
+				new Vector2(390f, 60f), new Vector2(0f, 190f), Arcade.White, 22);
+			for (int i = 0; i < _skinPreviewNotes.Length; i++)
+			{
+				float x = (i % 2 == 0 ? -102f : 102f);
+				float y = (i < 2 ? 70f : -118f);
+				var rect = UiBuilder.CreateRect(preview, "Sample" + i);
+				rect.sizeDelta = new Vector2(108f, 108f);
+				rect.anchoredPosition = new Vector2(x, y);
+				var image = rect.gameObject.AddComponent<Image>();
+				image.preserveAspect = true;
+				image.raycastTarget = false;
+				_skinPreviewNotes[i] = image;
+				Arcade.Display(preview, "SampleCaption" + i, SkinPreviewColors[i].ToUpperInvariant(),
+					23, TextAnchor.MiddleCenter, new Vector2(180f, 35f), new Vector2(x, y - 76f), Arcade.White);
+			}
+			SetSkinPreview(null);
 
 			attribution = Arcade.Display(panel, "Attribution", "", 32, TextAnchor.MiddleCenter, new Vector2(1300f, 44f), new Vector2(0f, -260f), Arcade.Muted);
 			diagnostics = Arcade.Display(panel, "Diagnostics", "", 28, TextAnchor.UpperCenter, new Vector2(1300f, 90f), new Vector2(0f, -320f), Arcade.Blue);
@@ -1130,9 +1570,23 @@ namespace AstroDX.Runtime.Presentation
 			BuildPauseEditor(panel);
 			Button(panel, "EditPause", UiText.LayoutGuide, new Vector2(220,62), new Vector2(-170,367),
 				OpenPauseEditor, 28);
+			var coins = Arcade.Panel(panel, "CoinMenu", Arcade.Tint, new Vector2(300f, 130f),
+				new Vector2(-570f, -245f));
+			coins.raycastTarget = true;
+			coins.gameObject.SetActive(false);
+			Button(panel, "Coins", UiText.Coins, new Vector2(260f, 48f), new Vector2(-570f, -344f), () =>
+			{
+				bool open = _activeDropdown != coins.rectTransform;
+				CloseDropdown();
+				if (!open) return;
+				_activeDropdown = coins.rectTransform;
+				coins.transform.SetAsLastSibling();
+				coins.gameObject.SetActive(true);
+				AnimatePopupOpen(coins.rectTransform);
+			}, 28);
 			Button price = null;
 			string PriceText() => $"COINS / PLAY: {_coinCost}";
-			price = Arcade.Button(panel, "CoinCost", PriceText(), new Vector2(260,48), new Vector2(-570,-344), () => {
+			price = Arcade.Button(coins.transform, "CoinCost", PriceText(), new Vector2(260,48), new Vector2(0f, 30f), () => {
 				_coinCost = (_coinCost + 1) % 10;
 				PlayerPrefs.SetInt("AstroDX.CoinCost", _coinCost);
 				PlayerPrefs.Save();
@@ -1142,7 +1596,7 @@ namespace AstroDX.Runtime.Presentation
 
 			Button value = null;
 			string ValueText() => $"COINS / TAP: {_coinValue}";
-			value = Arcade.Button(panel, "CoinValue", ValueText(), new Vector2(260,48), new Vector2(570,-344), () => {
+			value = Arcade.Button(coins.transform, "CoinValue", ValueText(), new Vector2(260,48), new Vector2(0f, -30f), () => {
 				_coinValue = _coinValue % 9 + 1;
 				PlayerPrefs.SetInt("AstroDX.CoinValue", _coinValue);
 				PlayerPrefs.Save();
@@ -1154,38 +1608,17 @@ namespace AstroDX.Runtime.Presentation
 			const float rightX = SettingsCardCenter;
 			Arcade.Panel(panel, "PlaySettingsCard", Arcade.Tint, new Vector2(SettingsCardWidth, 620f), new Vector2(leftX, 8f));
 			Arcade.Panel(panel, "CabinetSettingsCard", Arcade.Tint, new Vector2(SettingsCardWidth, 620f), new Vector2(rightX, 8f));
-			Label(panel, "PlaySettingsTitle", UiText.PlaySettings, 33, TextAnchor.MiddleLeft,
+			_settingsCategoryTitle = Arcade.Display(panel, "CategoryTitle", "", 34, TextAnchor.MiddleLeft,
 				new Vector2(628f, 48f), new Vector2(leftX, 281f), Arcade.Ink, 22);
-			Label(panel, "CabinetSettingsTitle", UiText.CabinetSettings, 33, TextAnchor.MiddleLeft,
-				new Vector2(628f, 48f), new Vector2(rightX, 281f), Arcade.Ink, 22);
-
-			const float topY = SettingsTopY;
-			const float step = SettingsStep;
-			const int rowsPerPage = SettingsRowsPerPage;
-			int leftRow = 0;
-			int rightRow = 0;
+			BuildCategoryButtons(panel, _mainCategoryButtons, -266f, 283f, 264f, 52f);
 			void Left(UiText key, string id, Action minus, Action plus) =>
-				_settingRowsLeft.Add(BuildSettingRowAt(panel, key, id, leftX, topY - leftRow++ * step, minus, plus));
+				_settingRowsLeft.Add((SettingsCategory(key), BuildSettingRowAt(panel, key, id, leftX, SettingsTopY, minus, plus)));
 			void Right(UiText key, string id, Action minus, Action plus) =>
-				_settingRowsRight.Add(BuildSettingRowAt(panel, key, id, rightX, topY - rightRow++ * step, minus, plus));
+				_settingRowsRight.Add((SettingsCategory(key), BuildSettingRowAt(panel, key, id, rightX, SettingsTopY, minus, plus)));
 			void LeftDropdown(UiText key, string id, int optionCount, Func<int, string> optionGetter, Action<int> onSelect, Action minus, Action plus) =>
-				_settingRowsLeft.Add(BuildDropdownRowAt(panel, key, id, leftX, topY - leftRow++ * step, optionCount, optionGetter, onSelect, minus, plus));
+				_settingRowsLeft.Add((SettingsCategory(key), BuildDropdownRowAt(panel, key, id, leftX, SettingsTopY, optionCount, optionGetter, onSelect, minus, plus)));
 			void RightDropdown(UiText key, string id, int optionCount, Func<int, string> optionGetter, Action<int> onSelect, Action minus, Action plus) =>
-				_settingRowsRight.Add(BuildDropdownRowAt(panel, key, id, rightX, topY - rightRow++ * step, optionCount, optionGetter, onSelect, minus, plus));
-
-			// Page navigation, mirrored on both cards: one shared page index flips both columns
-			// together, so a setting's page only depends on its column and row.
-			void PageNav(float cardX)
-			{
-				Arcade.Button(panel, "SettingsPagePrev" + cardX, "‹", new Vector2(90f, 52f), new Vector2(cardX - 250f, -272f),
-					() => ChangeSettingsPage(-1), 40);
-				_settingsPageLabels.Add(Arcade.Display(panel, "SettingsPageLabel" + cardX, "", 30, TextAnchor.MiddleCenter,
-					new Vector2(180f, 52f), new Vector2(cardX, -272f), Arcade.Ink, 22));
-				Arcade.Button(panel, "SettingsPageNext" + cardX, "›", new Vector2(90f, 52f), new Vector2(cardX + 250f, -272f),
-					() => ChangeSettingsPage(1), 40);
-			}
-			PageNav(leftX);
-			PageNav(rightX);
+				_settingRowsRight.Add((SettingsCategory(key), BuildDropdownRowAt(panel, key, id, rightX, SettingsTopY, optionCount, optionGetter, onSelect, minus, plus)));
 
 			LeftDropdown(UiText.Language, "Language", 3, i => UiLocalization.LanguageName(i),
 				i => { var current = _settingsValues?.Language ?? 0; LanguageCycle?.Invoke((i - current + 3) % 3); },
@@ -1228,7 +1661,14 @@ namespace AstroDX.Runtime.Presentation
 				() => CabinetThemeCycle?.Invoke(-1), () => CabinetThemeCycle?.Invoke(1));
 			Right(UiText.MirrorRight, "Mirror right cabinet", () => MirrorRightToggle?.Invoke(), () => MirrorRightToggle?.Invoke());
 			Right(UiText.CabinetLight, "Cabinet light", () => CabinetLightDelta?.Invoke(-0.15f), () => CabinetLightDelta?.Invoke(0.15f));
-			Right(UiText.BoardRadius, "Board radius", () => BoardRadiusDelta?.Invoke(-0.05f), () => BoardRadiusDelta?.Invoke(0.05f));
+			var radiusParts = BuildDropdownRowAt(panel, UiText.BoardRadius, "Board radius", rightX, SettingsTopY,
+				5, i => i == 4 ? _labels.Get(UiText.Custom) : $"{CabinetRadiusPresets[i]:0.00} m", i =>
+				{
+					if (i < 4) BoardRadiusChanged?.Invoke(CabinetRadiusPresets[i]);
+					else OpenRadiusInput();
+				}, () => BoardRadiusDelta?.Invoke(-0.05f), () => BoardRadiusDelta?.Invoke(0.05f));
+			_settingRowsRight.Add((3, radiusParts));
+			BuildRadiusInput(panel);
 			Right(UiText.BoardDistance, "Board distance", () => BoardDistanceDelta?.Invoke(-0.05f), () => BoardDistanceDelta?.Invoke(0.05f));
 			Right(UiText.BoardHeight, "Board height", () => BoardVerticalDelta?.Invoke(-0.05f), () => BoardVerticalDelta?.Invoke(0.05f));
 			Right(UiText.ScreenDim, "Screen dim", () => BackgroundDimDelta?.Invoke(-0.10f), () => BackgroundDimDelta?.Invoke(0.10f));
@@ -1261,11 +1701,12 @@ namespace AstroDX.Runtime.Presentation
 			RightDropdown(UiText.MenuPalette, "Menu palette", 2, i => _labels.Get(i == 1 ? UiText.PaletteOfficialDx : UiText.PaletteStandard),
 				i => { var current = _settingsValues?.MenuPalette ?? 0; MenuPaletteCycle?.Invoke((i - current + 2) % 2); },
 				() => MenuPaletteCycle?.Invoke(-1), () => MenuPaletteCycle?.Invoke(1));
-			Right(UiText.CoverOpacity, "Cover opacity", () => CoverArtOpacityDelta?.Invoke(-0.1f), () => CoverArtOpacityDelta?.Invoke(0.1f));
-			ApplySettingsPage(rowsPerPage);
+			_settingRowsLeft.Add((4, BuildCoverOpacityRow(panel, leftX)));
+			BuildCabinetPositionDiagram(panel);
+			ApplySettingsPage();
 
 			status = Arcade.Display(panel, "Status", "", 25, TextAnchor.MiddleCenter,
-				new Vector2(840f, 52f), new Vector2(0f, -344f), Arcade.Muted, 18);
+				new Vector2(990f, 52f), new Vector2(140f, -344f), Arcade.Muted, 18);
 			Button(panel, "Back", UiText.BackToSongs, new Vector2(340f, 48f), new Vector2(-530f, -405f), () => BackRequested?.Invoke(), 32);
 			Button(panel, "Recenter", UiText.Recenter, new Vector2(340f, 48f), new Vector2(198f, -405f), () => RecenterRequested?.Invoke(), 32);
 			Arcade.Paint(Button(panel, "Background", UiText.Background, new Vector2(340f, 48f), new Vector2(-166f, -405f),
@@ -1307,11 +1748,7 @@ namespace AstroDX.Runtime.Presentation
 				_quickNextSong.interactable = _nextSongPage.interactable;
 				_quickStart.interactable = _startButton.gameObject.activeSelf && _startButton.interactable;
 			}
-			else if (Current == UiPanel.Settings)
-			{
-				_quickPrevSettings.interactable = _settingsPage > 0;
-				_quickNextSettings.interactable = _settingsPage + 1 < SettingsPageCount;
-			}
+
 		}
 
 		// ---------------------------------------------------------------- pause placement
@@ -1327,14 +1764,14 @@ namespace AstroDX.Runtime.Presentation
 			editor.GetComponent<Image>().raycastTarget = true;
 			_pauseEditor = editor;
 
-			Label(editor, "PauseTitle", UiText.PausePlacement, 46, TextAnchor.MiddleLeft,
-				new Vector2(760f, 56f), new Vector2(-390f, 400f), Arcade.Ink);
+			Label(editor, "PauseTitle", UiText.PausePlacement, 42, TextAnchor.MiddleLeft,
+				new Vector2(760f, 64f), new Vector2(-390f, 398f), Arcade.Ink, 24);
 			var hint = Label(editor, "PauseHint", UiText.PausePlacementHint, 26, TextAnchor.MiddleLeft,
 				new Vector2(1000f, 56f), new Vector2(-270f, 344f), Arcade.Muted, 18);
 			hint.raycastTarget = false;
 
-			// The board is the gameplay HUD at 0.6625 scale, so the marker's anchoredPosition is already the
-			// position the pause button uses: what is placed here is where it lands in play.
+			// Editor and gameplay use the same normalized board coordinates. The gameplay
+			// pause canvas is independent of the overhead score HUD.
 			Arcade.Panel(editor, "BoardFrame", Arcade.Lilac, PauseBoardSize + new Vector2(16f, 16f),
 				PauseBoardPosition);
 			var board = Arcade.Panel(editor, "Board", Arcade.Paper, PauseBoardSize, PauseBoardPosition).rectTransform;
@@ -1344,6 +1781,13 @@ namespace AstroDX.Runtime.Presentation
 			content.sizeDelta  = new Vector2(UiTheme.DesignWidth, UiTheme.DesignHeight);
 			content.localScale = Vector3.one * PauseBoardScale;
 
+			Arcade.Circle(content, "GameplayDisc", Arcade.Ink, 650f, new Vector2(0f, -15f));
+			Arcade.Circle(content, "JudgementRing", Arcade.Cyan, 590f, new Vector2(0f, -15f));
+			Arcade.Circle(content, "RingInterior", Arcade.Blue, 554f, new Vector2(0f, -15f));
+			Arcade.Display(content, "ScorePreview", "100.0000%", 50, TextAnchor.MiddleCenter,
+				new Vector2(550f, 76f), new Vector2(0f, 330f), Arcade.Ink);
+			Arcade.Display(content, "ComboPreview", "128", 52, TextAnchor.MiddleCenter,
+				new Vector2(320f, 80f), new Vector2(0f, -15f), Arcade.White);
 			var marker = Arcade.Panel(content, "Preview", Arcade.Ink, PausePlacement.ButtonSize,
 				PausePlacement.Current);
 			marker.raycastTarget = false;
@@ -1461,6 +1905,7 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Opens the page over the settings with the saved position instead of a stale preview.</summary>
 		void OpenPauseEditor()
 		{
+			CloseDropdown();
 			_pauseSurface.Load();
 			_pauseEditor.SetAsLastSibling();
 			_pauseMarker.SetAsLastSibling(); // above the guide and the controls, for touches
@@ -1532,65 +1977,173 @@ namespace AstroDX.Runtime.Presentation
 			WideWindowCycle?.Invoke(delta);
 			RefreshSettingsValues();
 		}
-		/// <summary>Rows per column on one settings page.</summary>
-		const int SettingsRowsPerPage = 8;
 		const float SettingsCardCenter = 371f;
 		const float SettingsCardWidth = 713f;
-
-		/// <summary>First settings row's centre, and the row pitch — shared by the builder and the pager.</summary>
 		const float SettingsTopY = 229f;
 		const float SettingsStep = 58f;
+		static readonly UiText[] CategoryNames = { UiText.CategoryPlay, UiText.CategoryAudio, UiText.CategoryGraphics, UiText.CategoryCabinet, UiText.CategoryInterface };
+		readonly Button[] _mainCategoryButtons = new Button[5];
+		readonly Button[] _quickCategoryButtons = new Button[5];
+		Text _settingsCategoryTitle;
+		RectTransform _cabinetDiagram, _cabinetDiagramMarker;
+		Text _cabinetDiagramReadout;
 
-		int SettingsPageCount => Mathf.Max(1,
-			Mathf.Max(
-				Mathf.CeilToInt(_settingRowsLeft.Count / (float)SettingsRowsPerPage),
-				Mathf.CeilToInt(_settingRowsRight.Count / (float)SettingsRowsPerPage)));
-
-		/// <summary>Shows one page of rows per column and refreshes both page labels.</summary>
-		void ApplySettingsPage(int rowsPerPage)
+		static int SettingsCategory(UiText key) => key switch
 		{
-			ApplySettingsPageSide(_settingRowsLeft, rowsPerPage);
-			ApplySettingsPageSide(_settingRowsRight, rowsPerPage);
-			string label = (_settingsPage + 1) + " / " + SettingsPageCount;
-			for (int i = 0; i < _settingsPageLabels.Count; i++)
-				_settingsPageLabels[i].text = label;
-			RefreshQuickActions();
-		}
+			UiText.MusicVolume or UiText.HitSound or UiText.ButtonSound => 1,
+			UiText.Graphics or UiText.RenderScale or UiText.Msaa or UiText.Foveation or UiText.ReducedEffects => 2,
+			UiText.CabinetTheme or UiText.MirrorRight or UiText.CabinetLight or UiText.BoardRadius or
+			UiText.BoardDistance or UiText.BoardHeight => 3,
+			UiText.Language or UiText.MenuStyle or UiText.MenuPalette or UiText.CoverOpacity or
+			UiText.DisplayMode or UiText.CenterHud or UiText.ScreenDim => 4,
+			_ => 0
+		};
 
-		void ApplySettingsPageSide(System.Collections.Generic.List<RectTransform[]> rows, int rowsPerPage)
+		void BuildCategoryButtons(Transform parent, Button[] buttons, float y, float pitch, float width, float height)
 		{
-			// Active rows re-flow from the top of the card; inactive ones park at the card centre so
-			// no row ever sits outside the card, whichever page is up. The whole group moves by the
-			// surface's delta, so its label and steppers stay glued to it on every page.
-			int shown = 0;
-			for (int i = 0; i < rows.Count; i++)
+			for (int i = 0; i < buttons.Length; i++)
 			{
-				RectTransform[] parts = rows[i];
-				bool onPage = i / rowsPerPage == _settingsPage;
-				float surfaceY = parts[0].anchoredPosition.y;
-				float targetY = onPage ? SettingsTopY - shown * SettingsStep : 8f;
-				float delta = targetY - surfaceY;
-				foreach (RectTransform part in parts)
-				{
-					if (part == null) continue;
-					UiBuilder.SetActive(part.gameObject, onPage);
-					if (delta == 0f) continue;
-					Vector2 pos = part.anchoredPosition;
-					pos.y += delta;
-					part.anchoredPosition = pos;
-				}
-				if (onPage) shown++;
+				int category = i;
+				buttons[i] = Button(parent, "Category" + i, CategoryNames[i], new Vector2(width, height),
+					new Vector2((i - 2) * pitch, y), () => SelectSettingsCategory(category), 30);
 			}
 		}
 
-		void ChangeSettingsPage(int delta)
+		void SelectSettingsCategory(int page)
 		{
 			CloseDropdown();
-			int page = Mathf.Clamp(_settingsPage + delta, 0, SettingsPageCount - 1);
-			if (page == _settingsPage)
-				return;
 			_settingsPage = page;
-			ApplySettingsPage(SettingsRowsPerPage);
+			ApplySettingsPage();
+		}
+
+		void ApplySettingsPage()
+		{
+			ApplySettingsPageSide(_settingRowsLeft);
+			ApplySettingsPageSide(_settingRowsRight);
+			_settingsCategoryTitle.text = _labels.Get(CategoryNames[_settingsPage]);
+			UiBuilder.SetActive(_cabinetDiagram.gameObject, _settingsPage == 3);
+			for (int i = 0; i < CategoryNames.Length; i++)
+			{
+				Arcade.SetSelected(_mainCategoryButtons[i], i == _settingsPage);
+				if (_quickCategoryButtons[i] != null)
+					Arcade.SetSelected(_quickCategoryButtons[i], i == _settingsPage);
+			}
+		}
+
+		void ApplySettingsPageSide(List<(int Page, RectTransform[] Parts)> rows)
+		{
+			int shown = 0;
+			foreach (var (page, parts) in rows)
+			{
+				bool visible = page == _settingsPage;
+				float delta = SettingsTopY - shown * SettingsStep - parts[0].anchoredPosition.y;
+				foreach (RectTransform part in parts)
+				{
+					UiBuilder.SetActive(part.gameObject, visible);
+					if (visible && delta != 0f)
+						part.anchoredPosition += new Vector2(0f, delta);
+				}
+				if (visible) shown++;
+			}
+		}
+
+		static readonly float[] CabinetRadiusPresets = { 0.24f, 0.32f, 0.45f, 0.60f };
+		RectTransform _radiusPopup;
+
+		void BuildRadiusInput(RectTransform panel)
+		{
+			_radiusPopup = Arcade.Panel(panel, "BoardRadiusInput", Arcade.Tint,
+				new Vector2(620f, 190f), new Vector2(SettingsCardCenter, 10f)).rectTransform;
+			_radiusPopup.GetComponent<Image>().raycastTarget = true;
+			Label(_radiusPopup, "Title", UiText.RadiusInputHint, 27, TextAnchor.MiddleCenter,
+				new Vector2(570f, 50f), new Vector2(0f, 60f), Arcade.Ink, 19);
+			var box = Arcade.Panel(_radiusPopup, "Value", Arcade.Paper, new Vector2(325f, 62f), new Vector2(-111f, -8f));
+			box.raycastTarget = true;
+			var text = Arcade.Display(box.transform, "Text", "", 34, TextAnchor.MiddleCenter,
+				new Vector2(300f, 56f), Vector2.zero, Arcade.Ink, 22);
+			_radiusInput = box.gameObject.AddComponent<InputField>();
+			_radiusInput.targetGraphic = box;
+			_radiusInput.textComponent = text;
+			_radiusInput.contentType = InputField.ContentType.DecimalNumber;
+			_radiusInput.keyboardType = TouchScreenKeyboardType.NumbersAndPunctuation;
+			_radiusInput.characterLimit = 8;
+			Arcade.Button(_radiusPopup, "Apply", "OK", new Vector2(156f, 62f),
+				new Vector2(177f, -8f), ApplyRadiusInput, 32);
+			Button(_radiusPopup, "Cancel", UiText.Back, new Vector2(170f, 42f),
+				new Vector2(177f, -66f), CloseDropdown, 24);
+			_radiusPopup.gameObject.SetActive(false);
+		}
+
+		void OpenRadiusInput()
+		{
+			_radiusInput.SetTextWithoutNotify((_settingsValues?.BoardRadius ?? 0.32f).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+			_radiusPopup.SetAsLastSibling();
+			_radiusPopup.gameObject.SetActive(true);
+			_activeDropdown = _radiusPopup;
+			_radiusInput.ActivateInputField();
+		}
+
+		void ApplyRadiusInput()
+		{
+			var culture = System.Globalization.CultureInfo.InvariantCulture;
+			if (!float.TryParse(_radiusInput.text.Replace(',', '.'), System.Globalization.NumberStyles.Float, culture, out float radius) ||
+			    float.IsNaN(radius) || float.IsInfinity(radius))
+				return;
+			CloseDropdown();
+			BoardRadiusChanged?.Invoke(Mathf.Clamp(radius, 0.20f, 1.20f));
+		}
+
+		RectTransform[] BuildCoverOpacityRow(RectTransform panel, float x)
+		{
+			const float y = SettingsTopY;
+			var surface = Arcade.Panel(panel, "Cover opacitySurface", Arcade.Paper, new Vector2(650f, 54f), new Vector2(x, y)).rectTransform;
+			var label = Label(panel, "Cover opacityLabel", UiText.CoverOpacity, 33, TextAnchor.MiddleLeft,
+				new Vector2(250f, 54f), new Vector2(x - 178f, y), Arcade.Ink, 22);
+			var track = Arcade.Panel(panel, "Cover opacitySlider", Arcade.Lilac, new Vector2(234f, 42f), new Vector2(x + 77f, y));
+			track.raycastTarget = true;
+			var knob = Arcade.Circle(track.transform, "Knob", Arcade.Blue, 32f, Vector2.zero);
+			_coverOpacityTrack = track.gameObject.AddComponent<PausePlacementSlider>();
+			_coverOpacityTrack.Min = 0f;
+			_coverOpacityTrack.Max = 1f;
+			_coverOpacityTrack.Knob = knob.rectTransform;
+			var value = Arcade.Display(panel, "Cover opacityValue", "", 30, TextAnchor.MiddleCenter,
+				new Vector2(102f, 54f), new Vector2(x + 254f, y), Arcade.Ink, 22);
+			_settingValues[UiText.CoverOpacity] = value;
+			_coverOpacityTrack.ValueChanged = opacity =>
+			{
+				value.text = Mathf.RoundToInt(opacity * 100f) + "%";
+				CoverArtOpacityChanged?.Invoke(opacity);
+			};
+			_coverOpacityTrack.Committed = () => CoverArtOpacityCommitted?.Invoke();
+			return new[] { surface, label.rectTransform, track.rectTransform, value.rectTransform };
+		}
+
+		void BuildCabinetPositionDiagram(RectTransform panel)
+		{
+			_cabinetDiagram = Arcade.Panel(panel, "CabinetPositionDiagram", Arcade.Ink,
+				new Vector2(650f, 400f), new Vector2(-SettingsCardCenter, 32f)).rectTransform;
+			Label(_cabinetDiagram, "Title", UiText.CabinetPositionDiagram, 31, TextAnchor.MiddleCenter,
+				new Vector2(600f, 48f), new Vector2(0f, 164f), Arcade.White, 22);
+			Arcade.Panel(_cabinetDiagram, "Floor", Arcade.Muted, new Vector2(550f, 3f), new Vector2(0f, -112f));
+			Arcade.Circle(_cabinetDiagram, "PlayerEye", Arcade.White, 32f, new Vector2(-225f, 76f));
+			Arcade.Panel(_cabinetDiagram, "Player", Arcade.Muted, new Vector2(24f, 145f), new Vector2(-225f, -38f));
+			_cabinetDiagramMarker = Arcade.Panel(_cabinetDiagram, "Cabinet", Arcade.Cyan, new Vector2(56f, 70f), Vector2.zero).rectTransform;
+			_cabinetDiagramReadout = Arcade.Display(_cabinetDiagram, "Dimensions", "", 24, TextAnchor.MiddleCenter,
+				new Vector2(610f, 50f), new Vector2(0f, -160f), Arcade.White, 18);
+			Label(_cabinetDiagram, "TrackingRecommendation", UiText.TrackingRecommendation, 24, TextAnchor.MiddleCenter,
+				new Vector2(360f, 38f), new Vector2(36f, 115f), Arcade.Cyan, 18);
+			RefreshCabinetPositionDiagram(new AstroDXSettings());
+		}
+
+		void RefreshCabinetPositionDiagram(AstroDXSettings settings)
+		{
+			_cabinetDiagramMarker.anchoredPosition = new Vector2(
+				Mathf.Lerp(-130f, 215f, Mathf.InverseLerp(0.3f, 2f, settings.BoardDistance)),
+				Mathf.Lerp(-68f, 104f, Mathf.InverseLerp(-1f, 0.5f, settings.BoardVerticalOffset)));
+			_cabinetDiagramMarker.sizeDelta = Vector2.one * Mathf.Lerp(38f, 105f,
+				Mathf.InverseLerp(0.2f, 1.2f, settings.BoardRadius));
+			_cabinetDiagramReadout.text = $"{_labels.Get(UiText.BoardDistance)} {settings.BoardDistance:0.00} m  ·  " +
+				$"{_labels.Get(UiText.BoardHeight)} {settings.BoardVerticalOffset:+0.00;-0.00;0.00} m";
 		}
 
 		// Kept as direct children of the settings panel with the historic names: tests and the
@@ -1626,6 +2179,7 @@ namespace AstroDX.Runtime.Presentation
 				// Closing stays immediate; the popup is put back to rest first, so a half-finished
 				// open animation can never linger on the hidden panel.
 				EndPopupAnimation(_activeDropdown);
+				if (_activeDropdown == _radiusPopup) _radiusInput.DeactivateInputField();
 				UiBuilder.SetActive(_activeDropdown.gameObject, false);
 				_activeDropdown = null;
 			}
@@ -1752,6 +2306,9 @@ namespace AstroDX.Runtime.Presentation
 			if (settings == null)
 				return;
 
+			RefreshCabinetPositionDiagram(settings);
+			_settingsCategoryTitle.text = _labels.Get(CategoryNames[_settingsPage]);
+
 			void Value(UiText key, string value)
 			{
 				if (_settingValues.TryGetValue(key, out Text text))
@@ -1831,6 +2388,7 @@ namespace AstroDX.Runtime.Presentation
 				_ => UiText.TopHigh
 			}));
 			Value(UiText.MenuStyle, _labels.Get(settings.MenuStyle == 1 ? UiText.MenuMaimai : UiText.MenuSpatial));
+			_coverOpacityTrack.SetValue(settings.CoverArtOpacity);
 			Value(UiText.CoverOpacity, Percent(settings.CoverArtOpacity));
 			Value(UiText.MenuPalette, _labels.Get(settings.MenuPalette == 1 ? UiText.PaletteOfficialDx : UiText.PaletteStandard));
 		}
@@ -2452,6 +3010,8 @@ namespace AstroDX.Runtime.Presentation
 			if (!_labels.SetLanguage(Root, language))
 				return false;
 
+			_labels.ApplyFont(ArcadeDiscCanvas.transform);
+			_labels.ApplyFont(ArcadeUpperCanvas.transform);
 			foreach (var (getOption, labels) in _dropdownOptions.Values)
 				for (int i = 0; i < labels.Length; i++)
 					labels[i].text = getOption(i);
@@ -2485,14 +3045,14 @@ namespace AstroDX.Runtime.Presentation
 			if (panel != UiPanel.Settings)
 				UiBuilder.SetActive(_pauseEditor.gameObject, false);
 
-			UiBuilder.SetActive(_library.gameObject,    panel == UiPanel.Library);
+			UiBuilder.SetActive(_library.gameObject,    panel == UiPanel.Library || panel == UiPanel.ArcadeBrowse);
 			UiBuilder.SetActive(_difficulty.gameObject, panel == UiPanel.Difficulty);
 			UiBuilder.SetActive(_skins.gameObject,      panel == UiPanel.Skins);
 			UiBuilder.SetActive(_settings.gameObject,   panel == UiPanel.Settings);
 			if (panel == UiPanel.Settings && _settingsPage != 0)
 			{
 				_settingsPage = 0;
-				ApplySettingsPage(SettingsRowsPerPage);
+				ApplySettingsPage();
 			}
 			UiBuilder.SetActive(_pause.gameObject,      panel == UiPanel.Pause);
 			UiBuilder.SetActive(_results.gameObject,    panel == UiPanel.Results);
@@ -2509,6 +3069,7 @@ namespace AstroDX.Runtime.Presentation
 			// over TickMenuMotion. Activation itself (SetActive + Current) stays immediate and the
 			// old panel is already hidden by the SetActive calls above.
 			RefreshQuickNav();
+			UpdateArcadeCanvasVisibility();
 			BeginPanelIntro(PanelOf(panel));
 		}
 
@@ -2556,7 +3117,7 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Panel root of a UiPanel; null for None and for panels this build does not carry.</summary>
 		RectTransform PanelOf(UiPanel panel) => panel switch
 		{
-			UiPanel.Library => _library,
+			UiPanel.Library or UiPanel.ArcadeBrowse => _library,
 			UiPanel.Difficulty => _difficulty,
 			UiPanel.Skins => _skins,
 			UiPanel.Settings => _settings,
@@ -3089,6 +3650,8 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Starts the staggered fade-in for any row list (song list, skins list).</summary>
 		void BeginRowStagger(Button[] rows)
 		{
+			foreach (var item in _rowStagger)
+				if (item.Group != null) item.Group.alpha = 1f;
 			_rowStagger.Clear();
 			int beat = 0;
 			for (int i = 0; i < rows.Length; i++)

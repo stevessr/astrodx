@@ -495,14 +495,37 @@ namespace AstroDX.Runtime.Presentation
 			QueueCombine(chromeInstances, boxMesh, marqueeMtx, new Vector3(0f, 0f, 0.032f), Quaternion.identity, new Vector3(1.69f, 0.305f, 0.018f));
 			AddPart(marquee.transform, "MarqueeFace", boxMesh, marqueeFaceMat, new Vector3(0f, 0f, 0.041f), Quaternion.identity, new Vector3(1.63f, 0.27f, 0.008f));
 
+			// Rounded end caps follow the canopy instead of sticking out as thin flat plates.
+			Mesh wingMesh = CreateCylinderMesh("Cabinet2026.CanopyCap", 24);
+			kit.RegisterMesh(wingMesh);
 			for (int side = -1; side <= 1; side += 2)
 			{
-				Quaternion wingRot = Quaternion.Euler(0f, side * -18f, side * -6f);
-				Vector3 wingPos = new Vector3(side * 0.94f, -0.02f, 0.02f);
-				QueueCombine(pearlInstances, boxMesh, marqueeMtx, wingPos, wingRot, new Vector3(0.18f, 0.28f, 0.03f));
-				QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, marqueeMtx,
-					wingPos + wingRot * new Vector3(side * 0.085f, 0f, 0.015f), wingRot, new Vector3(0.022f, 0.26f, 0.022f));
+				Quaternion capRot = Quaternion.Euler(90f, side * -10f, 0f);
+				Vector3 cap = new Vector3(side * 0.855f, 0f, 0.015f);
+				QueueCombine(pearlInstances, wingMesh, marqueeMtx, cap, capRot, new Vector3(0.26f, 0.075f, 0.34f));
+				QueueCombine(gunmetalInstances, wingMesh, marqueeMtx, cap + Vector3.forward * 0.047f,
+					capRot, new Vector3(0.194f, 0.028f, 0.272f));
+				var accent = side < 0 ? evenLedInstances : oddLedInstances;
+				QueueCombine(accent, wingMesh, marqueeMtx, cap + Vector3.forward * 0.067f,
+					capRot, new Vector3(0.137f, 0.017f, 0.202f));
+				QueueCombine(chromeInstances, boxMesh, marqueeMtx, new Vector3(side * 0.867f, -0.193f, -0.015f),
+					Quaternion.Euler(0f, 0f, side * -9f), new Vector3(0.12f, 0.13f, 0.09f));
 			}
+			// Body-colour spine and a slim access panel connect the canopy and both stations.
+			// The detail stays in the gap, leaving the playfields and card readers unobstructed.
+			QueueCombine(pearlInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 1.13f, 0.140f),
+				Quaternion.identity, new Vector3(0.188f, 1.72f, 0.15f));
+			QueueCombine(gunmetalInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 1.11f, 0.219f),
+				Quaternion.identity, new Vector3(0.133f, 1.40f, 0.024f));
+			QueueCombine(darkGlassInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 1.32f, 0.236f),
+				Quaternion.identity, new Vector3(0.106f, 0.20f, 0.013f));
+			for (int i = 0; i < 4; i++)
+				QueueCombine(chromeInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 1.38f - i * 0.032f, 0.245f),
+					Quaternion.identity, new Vector3(0.072f, 0.007f, 0.007f));
+			QueueCombine(gunmetalInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 0.52f, 0.235f),
+				Quaternion.identity, new Vector3(0.14f, 0.255f, 0.048f));
+			QueueCombine(chromeInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 0.57f, 0.264f),
+				Quaternion.identity, new Vector3(0.084f, 0.018f, 0.010f));
 
 			// 2. LedStrips2026 (outer vertical neon tubes, center pillar strips, canopy bar, underglow)
 			var leds = new GameObject("LedStrips2026");
@@ -527,10 +550,10 @@ namespace AstroDX.Runtime.Presentation
 			coinSlot.transform.localPosition = coinPos;
 			Matrix4x4 coinMtx = Matrix4x4.TRS(coinPos, Quaternion.identity, Vector3.one);
 
-			QueueCombine(gunmetalInstances, boxMesh, coinMtx, Vector3.zero, Quaternion.identity, new Vector3(0.27f, 0.16f, 0.055f));
-			QueueCombine(chromeInstances, boxMesh, coinMtx, new Vector3(0f, 0f, 0.030f), Quaternion.identity, new Vector3(0.235f, 0.128f, 0.014f));
+			QueueCombine(gunmetalInstances, boxMesh, coinMtx, Vector3.zero, Quaternion.identity, new Vector3(0.186f, 0.18f, 0.055f));
+			QueueCombine(chromeInstances, boxMesh, coinMtx, new Vector3(0f, 0f, 0.030f), Quaternion.identity, new Vector3(0.164f, 0.145f, 0.014f));
 			QueueCombine(darkGlassInstances, boxMesh, coinMtx, new Vector3(0f, 0.026f, 0.039f), Quaternion.identity, new Vector3(0.155f, 0.021f, 0.007f));
-			AddPart(coinSlot.transform, "CoinSlotLed", boxMesh, coinLedMat, new Vector3(0f, -0.016f, 0.039f), Quaternion.identity, new Vector3(0.20f, 0.013f, 0.006f));
+			AddPart(coinSlot.transform, "CoinSlotLed", boxMesh, coinLedMat, new Vector3(0f, -0.016f, 0.039f), Quaternion.identity, new Vector3(0.14f, 0.013f, 0.006f));
 
 			// Credit pips under the slot: one per prepaid play (up to three).
 			for (int pip = 0; pip < 3; pip++)
@@ -547,12 +570,12 @@ namespace AstroDX.Runtime.Presentation
 			// 4. CenterCameraPod (twin overhead cameras + status LEDs + stereo speaker grilles)
 			var camPod = new GameObject("CenterCameraPod");
 			camPod.transform.SetParent(kitRoot.transform, false);
-			Vector3 camPos = new Vector3(0f, 1.78f, 0.15f);
+			Vector3 camPos = new Vector3(0f, 1.84f, 0.192f);
 			camPod.transform.localPosition = camPos;
 			Matrix4x4 camMtx = Matrix4x4.TRS(camPos, Quaternion.identity, Vector3.one);
 
-			QueueCombine(gunmetalInstances, boxMesh, camMtx, Vector3.zero, Quaternion.identity, new Vector3(0.24f, 0.21f, 0.085f));
-			QueueCombine(chromeInstances, boxMesh, camMtx, new Vector3(0f, 0.085f, 0.025f), Quaternion.identity, new Vector3(0.25f, 0.025f, 0.06f));
+			QueueCombine(gunmetalInstances, boxMesh, camMtx, Vector3.zero, Quaternion.identity, new Vector3(0.173f, 0.145f, 0.066f));
+			QueueCombine(chromeInstances, boxMesh, camMtx, new Vector3(0f, 0.060f, 0.025f), Quaternion.identity, new Vector3(0.180f, 0.019f, 0.06f));
 			for (int s = -1; s <= 1; s += 2)
 			{
 				Quaternion lensRot = Quaternion.Euler(78f, s * -16f, 0f);

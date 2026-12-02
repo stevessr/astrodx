@@ -54,8 +54,9 @@ namespace AstroDX.Runtime.Content
 		[Serializable]
 		sealed class TaloSong
 		{
-			public string title, type, _chartFile;
+			public string id, title, type, _chartFile;
 			public bool _isOrphan;
+			public string[] level;
 			public TaloInfo basic_info;
 		}
 		[Serializable]
@@ -64,7 +65,7 @@ namespace AstroDX.Runtime.Content
 		[Serializable]
 		sealed class WmcFeed { public WmcEntry[] entries; }
 		[Serializable]
-		sealed class WmcEntry { public string title, displayName, artist, shortid, versionFolder, folderName; }
+		sealed class WmcEntry { public string title, displayName, artist, shortid, versionFolder, folderName, image; internal OnlineCatalog.Difficulty[] ParsedLevels; }
 
 		internal const string TaloCharts = "https://cnb.cool/sulieripple/mai-charts/-/git/raw/main/charts/";
 
@@ -165,15 +166,50 @@ namespace AstroDX.Runtime.Content
 		{
 			public string id, slug, title, artist;
 			public InoteDiff[] difficulties;
+			public InoteMedia media;
 		}
+		[Serializable]
+		sealed class InoteMedia { public string cover_url; }
+
 		/// <summary>Reads AWMC's song index feed, the list the site's own download view shows.</summary>
 		internal static IReadOnlyList<OnlineCatalog.Entry> LoadWmc() =>
-			RequireSongs(BindWmc(JsonUtility.FromJson<WmcFeed>("{\"entries\":" + Fetch(WmcFeedUrl) + "}")));
+			RequireSongs(ParseWmc(Fetch(WmcFeedUrl)));
 
 		static readonly Regex WmcId = new(@"\A[0-9]{1,12}\z", RegexOptions.CultureInvariant, ParseTimeout);
 
 		/// <summary>Follows one redirect chain and reads the body into memory.</summary>
-		static string Fetch(string url)
+		internal const string Mai2Origin = "https://dw.moant.cn:34225";
+		internal const string Mai2Site = Mai2Origin + "/onecat/#/official";
+		internal static bool IsMai2Origin(Uri uri) => uri.Scheme == Uri.UriSchemeHttps &&
+			uri.Host == "dw.moant.cn" && uri.Port == 34225 && uri.UserInfo.Length == 0;
+
+		[Serializable]
+		sealed class Mai2Feed { public bool success; public TaloSong[] data; }
+
+		internal static IReadOnlyList<OnlineCatalog.Entry> LoadMai2() =>
+			RequireSongs(ParseMai2(Fetch(Mai2Origin + "/api/getMusicData", directMai2: true)));
+
+		internal static IReadOnlyList<OnlineCatalog.Entry> ParseMai2(string json)
+		{
+			var feed = JsonUtility.FromJson<Mai2Feed>(json);
+			var entries = new List<OnlineCatalog.Entry>();
+			var seen = new HashSet<string>(StringComparer.Ordinal);
+			if (feed?.success != true) return entries;
+			foreach (var song in feed.data ?? Array.Empty<TaloSong>())
+			{
+				if (song?.id == null || !WmcId.IsMatch(song.id) || !seen.Add(song.id) ||
+				    string.IsNullOrWhiteSpace(song.title))
+					continue;
+				string query = "musicId=" + song.id;
+				entries.Add(OnlineCatalog.Entry.Catalog("mai2:" + song.id, song.title.Trim(),
+					song.basic_info?.artist ?? "", Mai2Site, OnlineCatalog.DownloadPlan.ShopArchive,
+					Mai2Origin + "/api/downloadMusic?" + query + "&adx=1", TaloLevels(song.level))
+					.WithCover(Mai2Origin + "/api/chartFile?" + query + "&file=bg.png"));
+			}
+			return entries;
+		}
+
+		static string Fetch(string url, bool directMai2 = false)
 		{
 			var deadline = new CancellationTokenSource(TotalTimeoutMilliseconds);
 			var uri = new Uri(url);
@@ -181,7 +217,10 @@ namespace AstroDX.Runtime.Content
 			{
 				for (int redirects = 0; redirects <= MaxRedirects; redirects++)
 				{
+					if (directMai2 && !IsMai2Origin(uri))
+						throw new InvalidDataException("Mai2 catalog redirect left the approved origin.");
 					var request = (HttpWebRequest)WebRequest.Create(uri);
+					if (directMai2) request.Proxy = null;
 					request.AllowAutoRedirect = false;
 					request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
 					request.Timeout = request.ReadWriteTimeout = SocketTimeoutMilliseconds;
@@ -284,7 +323,7 @@ namespace AstroDX.Runtime.Content
 
 		/// <summary>Test hook: parse AWMC's song index JSON (a bare array).</summary>
 		internal static IReadOnlyList<OnlineCatalog.Entry> ParseWmc(string json) =>
-			BindWmc(JsonUtility.FromJson<WmcFeed>("{\"entries\":" + json + "}"));
+			BindWmcPayload(json);
 
 		static Dictionary<string, InoteSpec> _inoteSpecs;
 		static readonly Dictionary<string, InoteSpec> EmptyInoteSpecs = new(StringComparer.Ordinal);
@@ -384,11 +423,11 @@ namespace AstroDX.Runtime.Content
 				if (maidata == null || track == null)
 				{
 					// No verified file pair: keep the browser flow for this chart.
-					songs.Add(OnlineCatalog.Entry.Browser(title, artist, Inote + "/" + entry.slug, difficulties));
+					songs.Add(OnlineCatalog.Entry.Browser(title, artist, Inote + "/" + entry.slug, difficulties).WithCover(entry.media?.cover_url));
 					continue;
 				}
 				songs.Add(OnlineCatalog.Entry.Catalog("inote:" + entry.slug, title, artist, Inote + "/" + entry.slug,
-					OnlineCatalog.DownloadPlan.MaidataTrack, maidata + "|" + track, difficulties));
+					OnlineCatalog.DownloadPlan.MaidataTrack, maidata + "|" + track, difficulties).WithCover(entry.media?.cover_url));
 			}
 			return songs;
 		}
@@ -454,13 +493,44 @@ namespace AstroDX.Runtime.Content
 				string file = string.IsNullOrWhiteSpace(song._chartFile) ? song.title.Trim() : song._chartFile;
 				if (!seen.Add(file)) continue;
 				string artist = (song.type + " " + song.basic_info?.artist).Trim();
-				songs.Add(new OnlineCatalog.Entry("talobot:" + Sanitize(file),
+				songs.Add(OnlineCatalog.Entry.Catalog("talobot:" + Sanitize(file),
 					song.title.Trim(), artist, Talo + "?q=" + Uri.EscapeDataString(file),
 					OnlineCatalog.DownloadPlan.Archive,
-					TaloCharts + Uri.EscapeDataString(Sanitize(file) + ".adx") + "?download=true"));
+					TaloCharts + Uri.EscapeDataString(Sanitize(file) + ".adx") + "?download=true", TaloLevels(song.level))
+					.WithCover(Talo + "covers/" + Uri.EscapeDataString(Sanitize(file) + ".webp")));
 			}
 			return songs;
 		}
+
+		static OnlineCatalog.Difficulty[] TaloLevels(string[] levels)
+		{
+			var result = new List<OnlineCatalog.Difficulty>();
+			for (int i = 0; levels != null && i < levels.Length && i < 7; i++)
+				if (!string.IsNullOrWhiteSpace(levels[i]))
+					result.Add(new OnlineCatalog.Difficulty(OnlineCatalog.SlotName(i + 2), levels[i].Trim()));
+			return result.ToArray();
+		}
+
+		static IReadOnlyList<OnlineCatalog.Entry> BindWmcPayload(string json)
+		{
+			var entries = new List<WmcEntry>();
+			foreach (string item in EnumerateObjects(json))
+			{
+				var entry = JsonUtility.FromJson<WmcEntry>(item);
+				if (entry == null) continue;
+				var levels = new List<OnlineCatalog.Difficulty>();
+				foreach (Match match in WmcLevel.Matches(item))
+				{
+					int slot = match.Groups[1].Value[0] - '0';
+					levels.Add(new OnlineCatalog.Difficulty(OnlineCatalog.SlotName(slot), match.Groups[2].Value));
+				}
+				entry.ParsedLevels = levels.ToArray();
+				entries.Add(entry);
+			}
+			return BindWmc(new WmcFeed { entries = entries.ToArray() });
+		}
+
+		static readonly Regex WmcLevel = new("\"([1-7])\"\\s*:\\s*\\{\\s*\"raw\"\\s*:\\s*\"([0-9+?. |]+)\"", RegexOptions.CultureInvariant, ParseTimeout);
 
 		static IReadOnlyList<OnlineCatalog.Entry> BindWmc(WmcFeed feed)
 		{
@@ -479,10 +549,13 @@ namespace AstroDX.Runtime.Content
 				string download = folder.Length > 0 && name.Length > 0
 					? WmcApi + "api/download/" + folder + "/" + name + "/adx"
 					: null;
-				songs.Add(download == null
-					? new OnlineCatalog.Entry(title, First(entry.artist) ?? "", Wmc + "song/" + entry.shortid)
-					: new OnlineCatalog.Entry("awmc:" + entry.shortid, title, First(entry.artist) ?? "",
-						Wmc + "song/" + entry.shortid, OnlineCatalog.DownloadPlan.ShopArchive, download));
+				var item = download == null
+					? OnlineCatalog.Entry.Browser(title, First(entry.artist) ?? "", Wmc + "song/" + entry.shortid, entry.ParsedLevels)
+					: OnlineCatalog.Entry.Catalog("awmc:" + entry.shortid, title, First(entry.artist) ?? "",
+						Wmc + "song/" + entry.shortid, OnlineCatalog.DownloadPlan.ShopArchive, download, entry.ParsedLevels);
+				if (entry.image == "bg.jpg" || entry.image == "bg.png")
+					item.WithCover(WmcApi + "s/" + entry.shortid + "/" + entry.image);
+				songs.Add(item);
 			}
 			return songs;
 		}

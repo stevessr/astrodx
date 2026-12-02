@@ -15,6 +15,45 @@ namespace AstroDX.Tests
 	public sealed class CatalogMetadataRegressionTests
 	{
 		[Test]
+		public void Mai2CatalogUsesVerifiedOneCatHostAndNativeAdx()
+		{
+			var items = CommunityChartCatalog.ParseMai2(@"{
+				""success"":true,""data"":[{""id"":""10"",""title"":""Song"",""level"":[""5"",""7+""]},
+					{""id"":""../bad"",""title"":""Invalid""}]}");
+			Assert.That(items.Count, Is.EqualTo(1));
+			Assert.That(items[0].Key, Is.EqualTo("mai2:10"));
+			Assert.That(items[0].Difficulties[1].Level, Is.EqualTo("7+"));
+			Assert.That(items[0].DownloadUrl, Is.EqualTo("https://dw.moant.cn:34225/api/downloadMusic?musicId=10&adx=1"));
+			Assert.That(CommunityChartCatalog.IsMai2Origin(new Uri(items[0].CoverUrl)), Is.True);
+			Assert.That(CommunityChartCatalog.IsMai2Origin(new Uri("https://dw.moant.cn/api")), Is.False);
+		}
+
+		[Test]
+		public void WmcAndTaloSupplyDifficultyMetadata()
+		{
+			var awmc = CommunityChartCatalog.ParseWmc(@"[{""shortid"":""011630"",""title"":""Song"",""levels"":{""2"":{""raw"":""3.0"",""num"":3},""5"":{""raw"":""13+"",""num"":13.6}}}]")[0];
+			Assert.That(awmc.Difficulties.Count, Is.EqualTo(2));
+			Assert.That(awmc.Difficulties[1].Name, Is.EqualTo("Master"));
+			Assert.That(awmc.Difficulties[1].Level, Is.EqualTo("13+"));
+			var talo = CommunityChartCatalog.ParseTalo(@"[{""title"":""Song"",""level"":[""5"",""7"",""9"",""12+""]}]")[0];
+			Assert.That(talo.Difficulties.Count, Is.EqualTo(4));
+			Assert.That(talo.Difficulties[3].Level, Is.EqualTo("12+"));
+		}
+
+		[Test]
+		public void CatalogsExposeProviderCoverLinks()
+		{
+			const string id = "f82d5be9-8055-4a7c-a461-efe6cf07925d";
+			var majdata = CommunityChartCatalog.ParseMajdata("[{\"id\":\"" + id + "\",\"title\":\"Track\"}]");
+			Assert.That(majdata[0].CoverUrl, Is.EqualTo("https://majdata.net/api3/api/maichart/" + id + "/image"));
+			var wmc = CommunityChartCatalog.ParseWmc("[{\"shortid\":\"011630\",\"title\":\"Track\",\"image\":\"bg.png\"}]");
+			Assert.That(wmc[0].CoverUrl, Is.EqualTo("https://download.wmc.pub/s/011630/bg.png"));
+			var talo = CommunityChartCatalog.ParseTalo("[{\"title\":\"True Love Song\",\"_chartFile\":\"True Love Song\"}]");
+			Assert.That(talo[0].CoverUrl, Is.EqualTo("https://adx.talobot.top/covers/True%20Love%20Song.webp"));
+			Assert.That(new OnlineCatalog.Entry("Track", "Artist", "").WithCover("file:///local/cover.png").CoverUrl, Is.Null);
+		}
+
+		[Test]
 		public void InoteDifficultyTableReachesBrowserAndNativeEntriesInSlotOrder()
 		{
 			string page = FlightChunk("2d:", InoteCatalogBody());
