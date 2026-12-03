@@ -16,12 +16,15 @@ namespace AstroDX.Tests
 	{
 		GameObject root;
 		Camera camera;
+		Transform board;
 
 		[SetUp]
 		public void SetUp()
 		{
 			root = new GameObject("Maimai finishing");
 			camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
+			board = new GameObject("Board").transform;
+			board.SetParent(root.transform, false);
 		}
 
 		[TearDown]
@@ -92,6 +95,51 @@ namespace AstroDX.Tests
 				menu.TickMenuAnimations(1f / 60f);
 			Assert.That(badge.localScale, Is.EqualTo(Vector3.one).Within(0.001f),
 				"the pop settles back to rest");
+		}
+		[Test]
+		public void ResultsShowFiveStaggeredStarSlots()
+		{
+			var menu = new MenuUi(root.transform, camera);
+			menu.ShowPanel(UiPanel.Results);
+			Transform panel = menu.Root.Find("ResultsPanel");
+			Assert.That(panel.Find("DxStar0"), Is.Not.Null, "the results panel builds a star row");
+			Assert.That(panel.Find("DxStar4"), Is.Not.Null, "five slots, one per DX star");
+
+			menu.SetResults("Song", new ScoreSnapshot { DxScore = 300, MaxDxScore = 300 }, 100.0);
+			int lit = 0;
+			for (int i = 0; i < 5; i++)
+				if (panel.Find("DxStar" + i).gameObject.activeSelf)
+					lit++;
+			Assert.That(lit, Is.EqualTo(5), "a perfect DX score lights every star");
+			Assert.That(panel.Find("DxStar0").localScale.x, Is.EqualTo(1f),
+				"the stars start at rest, then the beats pop them in order");
+
+			menu.SetResults("Song", new ScoreSnapshot { DxScore = 273, MaxDxScore = 300 }, 96.0);
+			lit = 0;
+			for (int i = 0; i < 5; i++)
+				if (panel.Find("DxStar" + i).gameObject.activeSelf)
+					lit++;
+			Assert.That(lit, Is.EqualTo(GradePalette.GetDxStars(273, 300)),
+				"the row lights exactly as many stars as the ratio earns");
+		}
+
+		[Test]
+		public void MissBreaksTheCentreComboRedForABeat()
+		{
+			var visual = new BoardVisual(board, new VisualMaterialCache());
+			Transform combo = visual.Root.Find("CenterDisplay/CenterCombo");
+			visual.UpdateCenterDisplay(new ScoreSnapshot { Combo = 12 }, true);
+			Color healthy = combo.GetComponent<TextMesh>().color;
+
+			visual.UpdateCenterDisplay(new ScoreSnapshot { Combo = 0, Miss = 1 }, true);
+			Color broken = combo.GetComponent<TextMesh>().color;
+			Assert.That(broken.r, Is.GreaterThan(0.9f), "the break turns the count red");
+			Assert.That(broken, Is.Not.EqualTo(healthy));
+
+			for (int i = 0; i < 30; i++)
+				visual.Tick(1f / 60f);
+			Assert.That(combo.localPosition.x, Is.EqualTo(0f).Within(0.0001f),
+				"the shake settles back on the centre line");
 		}
 	}
 }

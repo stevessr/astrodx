@@ -74,6 +74,7 @@ namespace AstroDX.Runtime.Presentation
 		CabinetRightMirror _rightMirror;
 
 		public bool Valid => _instance != null;
+		internal Transform CoinInlet { get; }
 
 		/// <summary>Current 2026 visual edition theme applied to the cabinet.</summary>
 		public CabinetTheme2026 Theme { get; private set; } = CabinetTheme2026.Circle2026;
@@ -99,7 +100,10 @@ namespace AstroDX.Runtime.Presentation
 
 				PrepareHierarchy(instance);
 				_buttonAnimation = CabinetButtonAnimation.Create(instance.transform);
-				_kit = Cabinet2026Builder.Build(instance.transform, PearlWhite, Gunmetal, ChromeTrim, CreateLitMaterial, CreateUnlitMaterial);
+				_kit = Cabinet2026Builder.Build(instance.transform, PearlWhite, Gunmetal, ChromeTrim, CreateUnlitMaterial);
+				foreach (var child in instance.GetComponentsInChildren<Transform>(true))
+					if (child.name == "CoinInlet") { CoinInlet = child; break; }
+
 				ApplyTheme(CabinetTheme2026.Circle2026);
 			}
 		}
@@ -248,6 +252,14 @@ namespace AstroDX.Runtime.Presentation
 				string objectName = all[i].name;
 				if (objectName.StartsWith("Touch Hitbox") || objectName.StartsWith("Button Hitbox"))
 					all[i].gameObject.SetActive(false);
+				else if (objectName is "Side Box Front" or "Enter" or "Select" or
+				         "Button 1" or "Button 2" or "Button 3" or "Button 4")
+				{
+					// Replace the imported generic front controls, not the cabinet shell.
+					var oldCentre = all[i].GetComponent<Renderer>();
+					if (oldCentre != null)
+						oldCentre.enabled = false;
+				}
 				else if (objectName == "Display P1")
 				{
 					BlankScreen(all[i]);

@@ -127,6 +127,8 @@ namespace AstroDX.Runtime
         public int FastCount;
         public int LateCount;
         public double Achievement;
+        public double AchievementFrom101;
+        public double AchievementFrom100;
         public ClearStatus ClearStatus;
     }
 
@@ -145,12 +147,7 @@ namespace AstroDX.Runtime
         public double HoldReleaseGrace = 0.080;
         public int SlideSkipTolerance = 1;
 
-        /// <summary>
-        ///     Developer "wide window" multiplier (1 = the shipped judgement). It stretches every
-        ///     timing window, hold grace and slide tolerance the engine compares against, so a
-        ///     developer on a slow machine can still clear notes while debugging. It never changes the
-        ///     charts themselves: turning it off restores the standard judgement exactly.
-        /// </summary>
+        /// <summary>Assisted outer timing window and HOLD release grace (1 = standard).</summary>
         public double WideWindowScale = 1.0;
     }
 
@@ -159,12 +156,15 @@ namespace AstroDX.Runtime
         public readonly ulong Held;
         public readonly ulong Pressed;
         public readonly ulong Released;
+        // Reacquired depth contacts: valid only for sustaining an already-started HOLD.
+        public readonly ulong HoldContinuity;
 
-        public SensorFrame(ulong held, ulong pressed, ulong released)
+        public SensorFrame(ulong held, ulong pressed, ulong released, ulong holdContinuity = 0)
         {
             Held = held;
             Pressed = pressed;
             Released = released;
+            HoldContinuity = holdContinuity;
         }
 
         public bool IsHeld(int sensor) => (Held & (1UL << sensor)) != 0;
@@ -173,7 +173,7 @@ namespace AstroDX.Runtime
 
     public struct ContactSample
     {
-        // Stable per-source IDs: hands 0..9; mouse 10; touchscreen 11..30.
+        // Globally unique within gameplay; see InputHub for the ID ranges.
         public int Id;
         public Vector3 WorldPosition;
         public bool IsDown;

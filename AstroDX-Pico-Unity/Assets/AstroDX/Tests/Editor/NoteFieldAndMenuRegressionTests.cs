@@ -70,6 +70,16 @@ namespace AstroDX.Tests
 				Assert.That(pauseLocal.y, Is.EqualTo(local.y * 2.25f / UiTheme.DesignHeight).Within(0.003f));
 				Assert.That(pauseLocal.z, Is.LessThan(0f));
 				Assert.That(hud.PauseCanvas, Is.Not.SameAs(hud.Canvas));
+				Assert.That(Vector3.Dot(board.position - button.transform.position, board.forward), Is.EqualTo(0.15f).Within(0.001f));
+				hud.SetPauseVisible(false);
+				hud.ShowResumeCount(3);
+				var countdown = root.transform.Find("AstroDXResumeCountdown");
+				Assert.That(countdown.gameObject.activeSelf, Is.True);
+				Assert.That(hud.PauseCanvas.gameObject.activeSelf, Is.False);
+				hud.ShowResumeCount(1);
+				Assert.That(countdown.Find("CountdownNumber").GetComponent<UnityEngine.UI.Text>().text, Is.EqualTo("1"));
+				hud.ShowResumeCount(0);
+				Assert.That(countdown.gameObject.activeSelf, Is.False);
 				int pauses = 0;
 				hud.PauseRequested = () => pauses++;
 				button.onClick.Invoke();
@@ -320,11 +330,12 @@ namespace AstroDX.Tests
 			Assert.That(hitRadius, Is.EqualTo(1.0f).Within(0.02f));
 		}
 
-		[Test]
-		public void HoldNotesRenderAnElongatedRadialBodyBetweenTailAndHead()
+		[TestCase(false)]
+		[TestCase(true)]
+		public void HoldNotesRenderAnElongatedRadialBodyBetweenTailAndHead(bool cabinet)
 		{
 			var materials = new VisualMaterialCache();
-			var field = new NoteFieldRenderer(board, new SkinService(), UiTheme.Font, materials);
+			var field = new NoteFieldRenderer(board, new SkinService(), UiTheme.Font, materials) { UseCabinetNoteArt = cabinet };
 
 			var chart = new RhythmChart
 			{
@@ -348,16 +359,24 @@ namespace AstroDX.Tests
 			Transform noteFieldRoot = board.Find("NoteField");
 			int activeSprites = 0;
 			float maxLength = 0f;
+			int sliced = 0;
 			for (int i = 0; i < noteFieldRoot.childCount; i++)
 			{
 				var sr = noteFieldRoot.GetChild(i).GetComponent<SpriteRenderer>();
 				if (sr != null && sr.enabled)
 				{
 					activeSprites++;
-					maxLength = Mathf.Max(maxLength, sr.transform.localScale.y);
+					if (sr.drawMode == SpriteDrawMode.Sliced)
+					{
+						sliced++;
+						Assert.That(sr.sprite.border.y, Is.GreaterThan(0f));
+					}
+					maxLength = Mathf.Max(maxLength, sr.transform.localScale.y *
+						(sr.drawMode == SpriteDrawMode.Sliced ? sr.size.y : 1f));
 				}
 			}
 
+			Assert.That(sliced, Is.EqualTo(cabinet ? 2 : 0));
 			Assert.That(activeSprites, Is.GreaterThanOrEqualTo(3)); // Head + Body + Progress
 			Assert.That(maxLength, Is.GreaterThan(0.6f)); // Elongated radial body along the lane
 		}
@@ -1012,19 +1031,89 @@ namespace AstroDX.Tests
 			sourceGo.transform.SetParent(root.transform, false);
 			var source = sourceGo.GetComponent<AudioSource>();
 
-			using var player = new HitSoundPlayer(source);
+			using var player = new HitSoundPlayer(source, _ => null);
 			Assert.That(player.TapClip, Is.Not.Null);
 			Assert.That(player.ExClip, Is.Not.Null);
 			Assert.That(player.BreakClip, Is.Not.Null);
 			Assert.That(player.TouchClip, Is.Not.Null);
 			Assert.That(player.SlideClip, Is.Not.Null);
 			Assert.That(player.ButtonTickClip, Is.Not.Null);
+			foreach (CabinetCue cue in Enum.GetValues(typeof(CabinetCue)))
+			{
+				var clip = player.CabinetCueClip(cue);
+				Assert.That(clip.name, Is.EqualTo("Cabinet_" + cue));
+				var samples = new float[clip.samples];
+				Assert.That(clip.GetData(samples, 0), Is.True);
+				Assert.That(Array.Exists(samples, sample => Mathf.Abs(sample) > 0.05f), Is.True);
+				Assert.That(Array.TrueForAll(samples, sample => Mathf.Abs(sample) <= 1f), Is.True);
+			}
 
 			player.PlayJudgement(new Judgement(0, NoteKind.Tap, NoteFlags.None, JudgeGrade.CriticalPerfect, 0.0), 0.85f);
 			player.PlayJudgement(new Judgement(1, NoteKind.Tap, NoteFlags.Break, JudgeGrade.Perfect, 0.02), 0.85f);
 			player.PlayJudgement(new Judgement(2, NoteKind.Touch, NoteFlags.None, JudgeGrade.Great, -0.04), 0.85f);
 			player.PlayJudgement(new Judgement(3, NoteKind.Slide, NoteFlags.None, JudgeGrade.Miss, 0.20), 0.85f);
 			player.PlayButtonTick(0.85f);
+		}
+
+		[TestCase(true, AppPhase.Library, UiPanel.Library, CabinetMusic.MenuResource)]
+		[TestCase(true, AppPhase.Library, UiPanel.ArcadeBrowse, CabinetMusic.MenuResource)]
+		[TestCase(true, AppPhase.Results, UiPanel.Results, CabinetMusic.ResultsResource)]
+		[TestCase(true, AppPhase.Paused, UiPanel.Pause, null)]
+		[TestCase(true, AppPhase.Playing, UiPanel.None, null)]
+		[TestCase(true, AppPhase.Library, UiPanel.Loading, null)]
+		[TestCase(false, AppPhase.Results, UiPanel.Results, null)]
+		public void CabinetMusicIsIsolatedFromChartPlayback(bool cabinet, AppPhase phase, UiPanel panel, string resource)
+		{
+			Assert.That(CabinetMusic.ResourceFor(cabinet, phase, panel), Is.EqualTo(resource));
+		}
+
+		[TestCase(NoteKind.Touch, NoteFlags.Fireworks, JudgeGrade.Perfect, true, true)]
+		[TestCase(NoteKind.TouchHold, NoteFlags.Fireworks, JudgeGrade.Good, true, true)]
+		[TestCase(NoteKind.Touch, NoteFlags.Fireworks, JudgeGrade.Miss, true, false)]
+		[TestCase(NoteKind.Touch, NoteFlags.Fireworks, JudgeGrade.Perfect, false, false)]
+		[TestCase(NoteKind.Touch, NoteFlags.None, JudgeGrade.Perfect, true, false)]
+		[TestCase(NoteKind.Tap, NoteFlags.Fireworks, JudgeGrade.Perfect, true, false)]
+		public void CabinetFireworksCueRequiresFlaggedSuccessfulTouch(NoteKind kind, NoteFlags flags, JudgeGrade grade,
+			bool cabinet, bool audible)
+		{
+			using var player = new HitSoundPlayer(null, _ => null);
+			var hit = new Judgement(0, kind, flags, grade, 0);
+			Assert.That(player.ResolveTouchFireworks(in hit, cabinet), Is.SameAs(audible ? player.TouchFireworksClip : null));
+		}
+
+		[TestCase(ClearStatus.Failed, null)]
+		[TestCase(ClearStatus.Clear, null)]
+		[TestCase(ClearStatus.FullCombo, CabinetCue.FullCombo)]
+		[TestCase(ClearStatus.FullComboPlus, CabinetCue.FullCombo)]
+		[TestCase(ClearStatus.AllPerfect, CabinetCue.AllPerfect)]
+		[TestCase(ClearStatus.AllPerfectPlus, CabinetCue.AllPerfect)]
+		public void CabinetFinishCuesFollowTheEarnedCelebration(ClearStatus status, CabinetCue? cue)
+		{
+			Assert.That(HitSoundPlayer.CabinetFinishCue(status), Is.EqualTo(cue));
+		}
+
+		[Test]
+		public void CabinetAudioOverridesAreModeScopedAndMissingCuesFallBack()
+		{
+			var licensedClip = AudioClip.Create("Fixture", 32, 1, 44100, false);
+			try
+			{
+				using (var player = new HitSoundPlayer(null, key =>
+					key == HitSoundPlayer.CabinetAudioResourceFolder + "HitTap"
+					|| key == HitSoundPlayer.CabinetAudioResourceFolder + "Cabinet_Confirm" ? licensedClip : null))
+				{
+					Assert.That(player.ResolveClip(player.TapClip, true), Is.SameAs(licensedClip));
+					Assert.That(player.ResolveClip(player.TapClip, false), Is.SameAs(player.TapClip));
+					Assert.That(player.ResolveClip(player.SlideClip, true), Is.SameAs(player.SlideClip));
+					Assert.That(player.CabinetCueClip(CabinetCue.Confirm), Is.SameAs(licensedClip));
+					Assert.That(player.CabinetCueClip(CabinetCue.Result).name, Is.EqualTo("Cabinet_Result"));
+				}
+				Assert.That(licensedClip != null, Is.True, "The player does not own replacement assets");
+			}
+			finally
+			{
+				UnityEngine.Object.DestroyImmediate(licensedClip);
+			}
 		}
 
 		[Test]
@@ -1215,6 +1304,107 @@ namespace AstroDX.Tests
 			Assert.That(outline, Is.Not.Null);
 			Assert.That(outline.color.r, Is.EqualTo(NotePalette.ExHalo.r).Within(0.02f));
 			Assert.That(outline.color.g, Is.EqualTo(NotePalette.ExHalo.g).Within(0.02f));
+		}
+
+		[Test]
+		public void CabinetHudHidesDuplicateScoreButKeepsStatusAndPause()
+		{
+			var hud = new HudUi(root.transform, camera);
+			hud.SetVisible(true);
+			hud.SetCabinetHud(true);
+			foreach (var name in new[] { "Title", "Achievement", "AchievementLabel", "Rank", "Dx", "Combo", "ComboMax" })
+				Assert.That(hud.Root.Find(name).gameObject.activeSelf, Is.False, name);
+			Assert.That(hud.Root.Find("Status").gameObject.activeInHierarchy, Is.True);
+			Assert.That(hud.PauseCanvas.gameObject.activeInHierarchy, Is.True);
+			hud.SetCabinetHud(false);
+			Assert.That(hud.Root.Find("Achievement").gameObject.activeInHierarchy, Is.True);
+		}
+
+		[Test]
+		public void CabinetFinishBannerReplacesComboOnlyForEarnedStreaks()
+		{
+			var visual = new BoardVisual(board);
+			var banner = visual.Root.Find("CabinetFinish");
+			Assert.That(visual.ShowCabinetFinishBanner(ClearStatus.Clear), Is.False);
+			Assert.That(banner.gameObject.activeSelf, Is.False);
+			Assert.That(visual.ShowCabinetFinishBanner(ClearStatus.FullCombo), Is.True);
+			Assert.That(banner.GetComponent<TextMesh>().text, Is.EqualTo("FULL\nCOMBO"));
+			var wave = visual.Root.Find("CabinetFinishWave0").GetComponent<MeshRenderer>();
+			Assert.That(wave.enabled, Is.False);
+			visual.AnimateCabinetFinishBanner(0.95f);
+			Assert.That(wave.enabled, Is.True);
+			visual.AnimateCabinetFinishBanner(2.2f);
+			Assert.That(wave.enabled, Is.False);
+			visual.UpdateCenterDisplay(default, true, true);
+			Assert.That(visual.Root.Find("CenterDisplay").gameObject.activeSelf, Is.False);
+			visual.HideCabinetFinishBanner();
+			visual.UpdateCenterDisplay(default, true, true);
+			Assert.That(banner.gameObject.activeSelf, Is.False);
+			Assert.That(visual.Root.Find("CenterDisplay").gameObject.activeSelf, Is.True);
+		}
+
+		[Test]
+		public void CabinetJudgementStripTracksLiveCountsAndHidesOffPlay()
+		{
+			var visual = new BoardVisual(board);
+			var strip = visual.Root.Find("CabinetJudgementStrip");
+			var score = new ScoreSnapshot { CriticalPerfect = 12, Perfect = 11, Great = 3, Good = 2, Miss = 1 };
+			visual.UpdateCenterDisplay(in score, true);
+			Assert.That(strip.gameObject.activeSelf, Is.False);
+			visual.SetCabinetPlayfield(true);
+			visual.UpdateCenterDisplay(in score, true, true, CabinetCenterMode.Off);
+			Assert.That(strip.gameObject.activeInHierarchy, Is.True);
+			var expected = new[] { "12", "11", "3", "2", "1" };
+			for (int i = 0; i < expected.Length; i++)
+				Assert.That(strip.Find($"Grade{i}/Count").GetComponent<TextMesh>().text, Is.EqualTo(expected[i]));
+			visual.UpdateCenterDisplay(in score, false, true);
+			Assert.That(strip.gameObject.activeSelf, Is.False);
+			visual.UpdateCenterDisplay(in score, true, true);
+			visual.ShowCabinetFinishBanner(ClearStatus.FullCombo);
+			Assert.That(strip.gameObject.activeSelf, Is.False);
+		}
+
+		[Test]
+		public void CabinetCenterModesDoNotReplaceTheNormalModeHud()
+		{
+			var visual = new BoardVisual(board);
+			var center = visual.Root.Find("CenterDisplay");
+			var sub = center.Find("CenterSub").GetComponent<TextMesh>();
+			var score = new ScoreSnapshot { Combo = 16, Achievement = 30, AchievementFrom100 = 99.5,
+				AchievementFrom101 = 100.5, DxScore = 43 };
+			visual.UpdateCenterDisplay(in score, true, true, CabinetCenterMode.Type1);
+			Assert.That(sub.text, Is.EqualTo("99.5000%"));
+			Assert.That(center.Find("CenterCombo").gameObject.activeSelf, Is.False);
+			visual.UpdateCenterDisplay(in score, true, true, CabinetCenterMode.Type2);
+			Assert.That(sub.text, Is.EqualTo("100.5000%"));
+			visual.UpdateCenterDisplay(in score, true, true, CabinetCenterMode.DxScore);
+			Assert.That(sub.text, Is.EqualTo("DX 43"));
+			visual.UpdateCenterDisplay(in score, true, true, CabinetCenterMode.Off);
+			Assert.That(center.gameObject.activeSelf, Is.False);
+			visual.UpdateCenterDisplay(in score, true, false, CabinetCenterMode.Off);
+			Assert.That(center.gameObject.activeSelf, Is.True);
+		}
+
+		[Test]
+		public void CabinetRimReplacesTheWideGuideButRespectsSkinArt()
+		{
+			var visual = new BoardVisual(board);
+			var wide = visual.Root.Find("TapRing").GetComponent<MeshRenderer>();
+			var thin = visual.Root.Find("CabinetJudgementRim").GetComponent<MeshRenderer>();
+			Assert.That(wide.enabled && !thin.enabled, Is.True);
+			visual.SetCabinetPlayfield(true);
+			Assert.That(thin.enabled && !wide.enabled, Is.True);
+			var sprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 1, 1), new Vector2(0.5f, 0.5f));
+			try
+			{
+				visual.SetSkinRing(sprite);
+				Assert.That(!thin.enabled && !wide.enabled, Is.True);
+				visual.SetSkinRing(null);
+				Assert.That(thin.enabled && !wide.enabled, Is.True);
+				visual.SetCabinetPlayfield(false);
+				Assert.That(wide.enabled && !thin.enabled, Is.True);
+			}
+			finally { UnityEngine.Object.DestroyImmediate(sprite); }
 		}
 
 		[Test]

@@ -1,10 +1,23 @@
 using AstroDX.Runtime;
+using AstroDX.Runtime.Presentation;
 using NUnit.Framework;
 
 namespace AstroDX.Tests
 {
     public sealed class SlideRegressionTests
     {
+        [Test]
+        public void CabinetChevronDensityDoesNotChangeJudgementGeometry()
+        {
+            var geometry = Engine(SlideShape.StraightLine).Chart.Notes[0].Geometry;
+            var checkpoints = geometry.Checkpoints;
+            var standard = SlidePathBake.Build(geometry);
+            var cabinet = SlidePathBake.Build(geometry, denseArrows: true);
+            Assert.That(cabinet.ArrowPoints.Length, Is.GreaterThan(standard.ArrowPoints.Length));
+            Assert.That(cabinet.EndPoint, Is.EqualTo(standard.EndPoint));
+            Assert.That(geometry.Checkpoints, Is.SameAs(checkpoints));
+        }
+
         [Test]
         public void TraversingTheWholePathFarTooEarlyDoesNotAwardPerfectAtTheEnd()
         {

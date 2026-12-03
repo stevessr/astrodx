@@ -26,7 +26,38 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
-		public void CabinetDrawsACentreCoinSlotWithCreditPips()
+		public void CoinPickupSnapsThenPaysOnceOnTrackedRelease()
+		{
+			var pickup = new CoinPickup.Interaction();
+			Vector3 box = Vector3.zero, inlet = Vector3.right;
+			Assert.That(pickup.Step(true, false, box, box, inlet), Is.False);
+			Assert.That(pickup.Step(true, true, box, box, inlet), Is.False);
+			Assert.That(pickup.Held, Is.True);
+			Assert.That(pickup.Step(true, true, inlet, box, inlet), Is.False);
+			Assert.That(pickup.Snapped, Is.True);
+			Assert.That(pickup.Step(true, false, inlet, box, inlet), Is.True);
+			Assert.That(pickup.Step(true, false, inlet, box, inlet), Is.False);
+		}
+
+		[Test]
+		public void CoinTrackingLossCannotPayOrRegrabWithoutOpening()
+		{
+			var pickup = new CoinPickup.Interaction();
+			Vector3 box = Vector3.zero, inlet = Vector3.right;
+			pickup.Step(true, true, box, box, inlet);
+			pickup.Step(true, true, inlet, box, inlet);
+			Assert.That(pickup.Snapped, Is.True);
+			Assert.That(pickup.Step(false, false, inlet, box, inlet), Is.False);
+			Assert.That(pickup.Step(true, true, box, box, inlet), Is.False);
+			Assert.That(pickup.Held, Is.False);
+			pickup.Step(true, false, box, box, inlet);
+			pickup.Step(true, true, box, box, inlet);
+			Assert.That(pickup.Held, Is.True);
+			Assert.That(pickup.Step(true, false, box, box, inlet), Is.False);
+		}
+
+		[Test]
+		public void CabinetDrawsSharedChinaQrControlsAboveTheVerticalCoinDoor()
 		{
 			_root = new GameObject("coin fixture");
 			var cabinet = CabinetVisual.Create(_root.transform);
@@ -37,8 +68,25 @@ namespace AstroDX.Tests
 				Assert.That(cabinet.Valid, Is.True, cabinet.MissingReason);
 				Transform kit = _root.transform.Find("AstroDXCabinet/Cabinet2026Kit");
 				Assert.That(kit, Is.Not.Null);
-				Transform slot = kit.Find("CoinSlot2026");
+				Transform slot = kit.Find("ChinaCentrePanel/CoinSlot2026");
 				Assert.That(slot, Is.Not.Null, "the middle of the cabinet needs its coin slot");
+				var centre = slot.parent;
+				var qr = centre.Find("SharedQrReader");
+				Assert.That(centre.Find("WhiteServicePlate"), Is.Not.Null);
+				Assert.That(qr, Is.Not.Null);
+				Assert.That(qr.localPosition.x, Is.EqualTo(0f));
+				Assert.That(qr.localPosition.y, Is.GreaterThan(slot.localPosition.y));
+				Assert.That(qr.Find("ScanWindow"), Is.Not.Null);
+				Assert.That(qr.Find("LeftSelectKey").localPosition.x, Is.GreaterThan(0f));
+				Assert.That(qr.Find("RightSelectKey").localPosition.x, Is.LessThan(0f));
+				Assert.That(kit.parent.Find("Side Box Front").GetComponent<Renderer>().enabled, Is.False);
+				Assert.That(kit.Find("CardReaderP1"), Is.Null);
+				Assert.That(kit.Find("CardReaderP2"), Is.Null);
+				var door = slot.Find("VerticalCoinDoor");
+				Assert.That(door.localScale.y, Is.GreaterThan(door.localScale.x));
+				Assert.That(slot.Find("CoinInlet").localPosition.y,
+					Is.GreaterThan(slot.Find("CoinReturn").localPosition.y));
+
 				Assert.That(slot.Find("CoinSlotLed"), Is.Not.Null, "the slot needs its LED bar");
 				Assert.That(slot.Find("CoinPip0"), Is.Not.Null);
 				Assert.That(slot.Find("CoinPip1"), Is.Not.Null);

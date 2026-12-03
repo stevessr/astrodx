@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace AstroDX.Runtime.Presentation
 {
-	public enum HitEffectStyle { Standard, Star, Prism, Pulse }
+	public enum HitEffectStyle { Standard, Star, Prism, Pulse, CabinetFirework }
 	/// <summary>
 	///     Judgement burst feedback (break gold burst, EX tint, mine red, plain hit pop) rendered as
 	///     pooled sprites. Per-frame work touches only slots currently animating; no allocations.
@@ -34,6 +34,16 @@ namespace AstroDX.Runtime.Presentation
 		{
 			_pool    = new SpritePool(parent, "Burst", sortingOrder, spriteMaterial);
 			_entries = new Entry[PoolSize];
+		}
+
+		public static bool IsSuccessfulTouchFirework(in Judgement judgement) =>
+			judgement.Grade != JudgeGrade.Miss
+			&& (judgement.Kind is NoteKind.Touch or NoteKind.TouchHold)
+			&& (judgement.Flags & NoteFlags.Fireworks) != 0;
+
+		public void PushCabinetFirework(in Vector2 position)
+		{
+			SpawnEntry(position, new Color(1f, 0.76f, 0.24f), 0.34f, 0.53f, HitEffectStyle.CabinetFirework);
 		}
 
 		public void Push(in Judgement judgement, in Vector2 position, bool dxEffects) => Push(in judgement, in position, dxEffects ? HitEffectStyle.Star : HitEffectStyle.Standard);
@@ -86,13 +96,14 @@ namespace AstroDX.Runtime.Presentation
 				HitEffectStyle.Star => ProceduralArt.Shape.Star,
 				HitEffectStyle.Prism => ProceduralArt.Shape.Square,
 				HitEffectStyle.Pulse => ProceduralArt.Shape.RingThin,
+				HitEffectStyle.CabinetFirework => ProceduralArt.Shape.CabinetFirework,
 				_ => ProceduralArt.Shape.Glow
 			});
 			glow.color   = entry.Color;
 			glow.sortingOrder = effect != HitEffectStyle.Standard ? 9 : 7;
 			glow.transform.localRotation = Quaternion.identity;
 
-			ring.enabled = true;
+			ring.enabled = effect != HitEffectStyle.CabinetFirework;
 			ring.sprite  = ProceduralArt.Get(ProceduralArt.Shape.RingThin);
 			ring.color   = Color.Lerp(entry.Color, Color.white, 0.45f);
 			ring.sortingOrder = 8;
@@ -128,6 +139,8 @@ namespace AstroDX.Runtime.Presentation
 				if (entry.Effect == HitEffectStyle.Star || entry.Effect == HitEffectStyle.Prism)
 					entry.Glow.transform.localRotation = Quaternion.Euler(0f, 0f,
 						entry.Effect == HitEffectStyle.Prism ? 45f + progress * 90f : progress * 65f);
+				if (entry.Effect == HitEffectStyle.CabinetFirework)
+					entry.Glow.transform.localRotation = Quaternion.Euler(0f, 0f, 12f + 24f * progress);
 				var color = entry.Color;
 				color.a = (1f - progress) * 0.9f;
 				entry.Glow.color = color;

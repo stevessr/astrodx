@@ -76,17 +76,21 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
-		public void MenuAnimationTickIsSafeBeforeAnyResultIsSet()
+		public void HiddenDiscSkipsTransformWritesAndResumesAtTheSharedTime()
 		{
 			var menu = new MenuUi(root.transform, camera);
 			Transform disc = menu.Root.Find("LibraryPanel/TrackCard/CoverFrame/Disc");
 
-			menu.TickMenuAnimations(0f); // a zero delta is a no-op
+			menu.ShowPanel(UiPanel.Settings);
+			Assert.That(disc.gameObject.activeInHierarchy, Is.False);
+			menu.TickMenuAnimations(0.25f);
 			Assert.That(disc.localEulerAngles.z, Is.EqualTo(0f).Within(0.0001f));
 
+			menu.ShowPanel(UiPanel.Library);
+			Assert.That(disc.gameObject.activeInHierarchy, Is.True);
 			menu.TickMenuAnimations(0.25f);
 			Assert.That(disc.localEulerAngles.z,
-				Is.EqualTo(MenuUi.DiscSpinDegreesPerSecond * 0.25f).Within(0.01f));
+				Is.EqualTo(MenuUi.DiscSpinDegreesPerSecond * 0.50f).Within(0.01f));
 
 			// No result has been shown yet, so the counter must stay untouched.
 			Assert.That(menu.Root.Find("ResultsPanel/Achievement").GetComponent<Text>().text,

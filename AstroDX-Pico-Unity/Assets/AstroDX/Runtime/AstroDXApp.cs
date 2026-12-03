@@ -28,6 +28,7 @@ namespace AstroDX.Runtime
 		enum ContentOperation { Scan, ImportInbox, ImportOnline }
 #if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 		float _nextOnlineInboxCheck;
+		bool _onlineInboxProbePending;
 #endif
 #if UNITY_ANDROID
 		readonly Queue<Guid> _pendingOnlineSongs = new();
@@ -63,6 +64,7 @@ namespace AstroDX.Runtime
 		SkinService        _skin;
 		CoverArtLoader     _coverLoader;
 		HitSoundPlayer     _hitSounds;
+		CabinetMusic _cabinetMusic;
 		BoardVisual        _boardVisual;
 		NoteFieldRenderer  _field;
 		MenuUi             _menu;
@@ -88,6 +90,10 @@ namespace AstroDX.Runtime
 		SongRecord       _song;
 		DifficultyRecord _difficulty;
 		AudioClip        _clip;
+		bool _practiceRun;
+		bool _tutorialRun;
+		double _resumeAt;
+		bool _assistedRun;
 		SongRecord       _clipSong; // owner of the cached decoded clip (retry reuse)
 
 		bool _built;
@@ -123,6 +129,9 @@ namespace AstroDX.Runtime
 		bool SurfaceSnapAvailable => SurfaceSnapRequest != null && SurfaceSnapTake != null;
 
 		public AppPhase Phase => _phase.Current;
+
+		CoinPickup _coinPickup;
+		Action _onPickedCoin;
 
 		void Start() => Build();
 
@@ -195,6 +204,8 @@ namespace AstroDX.Runtime
 			// UI.
 			var uiParent = new GameObject("AstroDXUiRoot").transform;
 			_menu = new MenuUi(uiParent, sceneCamera);
+			_coinPickup = new CoinPickup(uiParent, sceneCamera);
+			_onPickedCoin = _menu.InsertPickedCoin;
 			_menu.SetRecords(_records);
 			_menu.SetCoverLoader(_coverLoader);
 			_hud  = new HudUi(uiParent, sceneCamera);
@@ -202,6 +213,27 @@ namespace AstroDX.Runtime
 			_menu.SetLanguage(_settings.Language);
 			_hud.SetLanguage(_settings.Language);
 			HookMenuCallbacks();
+			_menu.SetCabinetUpperAdditive(_settings.CabinetUpperAdditive);
+			_menu.SetCabinetCenterMode(_settings.CabinetCenter);
+			_menu.SetCabinetSensorGuide(_settings.CabinetSensorGuide);
+			_menu.CabinetSensorGuideToggle = () =>
+			{
+				_settings.CabinetSensorGuide = !_settings.CabinetSensorGuide;
+				_settings.Save();
+				_menu.SetCabinetSensorGuide(_settings.CabinetSensorGuide);
+			};
+			_menu.CabinetCenterModeCycle = () =>
+			{
+				_settings.CabinetCenter = (CabinetCenterMode)(((int)_settings.CabinetCenter + 1) % ((int)CabinetCenterMode.Off + 1));
+				_settings.Save();
+				_menu.SetCabinetCenterMode(_settings.CabinetCenter);
+			};
+			_menu.CabinetUpperModeToggle = () =>
+			{
+				_settings.CabinetUpperAdditive = !_settings.CabinetUpperAdditive;
+				_settings.Save();
+				_menu.SetCabinetUpperAdditive(_settings.CabinetUpperAdditive);
+			};
 
 			_menuTouch = new MenuTouchRouter(_eventSystem, sceneCamera,
 				new[] { _menu.Canvas, _menu.ConsoleCanvas, _menu.ArcadeDiscCanvas, _hud.PauseCanvas }, uiParent);
@@ -258,6 +290,9 @@ namespace AstroDX.Runtime
 			sfxSource.loop         = false;
 			sfxSource.spatialBlend = 0f;
 			_hitSounds = new HitSoundPlayer(sfxSource);
+			var cabinetMusicGo = new GameObject("AstroDXCabinetMusic");
+			cabinetMusicGo.transform.SetParent(audioGo.transform, false);
+			_cabinetMusic = new CabinetMusic(cabinetMusicGo.AddComponent<AudioSource>());
 
 			_session     = new PlaySession();
 			_session.Judged += OnJudged;
@@ -468,7 +503,7 @@ namespace AstroDX.Runtime
 				PressDepth   = 0.018f,
 				ReleaseDepth = 0.045f,
 				ContactRadius = ContactRadiusMetres,
-				ContactRadiusScale = (float)_settings.WideWindowScale
+				ContactRadiusScale = 1f
 			};
 
 			inputHub.Configure(_inputContext);
@@ -511,7 +546,7 @@ namespace AstroDX.Runtime
 			_menu.CoinInserted        = (credits, cost) =>
 			{
 				_cabinet?.TriggerCoinInsert(credits, cost);
-				_hitSounds?.PlayCoinInsert(_settings.ButtonSoundVolume);
+				_hitSounds?.PlayCoinInsert(_settings.ButtonSoundVolume, _settings.MenuStyle == 1);
 			};
 			_menu.SettingsRequested   = OnSettingsRequested;
 			_menu.ThemesRequested     = OnThemesRequested;
@@ -564,7 +599,14 @@ namespace AstroDX.Runtime
 			};
 			_menu.ControllerModeCycle = delta => { _settings.ControllerPlayMode = (_settings.ControllerPlayMode + delta + 4) % 4; SettingsChanged(); };
 			_menu.HapticsToggle       = () => { _settings.HapticsEnabled = !_settings.HapticsEnabled; SettingsChanged(); };
-			_menu.MenuStyleCycle      = delta => { _settings.MenuStyle = (_settings.MenuStyle + delta + 2) % 2; SettingsChanged(); };
+			_menu.MenuStyleCycle = delta =>
+			{
+				int next = (_settings.MenuStyle + delta + 2) % 2;
+				if (next == _settings.MenuStyle) return;
+				_settings.MenuStyle = next;
+				_boardLayoutDirty = true;
+				SettingsChanged();
+			};
 			_menu.MenuPaletteCycle   = delta => { _settings.MenuPalette = (_settings.MenuPalette + delta + 2) % 2; SettingsChanged(); };
 			_menu.CoverArtOpacityChanged = value =>
 			{
@@ -575,6 +617,10 @@ namespace AstroDX.Runtime
 			_menu.CoverArtOpacityCommitted = () => _settings.Save();
 			_menu.CenterDisplayToggle = () => { _settings.ShowCenterDisplay = !_settings.ShowCenterDisplay; SettingsChanged(); };
 			_menu.SnapTurnToggle      = () => { _settings.SnapTurnEnabled = !_settings.SnapTurnEnabled; SettingsChanged(); };
+			_menu.JudgementTestRequested = () => StartJudgementTest(false);
+			_menu.TutorialRequested = () => StartJudgementTest(true);
+			_menu.CabinetFeedback = PlayCabinetFeedback;
+			_menu.GameplayDeviceSelected = mode => { _settings.GameplayDevice = mode; SettingsChanged(); };
 			_menu.WideWindowCycle = delta =>
 			{
 				_settings.WideWindow = Mathf.Clamp(_settings.WideWindow + delta, 0, AstroDXSettings.WideWindowSteps);
@@ -661,18 +707,12 @@ namespace AstroDX.Runtime
 		string PlayStatusText()
 		{
 			string status = inputHub != null ? inputHub.Status : string.Empty;
+			if (_practiceRun)
+				status = Text(UiText.JudgementTest) + "  ·  " + status;
 			if (!_settings.WideWindowEnabled)
 				return status;
-			string badge = Text(UiText.WideWindowBadge, _settings.WideWindowScale.ToString("0"));
+			string badge = Text(UiText.WideWindowBadge, _settings.WideWindowScale.ToString("0.00"));
 			return string.IsNullOrEmpty(status) ? badge : status + "  ·  " + badge;
-		}
-
-		void ApplyWideWindow()
-		{
-			if (_inputContext == null || inputHub == null)
-				return;
-			_inputContext.ContactRadiusScale = (float)_settings.WideWindowScale;
-			inputHub.Configure(_inputContext);
 		}
 
 		void ApplyMenuSensitivity()
@@ -689,12 +729,102 @@ namespace AstroDX.Runtime
 
 		// ------------------------------------------------------------------ update
 
+#if UNITY_ANDROID && DEVELOPMENT_BUILD && !UNITY_EDITOR
+		// ADB run-as writes into the app-private sandbox. No listener, exported component or
+		// arbitrary command execution. Release builds do not compile this bridge.
+		string _debugInbox;
+		double _nextDebugPoll;
+		string _debugSampleId;
+		readonly float[] _debugFrames = new float[120];
+		int _debugFrameCount;
+		UiPanel _debugSamplePanel;
+
+		void PollRemoteDebug()
+		{
+			if (_debugSampleId != null)
+			{
+				if (_menu.Current != _debugSamplePanel)
+				{
+					Debug.Log("[AstroDX.Debug] " + _debugSampleId + " error panel_changed");
+					_debugSampleId = null;
+				}
+				else
+				{
+					_debugFrames[_debugFrameCount++] = Time.unscaledDeltaTime * 1000f;
+					if (_debugFrameCount == _debugFrames.Length)
+					{
+						Array.Sort(_debugFrames);
+						Debug.Log(FormattableString.Invariant($"[AstroDX.Debug] {_debugSampleId} ok panel={_debugSamplePanel} frames=120 p50_ms={_debugFrames[59]:F2} p95_ms={_debugFrames[113]:F2} max_ms={_debugFrames[119]:F2}"));
+						_debugSampleId = null;
+					}
+				}
+			}
+
+			if (Time.unscaledTimeAsDouble < _nextDebugPoll)
+				return;
+			_nextDebugPoll = Time.unscaledTimeAsDouble + 0.25;
+			if (_debugInbox == null)
+			{
+				using var unity = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+				using var activity = unity.GetStatic<AndroidJavaObject>("currentActivity");
+				using var files = activity.Call<AndroidJavaObject>("getFilesDir");
+				_debugInbox = Path.Combine(files.Call<string>("getAbsolutePath"), "astrodx-debug.request");
+				// Never replay a request left by a terminated activity.
+				File.Delete(_debugInbox);
+				return;
+			}
+
+			try
+			{
+				if (!File.Exists(_debugInbox))
+					return;
+				var request = new FileInfo(_debugInbox);
+				string command = request.Length <= 128 ? File.ReadAllText(_debugInbox).Trim() : "";
+				File.Delete(_debugInbox);
+				var parts = command.Split(' ');
+				if (parts.Length != 2 || !Guid.TryParseExact(parts[0], "N", out _))
+					return;
+				string id = parts[0];
+				string action = parts[1];
+				if (action == "state")
+					Debug.Log($"[AstroDX.Debug] {id} ok phase={_phase.Current} panel={_menu.Current} category={_menu.DebugSettingsCategory}");
+				else if (action == "frames" && _debugSampleId == null)
+				{
+					_debugSamplePanel = _menu.Current;
+					_debugFrameCount = 0;
+					_debugSampleId = id;
+				}
+				else if (action.Length == 10 && action.StartsWith("settings", StringComparison.Ordinal)
+				         && action[8] == '-' && action[9] >= '0' && action[9] <= '4')
+				{
+					if (_phase.Current != AppPhase.Library || _menu.Current == UiPanel.Loading)
+					{
+						Debug.Log($"[AstroDX.Debug] {id} error not_in_library");
+						return;
+					}
+					OnSettingsRequested();
+					_menu.DebugSelectSettingsCategory(action[9] - '0');
+					Debug.Log($"[AstroDX.Debug] {id} ok panel={_menu.Current} category={_menu.DebugSettingsCategory}");
+				}
+				else
+					Debug.Log($"[AstroDX.Debug] {id} error unsupported_or_busy");
+			}
+			catch (IOException error)
+			{
+				Debug.LogWarning("[AstroDX.Debug] " + error.Message);
+			}
+		}
+#endif
+
 		void Update()
 		{
 			if (!_built)
 				return;
 
 			DrainMainThreadQueue();
+#if UNITY_ANDROID && DEVELOPMENT_BUILD && !UNITY_EDITOR
+			PollRemoteDebug();
+#endif
 #if UNITY_ANDROID
 			StartNextAndroidOnlineDownload();
 			StartNextCommunityDownload();
@@ -708,7 +838,7 @@ namespace AstroDX.Runtime
 			bool controllerActive = _controllerSource == null || _controllerSource.RaysEnabled;
 			// Grabbing the cabinet is allowed in every phase EXCEPT active song playback: a grip
 			// must never steal a hand mid-chart ("握手移动失效" while playing).
-			bool grabAllowed = _phase.Current != AppPhase.Playing && controllerActive;
+			bool grabAllowed = _phase.Current != AppPhase.Playing && _resumeAt <= 0 && controllerActive && !_coinPickup.Holding;
 			bool grabbingCabinet = _cabinetGrab != null &&
 				_cabinetGrab.Tick(board, activeTrackingRoot, dt, grabAllowed);
 			if (grabbingCabinet && !_wasGrabbingCabinet)
@@ -722,6 +852,7 @@ namespace AstroDX.Runtime
 
 			if (inputHub != null)
 			{
+				inputHub.GameplayDevice = _phase.Current == AppPhase.Playing || _resumeAt > 0 ? _settings.GameplayDevice : 0;
 				inputHub.Poll();
 				if (!string.Equals(_lastLoggedInputStatus, inputHub.Status, StringComparison.Ordinal))
 				{
@@ -730,8 +861,12 @@ namespace AstroDX.Runtime
 				}
 			}
 
+			bool coinInteraction = _coinPickup.Tick(_phase.Current == AppPhase.Library && _menu.UseCoinBox &&
+				(_menu.Current == UiPanel.Library || _menu.Current == UiPanel.ArcadeBrowse),
+				board, _cabinet?.CoinInlet, activeTrackingRoot, inputHub?.MenuTouches,
+				inputHub?.MenuTouchCount ?? 0, _settings.Language, _onPickedCoin);
 			bool pinching = inputHub != null && _cabinetGrab.TickPinches(board, inputHub.MenuTouches, inputHub.MenuTouchCount,
-				_phase.Current != AppPhase.Playing && !grabbingCabinet);
+				_phase.Current != AppPhase.Playing && _resumeAt <= 0 && !grabbingCabinet && !coinInteraction);
 			// Cabinet buttons are physical arcade hardware: every press ticks in menus too, not
 			// only during a chart. Edges come from InputHub so one press plays exactly one tick.
 			ulong pressedMask = inputHub != null ? inputHub.Frame.Pressed & 0xFFUL : 0UL;
@@ -741,7 +876,7 @@ namespace AstroDX.Runtime
 				NavigateArcadeMenu(pressedMask);
 
 			_menuTouch.BeginFrame();
-			if (inputHub != null && !pinching && !grabbingCabinet)
+			if (inputHub != null && !pinching && !grabbingCabinet && !coinInteraction)
 			{
 				for (int i = 0; i < inputHub.MenuTouchCount; i++)
 				{
@@ -800,21 +935,38 @@ namespace AstroDX.Runtime
 
 			if (_boardVisual != null)
 			{
+				_boardVisual.SetCabinetPlayfield(_settings.MenuStyle == 1 &&
+					(_phase.Current == AppPhase.Playing || _phase.Current == AppPhase.Paused), _settings.CabinetSensorGuide);
 				_boardVisual.SetGlows(heldMask);
 				_boardVisual.Tick(dt);
-				_boardVisual.UpdateCenterDisplay(_session.Score, _phase.Current == AppPhase.Playing);
+				_boardVisual.UpdateCenterDisplay(_session.Score, _phase.Current == AppPhase.Playing,
+					_settings.MenuStyle == 1, _settings.CabinetCenter);
 			}
 
 			// Menu-side motion (spinning jacket disc, results count-up) rides the same frame.
 			_menu?.TickMenuAnimations(dt);
+			_cabinetMusic?.Update(_settings.MenuStyle == 1, _phase.Current, _menu.Current, _settings.MusicVolume);
 			_hud?.TickHud(dt);
 
-			if (_phase.Current == AppPhase.Playing)
+			if (_resumeAt > 0 && _phase.Current == AppPhase.Paused)
+				TickResumeCountdown();
+			else if (_phase.Current == AppPhase.Playing)
 				TickPlaying();
 		}
 
+		double _cabinetFinishUntil;
+
 		void TickPlaying()
 		{
+			if (_cabinetFinishUntil > 0)
+			{
+				double remaining = _cabinetFinishUntil - Time.unscaledTimeAsDouble;
+				if (remaining <= 0)
+					ShowResults();
+				else
+					_boardVisual.AnimateCabinetFinishBanner(BoardVisual.CabinetFinishSeconds - (float)remaining);
+				return;
+			}
 			var engine = _session.Engine;
 			if (engine == null)
 				return;
@@ -842,10 +994,26 @@ namespace AstroDX.Runtime
 
 			_field.Tick(chartTime, engine.States, Time.deltaTime);
 			_hud.ApplyScore(_session.Score);
-			_hud.SetStatus(PlayStatusText());
+			_menu.UpdateCabinetLiveScore(_session.Score);
+			_hud.SetStatus(_tutorialRun ? Text(chartTime < 5 ? UiText.TutorialTap :
+				chartTime < 9 ? UiText.TutorialChord : chartTime < 15 ? UiText.TutorialHold : UiText.TutorialSlide)
+				: _settings.MenuStyle == 1 && !_practiceRun && !_assistedRun ? string.Empty : PlayStatusText());
 
 			if (_session.Finished)
-				ShowResults();
+			{
+				if (_settings.MenuStyle == 1 && _boardVisual != null &&
+				    _boardVisual.ShowCabinetFinishBanner(_session.Score.ClearStatus))
+				{
+					_cabinetFinishUntil = Time.unscaledTimeAsDouble + BoardVisual.CabinetFinishSeconds;
+					_clock.Stop();
+					_field.Clear();
+					_hud.SetPauseVisible(false);
+					_cabinet?.TriggerRingRainbow();
+					if (HitSoundPlayer.CabinetFinishCue(_session.Score.ClearStatus) is CabinetCue cue)
+						PlayCabinetFeedback(cue);
+				}
+				else ShowResults();
+			}
 		}
 
 		/// <summary>
@@ -986,6 +1154,7 @@ namespace AstroDX.Runtime
 			_background?.Dispose();
 			_menuTouch?.Dispose();
 			_menu?.ReleaseThemePreviews();
+			_coinPickup?.Dispose();
 			_cabinet?.Dispose();
 
 			if (_session != null)
@@ -998,6 +1167,7 @@ namespace AstroDX.Runtime
 			_clock?.Stop();
 			ReleaseClip();
 			_hitSounds?.Dispose();
+			_cabinetMusic?.Stop();
 			_boardVisual?.ReleaseRightCoverPreview();
 			if (_demoCoverTexture != null) Destroy(_demoCoverTexture);
 			_coverLoader?.Dispose();
@@ -1279,6 +1449,7 @@ namespace AstroDX.Runtime
 
 		void OnRetryRequested()
 		{
+			CancelResumeCountdown();
 			if (_chart == null)
 			{
 				_menu.ShowPanel(UiPanel.Library);
@@ -1299,7 +1470,11 @@ namespace AstroDX.Runtime
 
 		void SetBoardRadius(float radius)
 		{
-			_settings.BoardRadius = Mathf.Clamp(radius, 0.20f, 1.20f);
+			float next = Mathf.Clamp(radius, 0.20f, 1.20f);
+			if (Mathf.Approximately(next, _settings.BoardRadius))
+				return;
+			_settings.BoardRadius = next;
+			_calibration.ApplyScale();
 			SettingsChanged();
 		}
 
@@ -1337,8 +1512,8 @@ namespace AstroDX.Runtime
 
 		void SettingsChanged()
 		{
+			// Non-geometric settings must not move a hand-placed cabinet or rewrite every canvas.
 			_settings.Save();
-			_calibration.ApplyScale();
 			_field?.SetSpeed(_settings.NoteSpeed, _settings.TouchSpeed);
 			_field?.SetMotionStyle(_settings.NoteMotion);
 			_boardVisual?.SetBackgroundDim(_settings.BackgroundDim);
@@ -1350,11 +1525,6 @@ namespace AstroDX.Runtime
 			if (_locomotion != null)
 				_locomotion.SnapTurnEnabled = _settings.SnapTurnEnabled;
 			ApplyMenuSensitivity();
-			ApplyWideWindow();
-			if (_settings.DisplayMode == 1 && _calibration != null && !_calibration.IsTraveling)
-				ApplyDisplayMode(animate: false, silent: true);
-			_boardLayoutDirty = true;
-
 			if (_clock?.Source != null)
 				_clock.Source.volume = _settings.MusicVolume;
 
@@ -1362,6 +1532,86 @@ namespace AstroDX.Runtime
 		}
 
 		// ------------------------------------------------------------------ session flow
+
+		void StartJudgementTest(bool tutorial)
+		{
+			if (_phase.Current != AppPhase.Library)
+				return;
+
+			_sessionToken++;
+			ReleaseClip();
+			_practiceRun = true;
+			_tutorialRun = tutorial;
+
+			// Original, deterministic eight-bar drill. No media files, downloads, credits or PBs.
+			var notes = new List<NoteDefinition>();
+			void Add(double time, SensorGroup group, int lane, NoteKind kind = NoteKind.Tap,
+				double duration = 0.0, NoteFlags flags = NoteFlags.None)
+			{
+				notes.Add(new NoteDefinition { Id = notes.Count, Kind = kind, Time = time,
+					Location = new BoardLocation(group, lane), Duration = duration, Flags = flags });
+			}
+
+			if (tutorial)
+			{
+				Add(2, SensorGroup.Tap, 0);
+				Add(3, SensorGroup.Tap, 1);
+				Add(4, SensorGroup.C, 0, NoteKind.Touch);
+				Add(6, SensorGroup.Tap, 0, flags: NoteFlags.Each);
+				Add(6, SensorGroup.Tap, 1, flags: NoteFlags.Each);
+				Add(8, SensorGroup.Tap, 1, flags: NoteFlags.Each);
+				Add(8, SensorGroup.Tap, 6, flags: NoteFlags.Each);
+				Add(10, SensorGroup.Tap, 0, NoteKind.Hold, 2.0);
+				Add(11, SensorGroup.Tap, 1);
+				Add(11, SensorGroup.Tap, 6);
+				Add(13, SensorGroup.Tap, 6, NoteKind.Hold, 2.0);
+				Add(14, SensorGroup.Tap, 5);
+				Add(14, SensorGroup.Tap, 1);
+			}
+			else for (int bar = 0; bar < 8; bar++)
+			{
+				double time = 2.0 + bar * 2.0;
+				int lane = bar % 8;
+				Add(time, SensorGroup.Tap, lane);
+				Add(time + 0.18, SensorGroup.Tap, lane);
+				Add(time + 0.50, SensorGroup.Tap, (lane + 1) % 8);
+				Add(time + 0.50, SensorGroup.Tap, (lane + 5) % 8);
+				if ((bar & 1) == 0)
+					Add(time + 1.0, SensorGroup.C, 0, NoteKind.Touch);
+				else
+					Add(time + 1.0, SensorGroup.Tap, lane, NoteKind.Hold, 0.40);
+				Add(time + 1.50, SensorGroup.Tap, (lane + 3) % 8, flags: NoteFlags.Break);
+			}
+
+			Add(18.0, SensorGroup.Tap, 0, flags: NoteFlags.Star);
+			notes.Add(new NoteDefinition
+			{
+				Id = notes.Count, Kind = NoteKind.Slide, Time = 18.0, SlideDelay = 0.5, Duration = 1.0,
+				Location = new BoardLocation(SensorGroup.Tap, 0),
+				Segments = new[] { new SlideSegmentDefinition { Shape = SlideShape.StraightLine,
+					Vertices = new[] { new BoardLocation(SensorGroup.Tap, 4) } } }
+			});
+
+			const int rate = 22050;
+			var samples = new float[21 * rate];
+			void Cue(double time, double frequency, double volume)
+			{
+				int start = (int)Math.Round(time * rate);
+				for (int i = 0; i < 640; i++)
+					samples[start + i] = (float)(volume * Math.Sin(2.0 * Math.PI * frequency * i / rate)
+						* Math.Sin(Math.PI * i / 640.0));
+			}
+			for (int beat = 0; beat < 40; beat++)
+				Cue(beat * 0.5, beat % 4 == 0 ? 900 : 660, 0.18);
+			for (int bar = 0; bar < 8; bar++)
+				if (!tutorial) Cue(2.18 + bar * 2, 760, 0.14);
+
+			_clip = AudioClip.Create("Judgement drill", samples.Length, 1, rate, false);
+			_clip.SetData(samples, 0);
+			_chart = new RhythmChart { Title = Text(tutorial ? UiText.PlayTutorial : UiText.JudgementTest), Difficulty = "Basic",
+				Level = "—", EndTime = 19.5, Notes = notes.ToArray() };
+			BeginChartSession();
+		}
 
 		void StartChartLoad()
 		{
@@ -1375,10 +1625,12 @@ namespace AstroDX.Runtime
 			}
 
 			_sessionToken++;
-			_menu.SetLoading(Text(UiText.LoadingChart));
+			_menu.SetLoading(Text(UiText.LoadingChart), cabinetTransition: true);
 			_menu.ShowPanel(UiPanel.Loading);
 			PlaceAgainstBoard();
 
+			_practiceRun = false;
+			_tutorialRun = false;
 			var song       = _song;
 			var difficulty = _difficulty;
 
@@ -1413,23 +1665,25 @@ namespace AstroDX.Runtime
 
 		void BeginChartSession()
 		{
-			_menu.SetLoading(Text(UiText.LoadingAudio));
+			_menu.SetLoading(Text(UiText.LoadingAudio), cabinetTransition: true);
 			_menu.ShowPanel(UiPanel.Loading);
 
 			PlaceAgainstBoard();
 
 			_session.Teardown();
+			_assistedRun = _settings.WideWindowEnabled;
 			_session.Start(_chart, new GameplayOptions
 			{
 				TimingOffsetSeconds = _settings.TimingOffsetSeconds,
 				WideWindowScale     = _settings.WideWindowScale
 			});
 
+			_field.UseCabinetNoteArt = _settings.MenuStyle == 1;
 			_field.Prepare(_chart);
 			_hud.Reset(_chart.Title, _chart.Difficulty, _chart.Level);
 
 			// Retry of the same song reuses the already-decoded clip (no second disk/web request).
-			if (_clip != null && ReferenceEquals(_clipSong, _song))
+			if (_clip != null && (_practiceRun || ReferenceEquals(_clipSong, _song)))
 			{
 				BeginPlayback();
 				return;
@@ -1462,24 +1716,42 @@ namespace AstroDX.Runtime
 			BeginPlayback();
 		}
 
+		void PlayCabinetFeedback(CabinetCue cue)
+		{
+			if (_settings.MenuStyle == 1)
+				_hitSounds?.PlayCabinetCue(cue, _settings.ButtonSoundVolume);
+		}
+
 		void BeginPlayback()
 		{
+			_cabinetMusic?.Stop();
 			_clock.Source.volume = _settings.MusicVolume;
 			_clock.Start(_clip, _chart.FirstOffset);
 
 			// On the screen plane the chart gets the cabinet's ready tone as it takes over.
-			if (_settings.DisplayMode == 1)
+			if (_settings.MenuStyle == 1)
+				PlayCabinetFeedback(CabinetCue.Ready);
+			else if (_settings.DisplayMode == 1)
 				_hitSounds?.PlayScreenChime(_settings.ButtonSoundVolume);
 			if (_settings.DisplayMode == 1)
 				_boardVisual?.PlayScreenBanner(_chart.Title, _chart.Difficulty + " " + _chart.Level,
 					new Color(0.20f, 0.45f, 0.85f, 1f));
 			_boardVisual?.SkipScreenBoot();
 
-			_boardVisual?.SetCoverArt(_coverLoader?.Load(_song?.CoverPath));
+			_boardVisual?.SetCoverArt(_practiceRun ? null : _coverLoader?.Load(_song?.CoverPath));
 			_hud.ApplyScore(_session.Score);
+			_hud.SetCabinetHud(_settings.MenuStyle == 1);
 			_hud.SetVisible(true);
 			_menu.ShowPanel(UiPanel.None);
 			_phase.Set(AppPhase.Playing);
+			ShowCabinetPlayHud();
+		}
+
+		void ShowCabinetPlayHud()
+		{
+			if (_settings.MenuStyle == 1 && _chart != null)
+				_menu.ShowCabinetLiveScore(_chart.Title, _chart.Difficulty, _chart.Level, _session.Score,
+					_practiceRun ? null : _coverLoader?.Load(_song?.CoverPath));
 		}
 
 		void ReleaseClip()
@@ -1495,12 +1767,13 @@ namespace AstroDX.Runtime
 
 		void PauseGame()
 		{
-			if (_phase.Current != AppPhase.Playing)
+			if (_phase.Current != AppPhase.Playing || _cabinetFinishUntil > 0)
 				return;
 
 			_clock.Pause();
 			inputHub?.Clear(); // drop held/pressed edges so a resume cannot fire stale judgements
 			_phase.Set(AppPhase.Paused);
+			_hud.SetPauseVisible(false);
 			_menu.ShowPanel(UiPanel.Pause);
 			PlaceAgainstBoard();
 		}
@@ -1510,13 +1783,48 @@ namespace AstroDX.Runtime
 			if (_phase.Current != AppPhase.Paused)
 				return;
 
+			if (_resumeAt > 0)
+				return;
+			_resumeAt = Time.unscaledTimeAsDouble + 3.0;
+			_menu.ShowPanel(UiPanel.None);
+			_hud.ShowResumeCount(3);
+		}
+
+		void TickResumeCountdown()
+		{
+			int remaining = Mathf.CeilToInt((float)(_resumeAt - Time.unscaledTimeAsDouble));
+			if (remaining > 0)
+			{
+				_hud.ShowResumeCount(remaining);
+				return;
+			}
+
+			CancelResumeCountdown();
 			_clock.Resume();
 			_phase.Set(AppPhase.Playing);
-			_menu.ShowPanel(UiPanel.None);
+			ShowCabinetPlayHud();
+			_hud.SetPauseVisible(true);
+		}
+
+		void OnApplicationPause(bool suspended)
+		{
+			if (!suspended || _resumeAt <= 0)
+				return;
+			CancelResumeCountdown();
+			_menu.ShowPanel(UiPanel.Pause);
+		}
+
+		void CancelResumeCountdown()
+		{
+			_resumeAt = 0;
+			_hud.ShowResumeCount(0);
 		}
 
 		void ShowResults()
 		{
+			bool bannerShown = _cabinetFinishUntil > 0;
+			_cabinetFinishUntil = 0;
+			_boardVisual?.HideCabinetFinishBanner();
 			_clock.Stop();
 			inputHub?.Clear();
 			_phase.Set(AppPhase.Results);
@@ -1524,9 +1832,9 @@ namespace AstroDX.Runtime
 
 			var score = _session.Score;
 			int totalNotes = _chart?.Notes?.Length ?? 0;
-			if (totalNotes > 0 && (score.Combo >= totalNotes || score.Achievement >= 100.0))
+			if (!bannerShown && totalNotes > 0 && (score.Combo >= totalNotes || score.Achievement >= 100.0))
 				_cabinet?.TriggerRingRainbow();
-			else if (score.Achievement >= 97.0)
+			else if (!bannerShown && score.Achievement >= 97.0)
 				_cabinet?.TriggerRingJudgementWave(0, GradePalette.Get(NoteFlags.None, JudgeGrade.Perfect));
 			var title = _chart == null ? string.Empty
 				: $"{_chart.Title}  [{UiLocalization.DifficultyName(_settings.Language, _chart.Difficulty)} {_chart.Level}]";
@@ -1534,7 +1842,7 @@ namespace AstroDX.Runtime
 			bool newRecord = false;
 			bool hasPrevious = false;
 			double previousBest = 0.0;
-			if (_song != null && _chart != null)
+			if (!_practiceRun && !_assistedRun && _song != null && _chart != null)
 			{
 				ScoreRecords.Record before = _records.Best(_song.Directory, _chart.Difficulty);
 				hasPrevious = before.Exists;
@@ -1543,13 +1851,23 @@ namespace AstroDX.Runtime
 				newRecord = _records.Submit(_song.Directory, _chart.Difficulty, in score, score.Achievement,
 					fullCombo: totalNotes > 0 && score.Combo >= totalNotes, allPerfect: allPerfect);
 			}
-			_menu.SetResults(title, in score, score.Achievement, newRecord, hasPrevious, previousBest);
+			if (_practiceRun || _assistedRun)
+				title += "  ·  " + Text(UiText.PracticeUnranked);
+			string cabinetTrack = _chart?.Title ?? string.Empty;
+			if (_practiceRun || _assistedRun)
+				cabinetTrack += "  ·  " + Text(UiText.PracticeUnranked);
+			_menu.SetResults(title, in score, score.Achievement, newRecord, hasPrevious, previousBest,
+				cabinetTrack, _chart?.Difficulty, _chart?.Level,
+				_settings.MenuStyle == 1 && !_practiceRun ? _coverLoader?.Load(_song?.CoverPath) : null);
+			_menu.SetCabinetResultJudgements(_session.Engine?.BuildResultJudgementTable());
 			_menu.ShowPanel(UiPanel.Results);
+			PlayCabinetFeedback(CabinetCue.Result);
 			PlaceAgainstBoard();
 		}
 
 		void StopSessionToLibrary()
 		{
+			CancelResumeCountdown();
 			_sessionToken++;
 			_clock.Stop();
 			inputHub?.Clear();
@@ -1559,6 +1877,8 @@ namespace AstroDX.Runtime
 			_hud.SetVisible(false);
 			ReleaseClip();
 			_chart = null;
+			_practiceRun = false;
+			_tutorialRun = false;
 
 			_phase.Set(AppPhase.Library);
 			RefreshLibraryText();
@@ -1585,7 +1905,11 @@ namespace AstroDX.Runtime
 			_judgedThisFrame = true;
 			_field.HandleJudgement(in judgement);
 			if (_settings.HitSoundsEnabled)
-				_hitSounds?.PlayJudgement(in judgement, _settings.HitSoundVolume);
+			{
+				bool cabinetMode = _settings.MenuStyle == 1;
+				_hitSounds?.PlayJudgement(in judgement, _settings.HitSoundVolume, cabinetMode);
+				_hitSounds?.PlayTouchFireworks(in judgement, _settings.HitSoundVolume, cabinetMode);
+			}
 
 			int sensorId = ResolveNoteSensorId(judgement.NoteId);
 			if (sensorId >= 0 && sensorId < BoardLayout.TapCount)
@@ -1596,7 +1920,7 @@ namespace AstroDX.Runtime
 				// Screen mode answers every judged note on the lane it landed in, in its grade
 				// colour: a whole-face wash stops meaning anything on a dense chart.
 				if (_settings.DisplayMode == 1)
-					_boardVisual?.FlashScreenSector(sensorId, gradeColor, 1f);
+					_boardVisual?.FlashScreenSector(sensorId, gradeColor, judgement.Grade == JudgeGrade.Miss ? 0.28f : 0.70f);
 				else
 					_boardVisual?.FlashPlaySector(sensorId, gradeColor);
 			}
@@ -1606,8 +1930,8 @@ namespace AstroDX.Runtime
 				_cabinet?.TriggerCabinetPulse(GradePalette.Get(judgement.Flags, judgement.Grade), 1.0f);
 				_cabinet?.TriggerRingJudgementWave(sensorId >= 0 ? sensorId % BoardLayout.TapCount : 0,
 					GradePalette.Get(judgement.Flags, judgement.Grade));
-				if (_settings.DisplayMode == 1)
-					_boardVisual?.SweepScreen(Color.white); // break ticks the whole screen
+				if (_settings.DisplayMode == 1 && judgement.Grade == JudgeGrade.CriticalPerfect)
+					_boardVisual?.SweepScreen(new Color(1f, 0.77f, 0.36f));
 			}
 
 			if (_settings.HapticsEnabled && sensorId >= 0 && inputHub != null)
@@ -1619,7 +1943,7 @@ namespace AstroDX.Runtime
 			_judgedThisFrame = true;
 			_field.HandleNoteEngaged(in judgement);
 			if (_settings.HitSoundsEnabled)
-				_hitSounds?.PlayJudgement(in judgement, _settings.HitSoundVolume);
+				_hitSounds?.PlayJudgement(in judgement, _settings.HitSoundVolume, _settings.MenuStyle == 1);
 
 			int sensorId = ResolveNoteSensorId(judgement.NoteId);
 			if (sensorId >= 0 && sensorId < BoardLayout.TapCount)
@@ -1636,7 +1960,7 @@ namespace AstroDX.Runtime
 		void OnSlideCheckpointAdvanced(int noteId, int checkpointIndex, int totalCheckpoints)
 		{
 			if (_settings.HitSoundsEnabled)
-				_hitSounds?.PlaySlideTick(_settings.HitSoundVolume);
+				_hitSounds?.PlaySlideTick(_settings.HitSoundVolume, _settings.MenuStyle == 1);
 
 			if (_settings.HapticsEnabled && inputHub != null)
 			{
@@ -1801,23 +2125,40 @@ namespace AstroDX.Runtime
 #if UNITY_ANDROID || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
 		void CheckOnlineInbox()
 		{
-			if (_contentBusy || _phase.Current != AppPhase.Library || Time.unscaledTime < _nextOnlineInboxCheck)
+			if (_contentBusy || _onlineInboxProbePending || _phase.Current != AppPhase.Library ||
+			    Time.unscaledTime < _nextOnlineInboxCheck)
 				return;
 
 			_nextOnlineInboxCheck = Time.unscaledTime + 2f;
-			try
+			_onlineInboxProbePending = true;
+			var content = _content;
+			ThreadPool.QueueUserWorkItem(_ =>
 			{
-				if (!_content.HasOnlinePackages()) return;
-			}
-			catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-			{
-				SetContentStatus(Text(UiText.OnlineImportError, error.Message));
-				return;
-			}
+				bool hasPackages = false;
+				Exception failure = null;
+				try { hasPackages = content.HasOnlinePackages(); }
+				catch (Exception error) { failure = error; }
 
-			_contentBusy = true;
-			SetContentStatus(Text(UiText.ImportingOnlineCharts));
-			StartBackground(() => BackgroundScan(ContentOperation.ImportOnline));
+				Post(() =>
+				{
+					_onlineInboxProbePending = false;
+					// A chart or another scan may have started while the disk probe was running.
+					// Leave the inbox alone and recheck on the next idle library poll.
+					if (!_built || _contentBusy || _phase.Current != AppPhase.Library)
+						return;
+					if (failure != null)
+					{
+						SetContentStatus(Text(UiText.OnlineImportError, failure.Message));
+						return;
+					}
+					if (!hasPackages)
+						return;
+
+					_contentBusy = true;
+					SetContentStatus(Text(UiText.ImportingOnlineCharts));
+					StartBackground(() => BackgroundScan(ContentOperation.ImportOnline));
+				});
+			});
 		}
 #endif
 

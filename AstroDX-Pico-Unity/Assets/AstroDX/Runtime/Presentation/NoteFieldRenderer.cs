@@ -110,6 +110,7 @@ namespace AstroDX.Runtime.Presentation
 
 		readonly Dictionary<int, SlidePathBake> _bakeCache = new(128);
 		RhythmChart _bakeCacheChart;
+		int _bakeCacheSkinRevision;
 
 		public NoteFieldRenderer(Transform boardRoot, SkinService skin, Font popupFont, VisualMaterialCache materials = null)
 		{
@@ -154,6 +155,17 @@ namespace AstroDX.Runtime.Presentation
 		// rather than a head-sized ring; some players prefer none at all for a clean read.
 		/// <summary>0 = official pulse (30%), 1 = subtle (12%), 2 = flat (no motion).</summary>
 		float _motionGrow = 0.30f;
+		bool _useCabinetNoteArt;
+		public bool UseCabinetNoteArt
+		{
+			get => _useCabinetNoteArt;
+			set
+			{
+				if (_useCabinetNoteArt == value) return;
+				_useCabinetNoteArt = value;
+				_bakeCacheChart = null;
+			}
+		}
 
 		public void SetSpeed(float noteSpeed, float touchSpeed)
 		{
@@ -176,10 +188,11 @@ namespace AstroDX.Runtime.Presentation
 		{
 			Clear();
 
-			if (!ReferenceEquals(_bakeCacheChart, chart))
+			if (!ReferenceEquals(_bakeCacheChart, chart) || _bakeCacheSkinRevision != _skin.Revision)
 			{
 				_bakeCache.Clear();
 				_bakeCacheChart = chart;
+				_bakeCacheSkinRevision = _skin.Revision;
 			}
 
 			_notes     = chart?.Notes ?? Array.Empty<NoteDefinition>();
@@ -216,7 +229,8 @@ namespace AstroDX.Runtime.Presentation
 				{
 					if (!_bakeCache.TryGetValue(i, out var bake))
 					{
-						bake = SlidePathBake.Build(note.Geometry);
+						bake = SlidePathBake.Build(note.Geometry, UseCabinetNoteArt &&
+							_skin.GetSprite(SkinKeys.ArrowFor(note.Flags)) == null && _skin.GetSprite(SkinKeys.Arrow) == null);
 						_bakeCache[i] = bake;
 					}
 
@@ -299,6 +313,8 @@ namespace AstroDX.Runtime.Presentation
 
 			_texts.Push(in judgement, popupPos);
 			_bursts.Push(in judgement, popupPos, _skin.HitEffect);
+			if (UseCabinetNoteArt && FeedbackPool.IsSuccessfulTouchFirework(in judgement))
+				_bursts.PushCabinetFirework(in popupPos);
 
 			var activeIndex = _viewOf[id];
 			if (activeIndex < 0 || activeIndex >= _active.Count)
@@ -492,6 +508,9 @@ namespace AstroDX.Runtime.Presentation
 						hc.a *= dimAlpha;
 						view.Head.color = hc;
 						ScaleHead(view, engaged ? fadeScale * 1.06f : fadeScale);
+						if (view.Head.drawMode == SpriteDrawMode.Sliced)
+							StretchCabinetHold(view.Head, bodyCenter, rHead - rTail, ZOffset);
+
 
 						if (view.Outline != null && view.Outline.enabled)
 						{
@@ -499,6 +518,8 @@ namespace AstroDX.Runtime.Presentation
 							Color oc = (flags & NoteFlags.Ex) != 0 ? NotePalette.ExHalo : Color.white;
 							oc.a = dimAlpha * ((flags & NoteFlags.Ex) != 0 ? 0.98f : 0.92f);
 							view.Outline.color = oc;
+							if (view.Outline.drawMode == SpriteDrawMode.Sliced)
+								StretchCabinetHold(view.Outline, bodyCenter, rHead - rTail, ZOffset + 0.001f);
 						}
 					}
 
@@ -910,7 +931,7 @@ namespace AstroDX.Runtime.Presentation
 					break;
 				case NoteKind.Hold:
 					key           = SkinKeys.HoldFor(flags);
-					fallbackShape = ProceduralArt.Shape.Ring;
+					fallbackShape = UseCabinetNoteArt ? ProceduralArt.Shape.CabinetHoldCap : ProceduralArt.Shape.Ring;
 					fallbackSize  = HoldDiameter;
 					initialPos    = pos * CenterSpawnRadius;
 					break;
@@ -938,7 +959,8 @@ namespace AstroDX.Runtime.Presentation
 
 			var head = view.Head ?? (view.Head = _headPool.Get());
 			head.sortingOrder = 5;
-			ConfigureSprite(head, art, fallbackSize, tint, initialPos, 0f, useSkin);
+			float capAngle = !useSkin && kind == NoteKind.Hold && UseCabinetNoteArt ? view.LaneAngleDeg : 0f;
+			ConfigureSprite(head, art, fallbackSize, tint, initialPos, capAngle, useSkin);
 			view.BaseHeadScale = head.transform.localScale.x;
 
 			if (!useSkin && (kind == NoteKind.Tap || kind == NoteKind.Hold))
@@ -948,7 +970,7 @@ namespace AstroDX.Runtime.Presentation
 				bool isEx = (flags & NoteFlags.Ex) != 0;
 				var outlineScale = fallbackSize * view.OutlineRatio;
 				var outlineColor = isEx ? NotePalette.ExHalo : (doubleStar ? NotePalette.EachTint : Color.white);
-				ConfigureSprite(outline, ProceduralArt.Get(fallbackShape), outlineScale, outlineColor, initialPos, 0f, false);
+				ConfigureSprite(outline, ProceduralArt.Get(fallbackShape), outlineScale, outlineColor, initialPos, capAngle, false);
 			}
 			else if (((flags & NoteFlags.Ex) != 0 || doubleStar) && (kind == NoteKind.Tap || kind == NoteKind.Hold))
 			{
@@ -965,14 +987,24 @@ namespace AstroDX.Runtime.Presentation
 
 			if (kind == NoteKind.Hold)
 			{
-				var body = view.Body ?? (view.Body = _headPool.Get());
-				body.sortingOrder = 4;
-				ConfigureSprite(body, ProceduralArt.Get(ProceduralArt.Shape.Bar), HoldBodyWidth, tint, initialPos, view.LaneAngleDeg, false);
+				if (!useSkin && UseCabinetNoteArt)
+				{
+					head.drawMode = SpriteDrawMode.Sliced;
+					view.Outline.drawMode = SpriteDrawMode.Sliced;
+					ReleasePoolSlot(ref view.Body);
+					ReleasePoolSlot(ref view.Tail);
+				}
+				else
+				{
+					var body = view.Body ?? (view.Body = _headPool.Get());
+					body.sortingOrder = 4;
+					ConfigureSprite(body, ProceduralArt.Get(ProceduralArt.Shape.Bar), HoldBodyWidth, tint, initialPos, view.LaneAngleDeg, false);
 
-				var tail = view.Tail ?? (view.Tail = _headPool.Get());
-				tail.sortingOrder = 5;
-				ConfigureSprite(tail, ProceduralArt.Get(ProceduralArt.Shape.Ring), HoldDiameter * 0.86f, tint, initialPos, 0f, false);
-				tail.enabled = false;
+					var tail = view.Tail ?? (view.Tail = _headPool.Get());
+					tail.sortingOrder = 5;
+					ConfigureSprite(tail, ProceduralArt.Get(ProceduralArt.Shape.Ring), HoldDiameter * 0.86f, tint, initialPos, capAngle, false);
+					tail.enabled = false;
+				}
 
 				var progress = view.Progress ?? (view.Progress = _headPool.Get());
 				progress.sortingOrder = 6;
@@ -1054,7 +1086,8 @@ namespace AstroDX.Runtime.Presentation
 			var arrowArt   = _skin.GetSprite(variantKey) ?? _skin.GetSprite(SkinKeys.Arrow);
 			var arrowSkin  = arrowArt != null;
 			if (arrowArt == null)
-				arrowArt = ProceduralArt.Get(ProceduralArt.Shape.Arrow);
+				arrowArt = ProceduralArt.Get(UseCabinetNoteArt
+					? ProceduralArt.Shape.CabinetChevron : ProceduralArt.Shape.Arrow);
 
 			EnsureArrows(view, arrowCount);
 			for (var i = 0; i < arrowCount; i++)
@@ -1167,9 +1200,17 @@ namespace AstroDX.Runtime.Presentation
 			view.StarCount = 0;
 		}
 
+		static void StretchCabinetHold(SpriteRenderer sprite, Vector2 center, float travel, float z)
+		{
+			var transform = sprite.transform;
+			transform.localPosition = new Vector3(center.x, center.y, z);
+			sprite.size = new Vector2(1f, 1f + Mathf.Max(0f, travel) / Mathf.Max(0.001f, transform.localScale.y));
+		}
+
 		static void ConfigureSprite(SpriteRenderer sprite, Sprite art, float size, in Color color, in Vector2 position, float rotationDeg, bool useSkinScale)
 		{
 			sprite.enabled = true;
+			sprite.drawMode = SpriteDrawMode.Simple;
 			if (sprite.sprite != art)
 				sprite.sprite = art;
 			sprite.color = color;

@@ -130,6 +130,189 @@ namespace AstroDX.Tests
 			}
 		}
 
+		[TestCase(0.20f, 1)]
+		[TestCase(0.32f, 0)]
+		[TestCase(1.20f, 2)]
+		public void CabinetSettingsAndCoinPopupStayInsideTheRoundScreen(float radius, int language)
+		{
+			var board = new GameObject("Board").transform;
+			board.SetParent(root.transform, false);
+			board.SetPositionAndRotation(new Vector3(1, 2, 3), Quaternion.Euler(20, 43, 0));
+			board.localScale = Vector3.one * radius;
+			menu.SetSettingsValues(new AstroDXSettings { Language = language, BoardRadius = radius }, "");
+			menu.SetCabinetMenuMode(true);
+			menu.PlaceCabinetMenu(board, radius, null);
+			menu.TickMenuAnimations(1f);
+
+			var disc = (RectTransform)menu.ArcadeDiscCanvas.transform;
+			float limit = disc.rect.width * 0.5f;
+			var corners = new Vector3[4];
+			void AssertInDisc(RectTransform rect)
+			{
+				rect.GetWorldCorners(corners);
+				foreach (var point in corners)
+					Assert.That(((Vector2)disc.InverseTransformPoint(point)).magnitude,
+						Is.LessThan(limit), rect.name);
+			}
+
+			AssertInDisc((RectTransform)Panel("ArcadeBackdrop"));
+			for (int i = 0; i < 5; i++)
+			{
+				Panel("Category" + i).GetComponent<Button>().onClick.Invoke();
+				foreach (var button in menu.Root.Find("SettingsPanel").GetComponentsInChildren<Button>())
+					AssertInDisc((RectTransform)button.transform);
+			}
+			Panel("Coins").GetComponent<Button>().onClick.Invoke();
+			menu.TickMenuAnimations(1f);
+			Assert.That(Panel("CoinMenu").gameObject.activeInHierarchy, Is.True);
+			AssertInDisc((RectTransform)Panel("CoinMenu"));
+
+			Panel("Category0").GetComponent<Button>().onClick.Invoke();
+			Panel("Play inputValue").GetComponent<Button>().onClick.Invoke();
+			menu.TickMenuAnimations(1f);
+			var inputDropdown = (RectTransform)Panel("Play inputDropdown");
+			Assert.That(inputDropdown.gameObject.activeInHierarchy, Is.True);
+			AssertInDisc(inputDropdown);
+			Panel("Play inputValue").GetComponent<Button>().onClick.Invoke();
+
+			Panel("EditPause").GetComponent<Button>().onClick.Invoke();
+			menu.TickMenuAnimations(1f);
+			var editor = (RectTransform)Panel("LayoutEditor");
+			Assert.That(editor.gameObject.activeInHierarchy, Is.True);
+			AssertInDisc(editor);
+			foreach (var button in editor.GetComponentsInChildren<Button>())
+				AssertInDisc((RectTransform)button.transform);
+			editor.Find("Done").GetComponent<Button>().onClick.Invoke();
+
+			Panel("DeveloperPage").GetComponent<Button>().onClick.Invoke();
+			menu.TickMenuAnimations(1f);
+			var developer = menu.Root.Find("DeveloperPanel");
+			Assert.That(developer.gameObject.activeInHierarchy, Is.True);
+			foreach (var button in developer.GetComponentsInChildren<Button>())
+				AssertInDisc((RectTransform)button.transform);
+		}
+
+		[Test]
+		public void CabinetUtilityChromeReplacesCarouselAndRestoresSpatialPalette()
+		{
+			var disc = menu.ArcadeDiscCanvas.transform;
+			var backdrop = Panel("ArcadeBackdrop").GetComponent<RawImage>();
+			var header = Panel("HeaderStripe").GetComponent<Image>();
+			var original = header.color;
+			menu.SetCabinetMenuMode(true);
+			Assert.That(disc.Find("UtilityChrome").gameObject.activeInHierarchy, Is.True);
+			Assert.That(disc.Find("BrowseChrome").gameObject.activeSelf, Is.False);
+			Assert.That(backdrop.enabled, Is.False);
+			Assert.That(header.color, Is.Not.EqualTo(original));
+			Panel("Category3").GetComponent<Button>().onClick.Invoke();
+			Assert.That(menu.ArcadeUpperCanvas.transform.Find("Details").GetComponent<Text>().text,
+				Is.EqualTo(Panel("CategoryTitle").GetComponent<Text>().text));
+
+			menu.ShowPanel(UiPanel.Library);
+			Assert.That(disc.Find("UtilityChrome").gameObject.activeSelf, Is.False);
+			Assert.That(disc.Find("BrowseChrome").gameObject.activeInHierarchy, Is.True);
+			menu.SetCabinetMenuMode(false);
+			Assert.That(backdrop.enabled, Is.True);
+			Assert.That(header.color, Is.EqualTo(original));
+		}
+
+		[Test]
+		public void CabinetTransitionDoesNotReplaceErrorOrSpatialLayout()
+		{
+			var loading = menu.Root.Find("LoadingPanel");
+			menu.SetLoading("Preparing the chart", cabinetTransition: true);
+			menu.ShowPanel(UiPanel.Loading);
+			Assert.That(loading.Find("CabinetLoadingArt").gameObject.activeSelf, Is.False);
+			menu.SetCabinetMenuMode(true);
+			Assert.That(loading.Find("CabinetLoadingArt").gameObject.activeInHierarchy, Is.True);
+			Assert.That(loading.Find("MessageCard").gameObject.activeSelf, Is.False);
+			menu.SetLoading("File not found");
+			Assert.That(loading.Find("CabinetLoadingArt").gameObject.activeSelf, Is.False);
+			Assert.That(loading.Find("MessageCard").gameObject.activeInHierarchy, Is.True);
+			Assert.That(loading.Find("Label").GetComponent<Text>().text, Is.EqualTo("File not found"));
+		}
+
+		[Test]
+		public void CabinetLiveScoreUsesUpperDisplayOnlyWhilePlaying()
+		{
+			menu.SetCabinetMenuMode(true);
+			menu.ShowPanel(UiPanel.None);
+			var live = menu.ArcadeUpperCanvas.transform.Find("LiveScore");
+			var score = new ScoreSnapshot { Achievement = 42.125, AchievementFrom101 = 100.75, DxScore = 5, MaxDxScore = 6 };
+			var cover = new Texture2D(4, 2);
+			var jacket = live.Find("Cover").GetComponent<RawImage>();
+			try
+			{
+				menu.ShowCabinetLiveScore("Track", "Expert", "11+", in score, cover);
+				Assert.That(jacket.texture, Is.SameAs(cover));
+				Assert.That(jacket.uvRect.width, Is.EqualTo(0.5f));
+				Assert.That(live.Find("Level").GetComponent<Text>().text, Is.EqualTo("11+"));
+			}
+			finally
+			{
+				Object.DestroyImmediate(cover);
+			}
+			Color expert = live.Find("DifficultyBand").GetComponent<Image>().color;
+			menu.ShowCabinetLiveScore("Track", "Master", "13", in score);
+			Assert.That(jacket.texture, Is.SameAs(ProceduralArt.AtlasTexture));
+			Assert.That(live.Find("DifficultyBand").GetComponent<Image>().color, Is.Not.EqualTo(expert));
+			Assert.That(live.gameObject.activeInHierarchy, Is.True);
+			Assert.That(menu.ArcadeDiscCanvas.gameObject.activeSelf, Is.False);
+			Assert.That(live.Find("Percentage").GetComponent<Text>().text, Is.EqualTo("100.7500"));
+			Assert.That(live.Find("PercentSign").GetComponent<Text>().text, Is.EqualTo("%"));
+			menu.SetCabinetUpperAdditive(true);
+			menu.UpdateCabinetLiveScore(in score);
+			Assert.That(live.Find("Percentage").GetComponent<Text>().text, Is.EqualTo("42.1250"));
+			Assert.That(live.Find("DxScore").GetComponent<Text>().text, Does.Contain("5 / 6"));
+			menu.ShowPanel(UiPanel.Pause);
+			Assert.That(live.gameObject.activeSelf, Is.False);
+			menu.ShowPanel(UiPanel.None);
+			Assert.That(menu.ArcadeUpperCanvas.gameObject.activeSelf, Is.False,
+				"the pause countdown must not re-enable the live display before playback resumes");
+		}
+
+		[Test]
+		public void CabinetResultSeparatesClearBannerFromComboMedal()
+		{
+			var results = menu.Root.Find("ResultsPanel");
+			var banner = results.Find("ClearStatus").GetComponent<Text>();
+			var medal = results.Find("CabinetResultArt/ComboMedal").GetComponent<Text>();
+			var score = new ScoreSnapshot { ClearStatus = ClearStatus.AllPerfect, Achievement = 100.75 };
+			menu.SetResults("Track", in score, score.Achievement);
+			string standard = banner.text;
+			menu.SetCabinetMenuMode(true);
+			Assert.That(banner.text, Is.EqualTo("CLEAR!"));
+			Assert.That(medal.text, Is.EqualTo(standard).And.Not.Empty);
+			score.ClearStatus = ClearStatus.Failed;
+			menu.SetResults("Track", in score, 1.0);
+			Assert.That(banner.text, Is.EqualTo("FAILED"));
+			Assert.That(medal.text, Is.Empty);
+			menu.SetCabinetMenuMode(false);
+			Assert.That(results.Find("RankDisc").GetComponent<Image>().enabled, Is.True);
+		}
+
+		[Test]
+		public void CabinetResultTrackStripClearsMetadataBetweenRuns()
+		{
+			var score = new ScoreSnapshot();
+			menu.SetCabinetMenuMode(true);
+			menu.ShowPanel(UiPanel.Results);
+			var results = menu.Root.Find("ResultsPanel");
+			var art = results.Find("CabinetResultArt");
+			var level = art.Find("TrackLevel").GetComponent<Text>();
+			var cover = art.Find("Cover").GetComponent<RawImage>();
+			menu.SetResults("One [Expert 11+]", in score, 0, false, false, 0,
+				"One", "Expert", "11+", Texture2D.whiteTexture);
+			Assert.That(level.text, Is.EqualTo("11+"));
+			Assert.That(cover.texture, Is.SameAs(Texture2D.whiteTexture));
+			Assert.That(art.Find("TrackName").GetComponent<Text>().text, Is.EqualTo("One"));
+			menu.SetResults("Two", in score, 0);
+			Assert.That(level.gameObject.activeSelf, Is.False);
+			Assert.That(cover.texture, Is.Not.SameAs(Texture2D.whiteTexture));
+			menu.SetCabinetMenuMode(false);
+			Assert.That(results.Find("SongTitle").gameObject.activeInHierarchy, Is.True);
+		}
+
 		[Test]
 		public void FooterActionsStayInsideBackdropAndNeverOverlap()
 		{
@@ -209,5 +392,22 @@ namespace AstroDX.Tests
 			string value = Panel("Wide windowValue").GetComponent<Text>().text;
 			Assert.That(value, Does.Contain("×"), "the value shows the active window multiplier");
 		}
+		[Test]
+		public void DeveloperPageOffersAnOfflineJudgementTestAndShowsTheActiveScale()
+		{
+			int launches = 0;
+			int tutorials = 0;
+			menu.TutorialRequested = () => tutorials++;
+			menu.JudgementTestRequested = () => launches++;
+			Panel("DeveloperPage").GetComponent<Button>().onClick.Invoke();
+			Assert.That(menu.Current, Is.EqualTo(UiPanel.DeveloperSettings));
+			menu.Root.Find("DeveloperPanel/JudgementTest").GetComponent<Button>().onClick.Invoke();
+			Assert.That(launches, Is.EqualTo(1));
+			menu.Root.Find("DeveloperPanel/PlayTutorial").GetComponent<Button>().onClick.Invoke();
+			Assert.That(tutorials, Is.EqualTo(1));
+			Assert.That(AstroDXSettings.WideWindowScaleFor(0), Is.EqualTo(1));
+			Assert.That(AstroDXSettings.WideWindowScaleFor(3), Is.EqualTo(1.45));
+		}
+
 	}
 }

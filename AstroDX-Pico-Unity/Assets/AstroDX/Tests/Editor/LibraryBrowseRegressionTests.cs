@@ -155,6 +155,35 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void SelectingAnotherSongOnSamePageDoesNotRestartRowFade()
+		{
+			var menu = BuildMenu(
+				Song("First", "Artist", Chart(2, "Basic", "5")),
+				Song("Second", "Artist", Chart(2, "Basic", "6")));
+			var panel = menu.Root.Find("LibraryPanel");
+			menu.TickMenuAnimations(1f);
+			Click(panel, "SongRow1");
+			Assert.That(panel.Find("SongRow0").GetComponent<CanvasGroup>().alpha, Is.EqualTo(1f));
+			Assert.That(panel.Find("SongRow1/SelectedMarker").GetComponent<Image>().enabled, Is.True);
+			Assert.That(Label(panel, "TrackCard/TrackTitle"), Is.EqualTo("Second"));
+		}
+
+		[Test]
+		public void CatalogRescanWhileFilterIsEmptyRetainsSongWithoutReadingNegativeChartIndex()
+		{
+			var song = Song("Track", "Artist", Chart(2, "Basic", "5"));
+			var menu = BuildMenu(song);
+			var panel = menu.Root.Find("LibraryPanel");
+			Click(panel, "LibraryToolbar/LevelFilter");
+			Click(panel, "LevelDropdown/Level7");
+			Assert.That(panel.Find("SongRow0").gameObject.activeSelf, Is.False);
+			menu.SetLibrary(new ContentIndex { Songs = new[] { song } }, "/tmp", "Rescanned");
+			Click(panel, "LibraryToolbar/LevelFilter");
+			Click(panel, "LevelDropdown/Level0");
+			Assert.That(Label(panel, "TrackCard/TrackTitle"), Is.EqualTo("Track"));
+		}
+
+		[Test]
 		public void EmptyFilterResultClearsCardDisablesStartAndKeepsSelection()
 		{
 			var menu = BuildMenu(

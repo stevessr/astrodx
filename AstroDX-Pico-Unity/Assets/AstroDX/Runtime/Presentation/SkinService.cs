@@ -17,6 +17,7 @@ namespace AstroDX.Runtime.Presentation
 		string[]   _diagnostics = Array.Empty<string>();
 
 		public string SkinName => _skinName;
+		internal int Revision { get; private set; }
 		public bool UsesDxNoteEffects => HitEffect != HitEffectStyle.Standard;
 		public HitEffectStyle HitEffect { get; private set; }
 		public string[] Diagnostics => _diagnostics;
@@ -24,6 +25,7 @@ namespace AstroDX.Runtime.Presentation
 		/// <summary>Loads a skin record, or null record for pure procedural presentation.</summary>
 		public void Apply(SkinRecord record)
 		{
+			Revision++;
 			DisposeSkin();
 
 			if (record == null || (record.BuiltInId == null && string.IsNullOrEmpty(record.Directory)))

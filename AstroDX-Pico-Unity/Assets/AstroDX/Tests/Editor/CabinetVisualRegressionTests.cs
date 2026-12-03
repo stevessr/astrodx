@@ -244,9 +244,9 @@ namespace AstroDX.EditModeTests
 			Assert.That(kit, Is.Not.Null, "2026 hardware kit should mount onto the cabinet");
 			Assert.That(kit.Find("Marquee2026"), Is.Not.Null);
 			Assert.That(kit.Find("LedStrips2026"), Is.Not.Null);
-			Assert.That(kit.Find("CardReaderP1"), Is.Not.Null);
-			Assert.That(kit.Find("CardReaderP2"), Is.Not.Null);
-			Assert.That(kit.Find("CenterCameraPod"), Is.Not.Null);
+			Assert.That(kit.Find("HeadphoneP1"), Is.Not.Null);
+			Assert.That(kit.Find("HeadphoneP2"), Is.Not.Null);
+			Assert.That(kit.Find("ChinaCentrePanel/CenterCameraPod/CameraLens"), Is.Not.Null);
 			Assert.That(kit.Find("RingHaloP1"), Is.Not.Null);
 			Assert.That(kit.Find("ButtonLedPodsP1"), Is.Not.Null);
 			Assert.That(kit.Find("ButtonLedPodsP1").childCount, Is.EqualTo(8));

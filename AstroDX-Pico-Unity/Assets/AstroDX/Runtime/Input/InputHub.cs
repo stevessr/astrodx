@@ -23,18 +23,32 @@ namespace AstroDX.Runtime
     /// resolved, and a depth contact (native hands) with <c>IsDown</c> meaning "the tracked contact
     /// exists this poll" while <see cref="InputHub"/> alone decides pressed/released from world-metre
     /// depth. A depth contact that is absent, or that arrives with <c>IsDown</c> false, is treated as
-    /// lost and disarmed immediately, so a loss can never leave a sensor latched.
+    /// lost immediately. A briefly recovered contact can sustain an existing HOLD on its old
+    /// sensor only; it cannot create a normal held bit or press edge until rearmed.
     /// </para>
     /// <para>No per-frame managed allocations: buffers, depth state and status strings are cached.</para>
     /// </summary>
     public sealed class InputHub : MonoBehaviour
     {
-        /// <summary>Maximum number of contact samples aggregated per frame (stable ids: hands 0..9, mouse 10, touchscreen 11..30).</summary>
-        public const int MaxContacts = 32;
+        // Gameplay IDs are disjoint: tips 0..9, desktop 10..30, extra joints
+        // 32..45, controllers 46..49. Menu pointer IDs are a separate namespace.
+        public const int MaxContacts = 56;
+        public const int HandJointContacts = 12;
+        internal const int LeftPhysicalContact = 46;
+        internal const int RightPhysicalContact = 47;
+        internal const int LeftRayContact = 48;
+        internal const int RightRayContact = 49;
+
+        public static int HandContactId(bool right, int joint) =>
+            joint < 5 ? (right ? 5 : 0) + joint : (right ? 39 : 32) + joint - 5;
+
+        public int GameplayDevice { get; set; } // 0 auto, 1 hands, 2 controllers
 
         private const byte DepthIdle = 0;
         private const byte DepthArmed = 1;
         private const byte DepthPressed = 2;
+        private const byte DepthRecovered = 3;
+        internal const double HoldRecoverySeconds = 0.065;
 
         private InputContext _context;
         private IContactSource[] _sources = Array.Empty<IContactSource>();
@@ -57,9 +71,10 @@ namespace AstroDX.Runtime
         private readonly ContactSample[] _contactBuffer = new ContactSample[MaxContacts];
         private int _contactCount;
 
-        // Depth arming state machine, indexed by stable contact id. A contact id that is not seen
-        // during a poll is disarmed immediately (tracking loss clears presses without stale hits).
+        // Depth arming and HOLD-only reacquisition are tracked per stable contact id.
         private readonly byte[] _depthState = new byte[MaxContacts];
+        private readonly ulong[] _holdSensor = new ulong[MaxContacts];
+        private readonly double[] _holdLastSeen = new double[MaxContacts];
         private readonly int[] _depthStamp = new int[MaxContacts];
         private readonly Vector2[] _prevBoardPos = new Vector2[MaxContacts];
         private readonly int[] _prevBoardStamp = new int[MaxContacts];
@@ -68,10 +83,10 @@ namespace AstroDX.Runtime
         private SensorFrame _frame;
         private ulong _held;
 
-        /// <summary>Sensors currently covered by left-hand contacts (hands 0..4, controller 26/28).</summary>
+        /// <summary>Sensors currently covered by left-hand contacts (including hand surface joints).</summary>
         public ulong LeftHeldSensors { get; private set; }
 
-        /// <summary>Sensors currently covered by right-hand contacts (hands 5..9, controller 27/29).</summary>
+        /// <summary>Sensors currently covered by right-hand contacts (including hand surface joints).</summary>
         public ulong RightHeldSensors { get; private set; }
 
         private readonly StringBuilder _statusBuilder = new StringBuilder(256);
@@ -126,7 +141,9 @@ namespace AstroDX.Runtime
         /// Aggregates input for this frame. Called exactly once per frame by the application before
         /// judgement; edges are computed here and only here.
         /// </summary>
-        public void Poll()
+        public void Poll() => Poll(Time.unscaledTimeAsDouble);
+
+        internal void Poll(double now)
         {
             _pollCounter++;
             _contactCount = 0;
@@ -174,6 +191,7 @@ namespace AstroDX.Runtime
             _contactCount = count;
 
             ulong held = 0UL;
+            ulong holdContinuity = 0UL;
             ulong leftHeld = 0UL;
             ulong rightHeld = 0UL;
             Transform board = _context.Board;
@@ -194,8 +212,7 @@ namespace AstroDX.Runtime
                 if (releaseDepth < pressDepth)
                     releaseDepth = pressDepth;
                 float backDisarmDepth = Mathf.Max(releaseDepth, 0.080f);
-                // Wide-window mode widens the physical target as well, so a fingertip that lands
-                // near a sensor still counts while a developer debugs on a slow machine.
+                // Physical contact radius is independent of the game's judgement timing mode.
                 float radiusScale = _context.ContactRadiusScale;
                 if (radiusScale < 1f)
                     radiusScale = 1f;
@@ -208,9 +225,14 @@ namespace AstroDX.Runtime
                 for (int i = 0; i < count; i++)
                 {
                     ContactSample contact = _contactBuffer[i];
+                    bool hand = (uint)contact.Id < 10 || (uint)(contact.Id - 32) < 14;
+                    bool controller = (uint)(contact.Id - LeftPhysicalContact) < 4;
+                    if ((GameplayDevice == 1 && controller) || (GameplayDevice == 2 && hand))
+                        continue;
                     Vector3 local = worldToBoard.MultiplyPoint3x4(contact.WorldPosition);
                     Vector2 boardPoint = new Vector2(local.x, local.y);
                     bool activeContact = false;
+                    ulong? depthMask = null;
 
                     if (contact.UsesDepth)
                     {
@@ -219,15 +241,33 @@ namespace AstroDX.Runtime
                             continue;
 
                         if (!contact.IsDown)
-                        {
-                            // The source reports the depth contact as gone this poll: clear immediately.
-                            _depthState[id] = DepthIdle;
-                            _prevBoardStamp[id] = 0;
-                            continue;
-                        }
+                            continue; // Treat an explicit invalid sample the same as a missing sample.
 
                         float depth = local.z * depthScale;
                         byte state = _depthState[id];
+                        ulong pointMask = 0UL;
+                        bool resumed = state == DepthRecovered ||
+                            (state == DepthPressed && _depthStamp[id] != _pollCounter - 1);
+                        if (resumed)
+                        {
+                            if ((_depthStamp[id] == _pollCounter - 1 || now - _holdLastSeen[id] <= HoldRecoverySeconds) &&
+                                depth >= -releaseDepth && depth <= backDisarmDepth)
+                                pointMask = BoardLayout.GetSensorMask(boardPoint, contactRadius) & _holdSensor[id];
+
+                            if (pointMask != 0)
+                            {
+                                _depthState[id] = DepthRecovered;
+                                _depthStamp[id] = _pollCounter;
+                                _holdLastSeen[id] = now;
+                                _holdSensor[id] = pointMask;
+                                holdContinuity |= pointMask;
+                                continue;
+                            }
+
+                            // Wrong sensor, explicit release, or timeout: require a real rearm.
+                            state = DepthIdle;
+                        }
+
                         switch (state)
                         {
                             case DepthIdle:
@@ -252,6 +292,12 @@ namespace AstroDX.Runtime
                         _depthState[id] = state;
                         _depthStamp[id] = _pollCounter;
                         activeContact = state == DepthPressed;
+                        _holdSensor[id] = activeContact ? BoardLayout.GetSensorMask(boardPoint, contactRadius) : 0UL;
+                        if (activeContact)
+                        {
+                            depthMask = _holdSensor[id];
+                            _holdLastSeen[id] = now;
+                        }
                     }
                     else if (contact.IsDown)
                     {
@@ -266,7 +312,7 @@ namespace AstroDX.Runtime
                         continue;
                     }
 
-                    ulong contactMask = SampleSweptSensorMask(contact.Id, boardPoint, contactRadius);
+                    ulong contactMask = SampleSweptSensorMask(contact.Id, boardPoint, contactRadius, depthMask);
                     held |= contactMask;
 
                     int side = ClassifyHand(contact.Id);
@@ -276,13 +322,17 @@ namespace AstroDX.Runtime
                         rightHeld |= contactMask;
                 }
 
-                // Any depth contact not seen this poll loses its arming/press state at once.
+                // Nothing is held while tracking is absent. Briefly retain only the last real
+                // unswept sensor so a returning contact can resume that HOLD without a new edge.
                 for (int id = 0; id < MaxContacts; id++)
                 {
-                    if (_depthState[id] != DepthIdle && _depthStamp[id] != _pollCounter)
+                    if (_depthStamp[id] == _pollCounter || _depthState[id] == DepthIdle)
+                        continue;
+                    _prevBoardStamp[id] = 0;
+                    if (_holdSensor[id] == 0 || now - _holdLastSeen[id] > HoldRecoverySeconds)
                     {
                         _depthState[id] = DepthIdle;
-                        _prevBoardStamp[id] = 0;
+                        _holdSensor[id] = 0;
                     }
                 }
             }
@@ -303,7 +353,7 @@ namespace AstroDX.Runtime
             // sensor stays held until every covering contact has released.
             ulong pressed = held & ~_held;
             ulong released = _held & ~held;
-            _frame = new SensorFrame(held, pressed, released);
+            _frame = new SensorFrame(held, pressed, released, holdContinuity);
             _held = held;
             LeftHeldSensors = leftHeld;
             RightHeldSensors = rightHeld;
@@ -311,9 +361,9 @@ namespace AstroDX.Runtime
             RebuildStatus();
         }
 
-        private ulong SampleSweptSensorMask(int contactId, Vector2 boardPoint, float contactRadius)
+        private ulong SampleSweptSensorMask(int contactId, Vector2 boardPoint, float contactRadius, ulong? pointMask)
         {
-            ulong mask = BoardLayout.GetSensorMask(boardPoint, contactRadius);
+            ulong mask = pointMask ?? BoardLayout.GetSensorMask(boardPoint, contactRadius);
             if ((uint)contactId >= MaxContacts)
                 return mask;
 
@@ -340,9 +390,9 @@ namespace AstroDX.Runtime
 
         private static int ClassifyHand(int contactId)
         {
-            if ((contactId >= 0 && contactId <= 4) || contactId == 26 || contactId == 28)
+            if ((contactId >= 0 && contactId <= 4) || (contactId >= 32 && contactId < 39) || contactId == LeftPhysicalContact || contactId == LeftRayContact)
                 return -1;
-            if ((contactId >= 5 && contactId <= 9) || contactId == 27 || contactId == 29)
+            if ((contactId >= 5 && contactId <= 9) || (contactId >= 39 && contactId < 46) || contactId == RightPhysicalContact || contactId == RightRayContact)
                 return 1;
             return 0;
         }
@@ -355,6 +405,12 @@ namespace AstroDX.Runtime
         public void Clear()
         {
             _frame = default;
+            for (int id = 0; id < MaxContacts; id++)
+            {
+                _holdSensor[id] = 0;
+                if (_depthState[id] == DepthRecovered)
+                    _depthState[id] = DepthIdle;
+            }
             _contactCount = 0;
             MenuTouchCount = 0;
             MenuRayCount = 0;
@@ -363,6 +419,7 @@ namespace AstroDX.Runtime
         private void ResetDepthStates()
         {
             Array.Clear(_depthState, 0, _depthState.Length);
+            Array.Clear(_holdSensor, 0, _holdSensor.Length);
             Array.Clear(_prevBoardStamp, 0, _prevBoardStamp.Length);
         }
 

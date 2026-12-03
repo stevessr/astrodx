@@ -4,6 +4,8 @@ using UnityEngine;
 
 namespace AstroDX.Runtime.Presentation
 {
+	public enum CabinetCenterMode { ComboAndType2, Combo, Additive, Type1, Type2, DxScore, Off }
+
 	/// <summary>
 	///     Sensor-rig visual: the physical ring, 8 lane separators, A/B/D/E area outlines, and the
 	///     center C button, all in normalized board coordinates (radius 1 = tap ring).
@@ -25,6 +27,7 @@ namespace AstroDX.Runtime.Presentation
 		readonly Material            _screenBackdropMat;
 		readonly ProceduralMesh      _screenBackdrop;
 		readonly ProceduralMesh      _tapRing;
+		readonly ProceduralMesh      _cabinetRim;
 		readonly ProceduralMesh      _staticOverlay;
 		readonly ProceduralMesh      _tapTargets;
 		readonly ButtonTravel[]      _tapTargetTravel = new ButtonTravel[BoardLayout.TapCount];
@@ -40,7 +43,14 @@ namespace AstroDX.Runtime.Presentation
 
 		GameObject     _centerDisplayRoot;
 		TextMesh       _centerComboText;
+		GameObject _cabinetJudgementStrip;
+		readonly TextMesh[] _cabinetLiveGrades = new TextMesh[5];
+		readonly int[] _cabinetLiveCounts = { -1, -1, -1, -1, -1 };
 		TextMesh       _centerSubText;
+		bool _centerUseSingleLine;
+		TextMesh       _cabinetFinishText;
+		readonly ProceduralMesh[] _cabinetFinishWaves = new ProceduralMesh[3];
+		public const float CabinetFinishSeconds = 2.45f;
 		MeshRenderer   _centerComboRenderer;
 		MeshRenderer   _centerSubRenderer;
 		bool           _showCenterDisplay = true;
@@ -57,7 +67,14 @@ namespace AstroDX.Runtime.Presentation
 		const int      ComboMilestoneStep = 100;
 		const float    ComboMilestonePeakScale = 1.45f;
 		const float    ComboMilestoneSeconds = 0.25f;
+
+		// Combo break: a missed note shakes the centre count red for a beat.
+		const float    ComboBreakSeconds = 0.25f;
+		const float    ComboBreakShakeUnits = 0.03f;
+		static readonly Color ComboBreakColor = new Color(1f, 0.32f, 0.36f, 0.96f);
 		float          _centerPopDuration = ComboPopSeconds;
+		float          _comboBreakT = 1f;
+		Vector3        _centerComboRest = new Vector3(0f, 0f, 0f);
 
 		// Screen mode furniture, drawn in the playfield's own space: the rim of the display, a
 		// sweep band that reads as a scan line, and the track banner under the field.
@@ -115,6 +132,7 @@ namespace AstroDX.Runtime.Presentation
 
 			_staticOverlay  = CreateMesh("StaticOverlay", 0f, 0);
 			_tapRing        = CreateMesh("TapRing", 0.002f, 0);
+			_cabinetRim    = CreateMesh("CabinetJudgementRim", 0.002f, 0);
 			_tapTargets     = CreateMesh("TapTargets", 0.001f, 0);
 
 			_sensorGlows = new ProceduralMesh[BoardLayout.SensorCount];
@@ -125,8 +143,12 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			BuildStatic();
+			BuildCabinetJudgementRim();
+			BuildCabinetSensorGuide();
 			BuildTapTargets();
 			BuildCenterDisplay();
+			BuildCabinetJudgementStrip();
+			BuildCabinetFinishBanner();
 			BuildScreenOverlay();
 			SetBackgroundDim(_backgroundDim);
 			SetGlows(0);
@@ -266,6 +288,93 @@ namespace AstroDX.Runtime.Presentation
 			merged.SetTriangles(staticTris, 0);
 			_staticOverlay.Upload();
 			_staticOverlay.SetVisible(true);
+		}
+
+		bool _cabinetPlayfield;
+		ProceduralMesh _cabinetSensorGuide;
+
+		/// <summary>Suppress simulator guides in arcade play; keep the judgement rim and hit feedback.</summary>
+		public void SetCabinetPlayfield(bool enabled, bool sensorGuide = false)
+		{
+			_cabinetSensorGuide.SetVisible(enabled && sensorGuide);
+			if (_cabinetPlayfield == enabled)
+				return;
+			_cabinetPlayfield = enabled;
+			_staticOverlay.SetVisible(!enabled);
+			_tapTargets.SetVisible(!enabled);
+			RefreshJudgementRim();
+		}
+
+		void BuildCabinetSensorGuide()
+		{
+			_cabinetSensorGuide = CreateMesh("CabinetSensorGuide", -0.006f, 1);
+			var vertices = new System.Collections.Generic.List<Vector2>();
+			var triangles = new System.Collections.Generic.List<int>();
+			void Stroke(Vector2 a, Vector2 b)
+			{
+				var delta = (b - a).normalized;
+				var normal = new Vector2(-delta.y, delta.x) * 0.0018f;
+				int i = vertices.Count;
+				vertices.Add(a + normal); vertices.Add(a - normal);
+				vertices.Add(b + normal); vertices.Add(b - normal);
+				triangles.Add(i); triangles.Add(i + 1); triangles.Add(i + 2);
+				triangles.Add(i + 2); triangles.Add(i + 1); triangles.Add(i + 3);
+			}
+			void Polygon(Vector2 center, int sides, float radius, float rotation)
+			{
+				for (int k = 0; k < sides; k++)
+				{
+					float angle = rotation + k * 2f * Mathf.PI / sides;
+					float next = angle + 2f * Mathf.PI / sides;
+					Stroke(center + radius * new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)),
+						center + radius * new Vector2(Mathf.Cos(next), Mathf.Sin(next)));
+				}
+			}
+			Polygon(Vector2.zero, 8, 0.17f, Mathf.PI / 8f);
+			for (int lane = 0; lane < BoardLayout.TapCount; lane++)
+			{
+				var inner = new BoardLocation(SensorGroup.B, lane);
+				var mid = new BoardLocation(SensorGroup.E, lane);
+				Polygon(BoardLayout.GetPosition(inner), 5, 0.12f, BoardLayout.GetAngle(inner));
+				Polygon(BoardLayout.GetPosition(mid), 4, 0.11f, BoardLayout.GetAngle(mid));
+				float angle = BoardLayout.GetAngle(new BoardLocation(SensorGroup.D, lane));
+				var dir = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+				for (int dash = 0; dash < 9; dash++)
+					Stroke(dir * (0.73f + dash * 0.028f), dir * (0.74f + dash * 0.028f));
+			}
+			ApplyMesh(_cabinetSensorGuide, vertices.ToArray(), triangles.ToArray(), new Color(0.91f, 0.93f, 0.97f, 0.38f));
+			_cabinetSensorGuide.SetVisible(false);
+		}
+
+		void RefreshJudgementRim()
+		{
+			bool procedural = _skinRingSprite == null;
+			_tapRing.SetVisible(procedural && !_cabinetPlayfield);
+			_cabinetRim.SetVisible(procedural && _cabinetPlayfield);
+		}
+
+		void BuildCabinetJudgementRim()
+		{
+			const int ringSegments = 160;
+			const int dotSegments = 16;
+			var verts = new Vector2[ringSegments * 2 + BoardLayout.TapCount * dotSegments];
+			var tris = new int[ringSegments * 6 + BoardLayout.TapCount * (dotSegments - 2) * 3];
+			MeshShapes.Ring(verts, tris, Vector2.zero, 0.995f, 1.005f, ringSegments);
+			var dot = new Vector2[dotSegments];
+			var dotTriangles = new int[(dotSegments - 2) * 3];
+			for (int lane = 0; lane < BoardLayout.TapCount; lane++)
+			{
+				float angle = BoardLayout.GetAngle(new BoardLocation(SensorGroup.Tap, lane));
+				var center = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+				MeshShapes.Circle(dot, dotTriangles, center, 0.018f, dotSegments);
+				int vertexStart = ringSegments * 2 + lane * dotSegments;
+				int triangleStart = ringSegments * 6 + lane * dotTriangles.Length;
+				Array.Copy(dot, 0, verts, vertexStart, dot.Length);
+				for (int i = 0; i < dotTriangles.Length; i++)
+					tris[triangleStart + i] = vertexStart + dotTriangles[i];
+			}
+			ApplyMesh(_cabinetRim, verts, tris, new Color(0.89f, 0.94f, 1f, 0.9f));
+			RefreshJudgementRim();
 		}
 
 		void BuildTapTargets()
@@ -420,6 +529,63 @@ namespace AstroDX.Runtime.Presentation
 			glow.SetVisible(false);
 		}
 
+		void BuildCabinetJudgementStrip()
+		{
+			_cabinetJudgementStrip = new GameObject("CabinetJudgementStrip");
+			_cabinetJudgementStrip.transform.SetParent(Root, false);
+			Color[] ink = { new(1f, 0.84f, 0.32f), new(1f, 0.69f, 0.40f), new(1f, 0.53f, 0.80f),
+				new(0.64f, 0.93f, 0.53f), new(0.83f, 0.85f, 0.91f) };
+			void Plate(Transform parent, string name, Vector2 size, Color color, int order)
+			{
+				var plate = new GameObject(name).AddComponent<SpriteRenderer>();
+				plate.transform.SetParent(parent, false);
+				plate.transform.localScale = new Vector3(size.x, size.y, 1f);
+				plate.sprite = ProceduralArt.Get(ProceduralArt.Shape.Square);
+				plate.color = color;
+				plate.sortingOrder = order;
+			}
+			for (int i = 0; i < _cabinetLiveGrades.Length; i++)
+			{
+				int offset = i - 2;
+				var cell = new GameObject("Grade" + i).transform;
+				cell.SetParent(_cabinetJudgementStrip.transform, false);
+				cell.localPosition = new Vector3(offset * 0.121f, 1.033f - offset * offset * 0.006f, -0.025f);
+				cell.localRotation = Quaternion.Euler(0f, 0f, -offset * 6f);
+				Plate(cell, "Frame", new Vector2(0.126f, 0.055f), new Color(0.91f, 0.78f, 0.96f), 7);
+				Plate(cell, "Inset", new Vector2(0.119f, 0.047f), new Color(0.055f, 0.055f, 0.09f), 8);
+				var label = new GameObject("Count").AddComponent<TextMesh>();
+				label.transform.SetParent(cell, false);
+				label.font = UiTheme.Font;
+				label.fontSize = 48;
+				label.characterSize = 0.0062f;
+				label.anchor = TextAnchor.MiddleCenter;
+				label.alignment = TextAlignment.Center;
+				label.color = ink[i];
+				var renderer = label.GetComponent<MeshRenderer>();
+				renderer.sharedMaterial = UiTheme.Font.material;
+				renderer.sortingOrder = 9;
+				_cabinetLiveGrades[i] = label;
+			}
+			_cabinetJudgementStrip.SetActive(false);
+		}
+
+		void UpdateCabinetJudgementStrip(in ScoreSnapshot score, bool playing)
+		{
+			bool show = _cabinetPlayfield && playing && !_cabinetFinishText.gameObject.activeSelf;
+			UiBuilder.SetActive(_cabinetJudgementStrip, show);
+			if (!show) return;
+			for (int i = 0; i < _cabinetLiveCounts.Length; i++)
+			{
+				int value = i switch
+				{
+					0 => score.CriticalPerfect, 1 => score.Perfect, 2 => score.Great, 3 => score.Good, _ => score.Miss
+				};
+				if (value == _cabinetLiveCounts[i]) continue;
+				_cabinetLiveCounts[i] = value;
+				_cabinetLiveGrades[i].text = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			}
+		}
+
 		void BuildCenterDisplay()
 		{
 			_centerDisplayRoot = new GameObject("CenterDisplay");
@@ -438,6 +604,7 @@ namespace AstroDX.Runtime.Presentation
 			_centerComboText.richText = false;
 			_centerComboText.color = new Color(1f, 1f, 1f, 0.90f);
 			_centerComboRenderer = comboGo.GetComponent<MeshRenderer>();
+			_centerComboRest = comboGo.transform.localPosition;
 			_centerComboRenderer.sharedMaterial = UiTheme.Font.material;
 			_centerComboRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 			_centerComboRenderer.receiveShadows = false;
@@ -477,18 +644,141 @@ namespace AstroDX.Runtime.Presentation
 				_centerDisplayRoot.SetActive(visible && _centerPlaying);
 		}
 
-		public void UpdateCenterDisplay(in ScoreSnapshot snapshot, bool playing)
+		void BuildCabinetFinishBanner()
+		{
+			var banner = new GameObject("CabinetFinish");
+			banner.transform.SetParent(Root, false);
+			banner.transform.localPosition = new Vector3(0f, 0f, -0.016f);
+			_cabinetFinishText = banner.AddComponent<TextMesh>();
+			_cabinetFinishText.font = UiTheme.Font;
+			_cabinetFinishText.fontStyle = FontStyle.Bold;
+			_cabinetFinishText.fontSize = 96;
+			_cabinetFinishText.characterSize = 0.036f;
+			_cabinetFinishText.anchor = TextAnchor.MiddleCenter;
+			_cabinetFinishText.alignment = TextAlignment.Center;
+			_cabinetFinishText.richText = false;
+			var renderer = banner.GetComponent<MeshRenderer>();
+			renderer.sharedMaterial = UiTheme.Font.material;
+			renderer.sortingOrder = 20;
+			renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			renderer.receiveShadows = false;
+			banner.SetActive(false);
+			for (int i = 0; i < _cabinetFinishWaves.Length; i++)
+			{
+				var wave = CreateMesh("CabinetFinishWave" + i, -0.009f, 5);
+				BuildRingMesh(wave, 0.969f, 0.993f, Color.white);
+				wave.SetVisible(false);
+				_cabinetFinishWaves[i] = wave;
+			}
+		}
+
+		public bool ShowCabinetFinishBanner(ClearStatus status)
+		{
+			var caption = status switch
+			{
+				ClearStatus.FullCombo => "FULL\nCOMBO",
+				ClearStatus.FullComboPlus => "FULL\nCOMBO+",
+				ClearStatus.AllPerfect => "ALL\nPERFECT",
+				ClearStatus.AllPerfectPlus => "ALL\nPERFECT+",
+				_ => null
+			};
+			if (caption == null)
+			{
+				HideCabinetFinishBanner();
+				return false;
+			}
+			_cabinetFinishText.text = caption;
+			_cabinetFinishText.color = status >= ClearStatus.AllPerfect
+				? new Color(1f, 0.89f, 0.34f) : new Color(0.47f, 1f, 0.54f);
+			_cabinetFinishText.gameObject.SetActive(true);
+			UiBuilder.SetActive(_cabinetJudgementStrip, false);
+			_centerDisplayRoot.SetActive(false);
+			AnimateCabinetFinishBanner(0);
+			return true;
+		}
+
+		public void AnimateCabinetFinishBanner(float elapsed)
+		{
+			if (!_cabinetFinishText.gameObject.activeSelf)
+				return;
+			float pop = Mathf.Clamp01(elapsed / 0.23f);
+			float size = 1f - 0.23f * (1f - pop) * (1f - pop);
+			_cabinetFinishText.transform.localScale = Vector3.one * size;
+			var textColor = _cabinetFinishText.color;
+			textColor.a = Mathf.Clamp01((CabinetFinishSeconds - elapsed) / 0.18f);
+			_cabinetFinishText.color = textColor;
+
+			for (int i = 0; i < _cabinetFinishWaves.Length; i++)
+			{
+				float progress = (elapsed - 0.14f - i * 0.21f) / 1.58f;
+				bool visible = progress > 0f && progress < 1f;
+				var wave = _cabinetFinishWaves[i];
+				wave.SetVisible(visible);
+				if (!visible) continue;
+				float reach = 0.31f + 0.68f * progress;
+				wave.Renderer.transform.localScale = new Vector3(reach, reach, 1f);
+				Color color = i % 2 == 0 ? textColor : new Color(0.28f, 0.91f, 0.77f);
+				color.a = 0.68f * Mathf.Sin(Mathf.PI * progress);
+				wave.SetColor(color);
+			}
+		}
+
+		public void HideCabinetFinishBanner()
+		{
+			UiBuilder.SetActive(_cabinetFinishText.gameObject, false);
+			foreach (var wave in _cabinetFinishWaves)
+				wave.SetVisible(false);
+		}
+
+		public void UpdateCenterDisplay(in ScoreSnapshot snapshot, bool playing, bool from101 = false,
+			CabinetCenterMode mode = CabinetCenterMode.ComboAndType2)
 		{
 			_centerPlaying = playing;
-			bool shouldShow = playing && _showCenterDisplay;
+			UpdateCabinetJudgementStrip(in snapshot, playing);
+			bool shouldShow = playing && _showCenterDisplay && !_cabinetFinishText.gameObject.activeSelf &&
+			                  (!from101 || mode != CabinetCenterMode.Off);
 			if (_centerDisplayRoot != null && _centerDisplayRoot.activeSelf != shouldShow)
 				_centerDisplayRoot.SetActive(shouldShow);
 
 			if (!shouldShow)
 				return;
 
+			bool single = from101 && mode != CabinetCenterMode.ComboAndType2;
+			bool combo = !single || mode == CabinetCenterMode.Combo;
+			UiBuilder.SetActive(_centerComboText.gameObject, combo);
+			UiBuilder.SetActive(_centerSubText.gameObject, !single || !combo);
+			if (_centerUseSingleLine != single)
+			{
+				_centerUseSingleLine = single;
+				_centerSubText.transform.localPosition = new Vector3(0f, single ? 0f : -0.095f, 0f);
+				_centerSubText.characterSize = single ? 0.011f : 0.0052f;
+			}
+			if (single && !combo)
+			{
+				double number = mode switch
+				{
+					CabinetCenterMode.Additive => snapshot.Achievement,
+					CabinetCenterMode.Type1 => snapshot.AchievementFrom100,
+					CabinetCenterMode.Type2 => snapshot.AchievementFrom101,
+					_ => snapshot.DxScore
+				};
+				int key = (int)Math.Round(number * (mode == CabinetCenterMode.DxScore ? 1.0 : 10000.0));
+				// Include display mode in the cache key, even when the numeric values coincide.
+				key += (3 + (int)mode) * 2000000;
+				if (key != _lastCenterAchBasis)
+				{
+					_lastCenterAchBasis = key;
+					_centerSubText.text = mode == CabinetCenterMode.DxScore
+						? "DX " + snapshot.DxScore
+						: number.ToString("F4", System.Globalization.CultureInfo.InvariantCulture) + "%";
+					_centerSubText.color = GradePalette.CriticalPerfect;
+				}
+				return;
+			}
+
 			if (snapshot.Combo != _lastCenterCombo)
 			{
+				int previousCombo = _lastCenterCombo;
 				_lastCenterCombo = snapshot.Combo;
 				_centerComboText.text = snapshot.Combo > 0 ? snapshot.Combo.ToString() : string.Empty;
 				_centerComboText.color = snapshot.Combo >= 100
@@ -508,18 +798,26 @@ namespace AstroDX.Runtime.Presentation
 				}
 				else
 				{
-					// MISS resets the counter: no bounce, snap any leftover pop back to rest.
+					// MISS resets the counter: no bounce, snap any leftover pop back to rest,
+					// and shake the number red for a beat - the cabinet's combo break.
 					_centerPopT = 1f;
 					_centerComboText.transform.localScale = Vector3.one;
+					if (previousCombo > 0)
+					{
+						_comboBreakT = 0f;
+						_centerComboText.color = ComboBreakColor;
+					}
 				}
 			}
 
-			int achBasis = Mathf.RoundToInt((float)(snapshot.Achievement * 100.0));
+			if (single) return;
+			double value = from101 ? snapshot.AchievementFrom101 : snapshot.Achievement;
+			int achBasis = (int)Math.Round(value * 10000.0) + (from101 ? 2000000 : 0);
 			if (achBasis != _lastCenterAchBasis)
 			{
 				_lastCenterAchBasis = achBasis;
-				_centerSubText.text = GradePalette.GetRank(snapshot.Achievement) + "  " + snapshot.Achievement.ToString("F2") + "%";
-				_centerSubText.color = GradePalette.GetRankColor(snapshot.Achievement);
+				_centerSubText.text = (from101 ? "−2" : GradePalette.GetRank(value)) + "  " + value.ToString("F4") + "%";
+				_centerSubText.color = GradePalette.GetRankColor(value);
 			}
 		}
 
@@ -603,6 +901,19 @@ namespace AstroDX.Runtime.Presentation
 				float fall = 1f - _centerPopT;
 				float s = 1f + (ComboPopPeakScale - 1f) * fall * fall;
 				_centerComboText.transform.localScale = new Vector3(s, s, 1f);
+			}
+
+			if (_comboBreakT < 1f && _centerComboText != null)
+			{
+				_comboBreakT = Mathf.Min(1f, _comboBreakT + deltaTime / ComboBreakSeconds);
+				float decay = 1f - _comboBreakT;
+				float shake = Mathf.Sin(_comboBreakT * Mathf.PI * 6f) * ComboBreakShakeUnits * decay;
+				_centerComboText.transform.localPosition = _centerComboRest + new Vector3(shake, 0f, 0f);
+				if (_comboBreakT >= 1f)
+				{
+					_centerComboText.transform.localPosition = _centerComboRest;
+					_centerComboText.color = new Color(1f, 1f, 1f, 0.90f);
+				}
 			}
 
 			TickDiscCoverFade(deltaTime);
@@ -1158,7 +1469,7 @@ namespace AstroDX.Runtime.Presentation
 			{
 				if (_skinRing != null)
 					_skinRing.enabled = false;
-				_tapRing.SetVisible(true);
+				RefreshJudgementRim();
 				return;
 			}
 
@@ -1176,7 +1487,7 @@ namespace AstroDX.Runtime.Presentation
 			_skinRing.transform.localPosition = new Vector3(0f, 0f, -0.001f);
 			_skinRing.transform.localScale    = Vector3.one * SkinRingArtScale;
 
-			_tapRing.SetVisible(false);
+			RefreshJudgementRim();
 		}
 
 		const float SkinRingArtScale = 1f / 4.5f;

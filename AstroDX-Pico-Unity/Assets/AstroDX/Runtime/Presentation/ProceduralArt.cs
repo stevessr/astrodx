@@ -22,7 +22,10 @@ namespace AstroDX.Runtime.Presentation
 			Square,
 			Bar,
 			TouchPetal,
-			RingThin
+			RingThin,
+			CabinetChevron,
+			CabinetHoldCap,
+			CabinetFirework
 		}
 
 		const int AtlasSize = 1024;
@@ -64,6 +67,29 @@ namespace AstroDX.Runtime.Presentation
 			Pack(pixels, Shape.Star, 0.98f, StarShade);
 			Pack(pixels, Shape.StarSmall, 0.98f, (x, y) => StarShade(x * 1.25f, y * 1.25f));
 			Pack(pixels, Shape.Arrow, 0.98f, (x, y) => ArrowTest(x, y) ? 1f : 0f);
+			Pack(pixels, Shape.CabinetChevron, 0.98f, (x, y) =>
+			{
+				float across = Mathf.Abs(x);
+				float point = 0.62f - across * 0.90f;
+				return across <= 0.80f && y <= point && y >= point - 0.49f ? 1f : 0f;
+			});
+			Pack(pixels, Shape.CabinetHoldCap, 0.98f, (x, y) =>
+			{
+				// Pointed ends follow the radial direction; the two side edges stay flat.
+				float across = Mathf.Abs(x);
+				float along = Mathf.Abs(y);
+				float edge = Mathf.Max(across / 0.86f, along + across * 0.58f);
+				return edge > 1f ? 0f : edge >= 0.65f ? 1f : 0.20f;
+			});
+			Pack(pixels, Shape.CabinetFirework, 0.98f, (x, y) =>
+			{
+				float radius = Mathf.Sqrt(x * x + y * y);
+				if (radius < 0.34f || radius > 0.99f) return 0f;
+				float angle = Mathf.Atan2(y, x) / (Mathf.PI / 4f);
+				float phase = Mathf.Abs(angle - Mathf.Round(angle));
+				return radius > 0.80f ? (phase < 0.075f ? 0.85f : 0f)
+					: radius < 0.69f && phase < 0.11f ? 1f : 0f;
+			});
 			Pack(pixels, Shape.TriangleFan, 1.00f, (x, y) => TriangleTest(x, y) ? 1f : 0f);
 			Pack(pixels, Shape.Glow, 1.00f, GlowAlpha);
 			Pack(pixels, Shape.Square, 1.00f, (x, y) => SquareTest(x, y) ? 1f : 0f);
@@ -116,7 +142,8 @@ namespace AstroDX.Runtime.Presentation
 				new Vector2(0.5f, 0.5f),
 				Resolution,
 				0,
-				SpriteMeshType.FullRect);
+				SpriteMeshType.FullRect, shape == Shape.CabinetHoldCap
+					? new Vector4(0f, Resolution / 2f - 1f, 0f, Resolution / 2f - 1f) : Vector4.zero);
 			_fill[idx] = fill;
 		}
 

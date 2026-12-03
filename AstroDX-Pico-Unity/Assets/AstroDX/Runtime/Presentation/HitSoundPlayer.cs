@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace AstroDX.Runtime.Presentation
 {
+	public enum CabinetCue { Select, Confirm, Back, Ready, Result, FullCombo, AllPerfect }
+
 	/// <summary>
 	///     Clean-room procedural hit-sound synthesizer and player for maimai-style key/note sounds
 	///     (Tap, Ex, Break, Touch, Slide, and soft physical button tick). Zero external audio assets;
@@ -18,13 +21,17 @@ namespace AstroDX.Runtime.Presentation
 		readonly AudioClip _breakClip;
 		readonly AudioClip _breakGreatClip;
 		readonly AudioClip _touchClip;
+		readonly AudioClip _touchFireworksClip;
 		readonly AudioClip _slideClip;
 		readonly AudioClip _slideTickClip;
 		readonly AudioClip _buttonTickClip;
 		readonly AudioClip _coinClip;
 		readonly AudioClip _screenChimeClip;
+		readonly AudioClip[] _cabinetCues;
+		readonly Dictionary<AudioClip, AudioClip> _cabinetOverrides = new();
+		public const string CabinetAudioResourceFolder = "AstroDX/CabinetAudio/CN2026/";
 
-		public HitSoundPlayer(AudioSource source)
+		public HitSoundPlayer(AudioSource source, Func<string, AudioClip> cabinetAudioLoader = null)
 		{
 			_source = source;
 			_tapClip        = CreateTapClip();
@@ -32,24 +39,55 @@ namespace AstroDX.Runtime.Presentation
 			_breakClip      = CreateBreakClip(bright: true);
 			_breakGreatClip = CreateBreakClip(bright: false);
 			_touchClip      = CreateTouchClip();
+			_touchFireworksClip = CreateTouchFireworksClip();
 			_slideClip      = CreateSlideClip();
 			_slideTickClip  = CreateSlideTickClip();
 			_buttonTickClip = CreateButtonTickClip();
 			_coinClip       = CreateCoinClip();
 			_screenChimeClip = CreateScreenChimeClip();
+			_cabinetCues = new[]
+			{
+				CreateCabinetCue("Select", 1175f),
+				CreateCabinetCue("Confirm", 880f, 1318.5f),
+				CreateCabinetCue("Back", 932.3f, 622.3f),
+				CreateCabinetCue("Ready", 659.3f, 880f, 1318.5f),
+				CreateCabinetCue("Result", 783.99f, 987.77f, 1174.66f, 1567.98f),
+				CreateCabinetCue("FullCombo", 698.46f, 880f, 1046.50f, 1396.91f, 1760f),
+				CreateCabinetCue("AllPerfect", 783.99f, 987.77f, 1318.51f, 1567.98f, 1975.53f, 2093f)
+			};
+
+			cabinetAudioLoader ??= Resources.Load<AudioClip>;
+			foreach (var fallback in new[] {
+				_tapClip, _exClip, _breakClip, _breakGreatClip, _touchClip, _slideClip,
+				_slideTickClip, _coinClip, _touchFireworksClip })
+				LoadCabinetOverride(fallback, cabinetAudioLoader);
+			foreach (var fallback in _cabinetCues)
+				LoadCabinetOverride(fallback, cabinetAudioLoader);
 		}
+
+		void LoadCabinetOverride(AudioClip fallback, Func<string, AudioClip> loader)
+		{
+			var clip = loader(CabinetAudioResourceFolder + fallback.name);
+			if (clip != null && clip.samples > 0)
+				_cabinetOverrides[fallback] = clip;
+		}
+
+		public AudioClip ResolveClip(AudioClip fallback, bool cabinetMode) =>
+			cabinetMode && fallback != null && _cabinetOverrides.TryGetValue(fallback, out var clip) ? clip : fallback;
 
 		public AudioClip TapClip        => _tapClip;
 		public AudioClip ExClip         => _exClip;
 		public AudioClip BreakClip      => _breakClip;
+		public AudioClip BreakGreatClip => _breakGreatClip;
 		public AudioClip TouchClip      => _touchClip;
+		public AudioClip TouchFireworksClip => _touchFireworksClip;
 		public AudioClip SlideClip      => _slideClip;
 		public AudioClip SlideTickClip  => _slideTickClip;
 		public AudioClip ButtonTickClip => _buttonTickClip;
 		public AudioClip CoinClip       => _coinClip;
 		public AudioClip ScreenChimeClip => _screenChimeClip;
 
-		public void PlayJudgement(in Judgement judgement, float volume)
+		public void PlayJudgement(in Judgement judgement, float volume, bool cabinetMode = false)
 		{
 			if (_source == null || volume <= 0.001f)
 				return;
@@ -88,7 +126,19 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			if (clip != null)
-				_source.PlayOneShot(clip, Mathf.Clamp01(volume * scale));
+				_source.PlayOneShot(ResolveClip(clip, cabinetMode), Mathf.Clamp01(volume * scale));
+		}
+
+		public AudioClip ResolveTouchFireworks(in Judgement judgement, bool cabinetMode) =>
+			cabinetMode && FeedbackPool.IsSuccessfulTouchFirework(in judgement)
+				? ResolveClip(_touchFireworksClip, true) : null;
+
+		public void PlayTouchFireworks(in Judgement judgement, float volume, bool cabinetMode)
+		{
+			if (_source == null || volume <= 0.001f) return;
+			var clip = ResolveTouchFireworks(in judgement, cabinetMode);
+			if (clip != null)
+				_source.PlayOneShot(clip, Mathf.Clamp01(volume * 0.55f));
 		}
 
 		public void PlayButtonTick(float volume)
@@ -100,20 +150,56 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 		/// <summary>Metallic coin drop for the cabinet's centre slot.</summary>
-		public void PlayCoinInsert(float volume)
+		public void PlayCoinInsert(float volume, bool cabinetMode = false)
 		{
 			if (_source == null || _coinClip == null || volume <= 0.001f)
 				return;
 
-			_source.PlayOneShot(_coinClip, Mathf.Clamp01(volume * 0.7f));
+			_source.PlayOneShot(ResolveClip(_coinClip, cabinetMode), Mathf.Clamp01(volume * 0.7f));
 		}
 
-		public void PlaySlideTick(float volume)
+		public void PlaySlideTick(float volume, bool cabinetMode = false)
 		{
 			if (_source == null || _slideTickClip == null || volume <= 0.001f)
 				return;
 
-			_source.PlayOneShot(_slideTickClip, Mathf.Clamp01(volume * 0.35f));
+			_source.PlayOneShot(ResolveClip(_slideTickClip, cabinetMode), Mathf.Clamp01(volume * 0.35f));
+		}
+
+		public static CabinetCue? CabinetFinishCue(ClearStatus status) => status switch
+		{
+			ClearStatus.FullCombo or ClearStatus.FullComboPlus => CabinetCue.FullCombo,
+			ClearStatus.AllPerfect or ClearStatus.AllPerfectPlus => CabinetCue.AllPerfect,
+			_ => null
+		};
+
+		public AudioClip CabinetCueClip(CabinetCue cue) => ResolveClip(_cabinetCues[(int)cue], true);
+
+		public void PlayCabinetCue(CabinetCue cue, float volume)
+		{
+			if (_source != null && volume > 0.001f)
+				_source.PlayOneShot(CabinetCueClip(cue), Mathf.Clamp01(volume * 0.58f));
+		}
+
+		static AudioClip CreateCabinetCue(string name, params float[] notes)
+		{
+			const float stride = 0.058f;
+			float tail = notes.Length == 1 ? 0.055f : 0.18f;
+			var data = new float[Mathf.CeilToInt(SampleRate * ((notes.Length - 1) * stride + tail))];
+			for (int j = 0; j < notes.Length; j++)
+			{
+				int start = Mathf.RoundToInt(j * stride * SampleRate);
+				for (int i = start; i < data.Length; i++)
+				{
+					float t = (i - start) / (float)SampleRate;
+					float envelope = Mathf.Min(t / 0.003f, 1f) * Mathf.Exp(-t * 33f)
+						* Mathf.Clamp01((data.Length - 1 - i) / (SampleRate * 0.007f));
+					float phase = 2f * Mathf.PI * notes[j] * t;
+					data[i] += envelope * (0.43f * Mathf.Sin(phase) + 0.13f * Mathf.Sin(2f * phase)
+						+ 0.05f * Mathf.Sin(3.01f * phase));
+				}
+			}
+			return BuildClip("Cabinet_" + name, data);
 		}
 
 		public void Dispose()
@@ -123,11 +209,13 @@ namespace AstroDX.Runtime.Presentation
 			DestroyClip(_breakClip);
 			DestroyClip(_breakGreatClip);
 			DestroyClip(_touchClip);
+			DestroyClip(_touchFireworksClip);
 			DestroyClip(_slideClip);
 			DestroyClip(_slideTickClip);
 			DestroyClip(_buttonTickClip);
 			DestroyClip(_coinClip);
 			DestroyClip(_screenChimeClip);
+			foreach (var clip in _cabinetCues) DestroyClip(clip);
 		}
 
 		static void DestroyClip(AudioClip clip)
@@ -209,6 +297,24 @@ namespace AstroDX.Runtime.Presentation
 			}
 
 			return BuildClip(bright ? "HitBreak" : "HitBreakGreat", data);
+		}
+
+		static AudioClip CreateTouchFireworksClip()
+		{
+			var data = new float[SampleRate * 27 / 100];
+			uint rng = 0xA4C23F17u;
+			for (int i = 0; i < data.Length; i++)
+			{
+				float t = i / (float)SampleRate;
+				float attack = Mathf.Clamp01(t * 600f);
+				float tail = Mathf.Clamp01((data.Length - 1 - i) / 480f);
+				float crackle = NextNoise(ref rng) * 0.36f * Mathf.Exp(-t * 75f);
+				float phase = 2f * Mathf.PI * (1280f * t + 2380f * t * t);
+				float sparkle = (Mathf.Sin(phase) * 0.24f + Mathf.Sin(phase * 1.49f) * 0.13f)
+					* Mathf.Exp(-t * 18f);
+				data[i] = attack * tail * (crackle + sparkle);
+			}
+			return BuildClip("HitTouchFireworks", data);
 		}
 
 		static AudioClip CreateTouchClip()

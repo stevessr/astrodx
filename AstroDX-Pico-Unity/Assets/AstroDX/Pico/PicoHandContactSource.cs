@@ -42,9 +42,8 @@ namespace AstroDX.Pico
     /// </summary>
     public sealed class PicoHandContactSource : MonoBehaviour, IContactSource, IMenuTouchSource
     {
-        private const int FingertipCount = 12;
+        private const int FingertipCount = InputHub.HandJointContacts;
         private const int LeftHandBaseId = 0;
-        private const int RightHandBaseId = 5;
         private const string HandTrackingPermission = "com.picovr.permission.HAND_TRACKING";
 
 #if !PICO_OPENXR_SDK
@@ -147,13 +146,13 @@ namespace AstroDX.Pico
             int count = 0;
 
             bool leftTracked = SampleHand(
-                HandType.HandLeft, ref _leftLocations, LeftHandBaseId,
+                HandType.HandLeft, ref _leftLocations, false,
                 _leftFingertips, _leftFingertipValid,
                 destination, offset, capacity, out int leftWritten, out bool leftIncomplete);
             count += leftWritten;
 
             bool rightTracked = SampleHand(
-                HandType.HandRight, ref _rightLocations, RightHandBaseId,
+                HandType.HandRight, ref _rightLocations, true,
                 _rightFingertips, _rightFingertipValid,
                 destination, offset + count, capacity - count, out int rightWritten, out bool rightIncomplete);
             count += rightWritten;
@@ -208,7 +207,7 @@ namespace AstroDX.Pico
                 destination[offset + count] = new MenuTouchSample
                 {
                     // Menu ids must not collide with the left hand's 0..11. The gameplay contact ids
-                    // still use RightHandBaseId (5..9); only the menu namespace moves to 12..23.
+                    // have separate gameplay IDs; the menu uses 12..23.
                     Id = LeftHandBaseId + FingertipCount + finger,
                     WorldPoint = tracked ? _rightFingertips[finger] : default,
                     Tracked = tracked,
@@ -250,7 +249,7 @@ namespace AstroDX.Pico
         private bool SampleHand(
             HandType hand,
             ref HandJointLocations locations,
-            int baseContactId,
+            bool right,
             Vector3[] fingertipCache,
             bool[] fingertipValid,
             ContactSample[] destination,
@@ -297,7 +296,7 @@ namespace AstroDX.Pico
                 {
                     destination[offset + written] = new ContactSample
                     {
-                        Id = baseContactId + finger,
+                        Id = InputHub.HandContactId(right, finger),
                         WorldPosition = world,
                         IsDown = true,
                         UsesDepth = true,

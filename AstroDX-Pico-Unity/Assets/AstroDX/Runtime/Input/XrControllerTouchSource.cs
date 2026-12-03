@@ -10,8 +10,8 @@ namespace AstroDX.Runtime
 	///     <para>
 	///     Supports two complementary ways to play charts with controllers:
 	///     <list type="bullet">
-	///         <item>Physical contact (ids 26/27, <c>UsesDepth = true</c>): tapping/swiping the panel directly with the controller tip.</item>
-	///         <item>Remote ray + button (ids 28/29, <c>UsesDepth = false</c>): aiming the controller ray at the board and pressing trigger, primary button (A/X), or grip.</item>
+	///         <item>Physical contact (separate gameplay IDs, <c>UsesDepth = true</c>): tapping/swiping the panel directly with the controller tip.</item>
+	///         <item>Remote ray + button (separate gameplay IDs, <c>UsesDepth = false</c>): aiming the controller ray at the board and pressing trigger, primary button (A/X), or grip.</item>
 	///     </list>
 	///     </para>
 	///     <para>
@@ -38,10 +38,10 @@ namespace AstroDX.Runtime
 		private const int LeftControllerRayId = 0;
 		private const int RightControllerRayId = 1;
 
-		private const int LeftPhysicalContactId = 26;
-		private const int RightPhysicalContactId = 27;
-		private const int LeftRayContactId = 28;
-		private const int RightRayContactId = 29;
+		private const int LeftPhysicalContactId = InputHub.LeftPhysicalContact;
+		private const int RightPhysicalContactId = InputHub.RightPhysicalContact;
+		private const int LeftRayContactId = InputHub.LeftRayContact;
+		private const int RightRayContactId = InputHub.RightRayContact;
 
 		private const float RayOriginForwardOffsetMetres = 0.040f;
 		private const float TipContactOffsetMetres = 0.045f;

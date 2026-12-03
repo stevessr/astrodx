@@ -30,7 +30,7 @@ namespace AstroDX.Runtime.Presentation
 		public int       BranchTotal;
 
 		/// <summary>Builds the bake from engine-baked slide geometry.</summary>
-		public static SlidePathBake Build(CompiledSlidePath path)
+		public static SlidePathBake Build(CompiledSlidePath path, bool denseArrows = false)
 		{
 			var bake = new SlidePathBake();
 			if (path?.Branches == null || path.Branches.Length == 0)
@@ -91,7 +91,8 @@ namespace AstroDX.Runtime.Presentation
 
 				if (cumulative > 1e-4f)
 				{
-					for (var d = ArrowSpacing * 0.5f; d <= cumulative; d += ArrowSpacing)
+					float spacing = denseArrows ? 0.12f : ArrowSpacing;
+					for (var d = spacing * 0.5f; d <= cumulative; d += spacing)
 					{
 						float norm = d / cumulative;
 						SampleBranch(bake, b, norm, out var pos, out var angle);

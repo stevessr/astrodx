@@ -30,6 +30,9 @@ namespace AstroDX.Runtime.Presentation
 		public readonly Canvas Canvas;
 		public readonly Canvas PauseCanvas;
 		public readonly Button PauseButton;
+		readonly Canvas _resumeCanvas;
+		readonly Text _resumeNumber;
+		const float PauseFrontMetres = 0.15f;
 		Transform _pauseBoard;
 		const float PauseBoardWidth = 2.35f;
 		const float PauseBoardHeight = 2.25f;
@@ -37,6 +40,8 @@ namespace AstroDX.Runtime.Presentation
 
 		readonly Text _title;
 		readonly Text _achievement;
+		readonly Text _achievementLabel;
+		bool _cabinetHud;
 		readonly Text _rank;
 		readonly Text _dx;
 		readonly Text _combo;
@@ -101,6 +106,10 @@ namespace AstroDX.Runtime.Presentation
 			_achievement = UiBuilder.CreateLabel(Root, "Achievement", "0.0000%", 58, TextAnchor.MiddleRight,
 				new Vector2(440f, 76f), new Vector2(580f, 320f), UiTheme.Accent);
 
+			_achievementLabel = UiBuilder.CreateLabel(Root, "AchievementLabel", "", 26, TextAnchor.MiddleRight,
+				new Vector2(440f, 32f), new Vector2(580f, 370f), UiTheme.TextSecondary);
+			_labels.Bind(_achievementLabel, UiText.Achievement);
+
 			_dx = UiBuilder.CreateLabel(Root, "Dx", "DX 0 / 0", 42, TextAnchor.MiddleLeft,
 				new Vector2(520f, 76f), new Vector2(-510f, 320f), UiTheme.TextSecondary);
 
@@ -120,13 +129,27 @@ namespace AstroDX.Runtime.Presentation
 			PauseCanvas = pauseRoot.gameObject.AddComponent<Canvas>();
 			PauseCanvas.renderMode = RenderMode.WorldSpace;
 			PauseCanvas.worldCamera = camera;
+			PauseCanvas.overrideSorting = true;
 			PauseCanvas.sortingOrder = 95;
 			pauseRoot.gameObject.AddComponent<GraphicRaycaster>();
 			PauseButton = ArcadeMenuStyle.Button(pauseRoot, "PauseButton", "", PausePlacement.ButtonSize,
 				Vector2.zero, () => PauseRequested?.Invoke(), 36);
-			ArcadeMenuStyle.Paint(PauseButton, ArcadeMenuStyle.Ink, Color.white);
+			ArcadeMenuStyle.Paint(PauseButton, ArcadeMenuStyle.Yellow, ArcadeMenuStyle.Ink);
 			PauseButton.gameObject.AddComponent<MenuInstantClick>();
 			_labels.Bind(PauseButton.transform.Find("Label").GetComponent<Text>(), UiText.Pause);
+
+			var resumeRoot = UiBuilder.CreateRect(parent, "AstroDXResumeCountdown");
+			resumeRoot.sizeDelta = new Vector2(300f, 240f);
+			_resumeCanvas = resumeRoot.gameObject.AddComponent<Canvas>();
+			_resumeCanvas.renderMode = RenderMode.WorldSpace;
+			_resumeCanvas.worldCamera = camera;
+			_resumeCanvas.overrideSorting = true;
+			_resumeCanvas.sortingOrder = 96;
+			ArcadeMenuStyle.Circle(resumeRoot, "CountdownDisc", ArcadeMenuStyle.Ink, 220f, Vector2.zero).raycastTarget = false;
+			_resumeNumber = UiBuilder.CreateLabel(resumeRoot, "CountdownNumber", "", 132, TextAnchor.MiddleCenter,
+				new Vector2(200f, 180f), Vector2.zero, ArcadeMenuStyle.Yellow);
+			_resumeNumber.raycastTarget = false;
+			ShowResumeCount(0);
 
 			_model.AchievementChanged += OnAchievementChanged;
 			_model.DxChanged          += OnDxChanged;
@@ -196,7 +219,7 @@ namespace AstroDX.Runtime.Presentation
 				UiBuilder.SetActive(_difficultyChip.gameObject, false);
 				return;
 			}
-			UiBuilder.SetActive(_difficultyChip.gameObject, true);
+			UiBuilder.SetActive(_difficultyChip.gameObject, !_cabinetHud);
 			_difficultyChipLabel.text = LocalizedDifficulty();
 			Image plate = _difficultyChip.GetComponent<Image>();
 			if (plate != null)
@@ -274,6 +297,22 @@ namespace AstroDX.Runtime.Presentation
 				_status.text = status ?? string.Empty;
 		}
 
+		/// <summary>In cabinet mode the physical upper screen and disc own the score and combo.</summary>
+		public void SetCabinetHud(bool enabled)
+		{
+			if (_cabinetHud == enabled)
+				return;
+			_cabinetHud = enabled;
+			UiBuilder.SetActive(_title.gameObject, !enabled);
+			UiBuilder.SetActive(_achievement.gameObject, !enabled);
+			UiBuilder.SetActive(_achievementLabel.gameObject, !enabled);
+			UiBuilder.SetActive(_rank.gameObject, !enabled);
+			UiBuilder.SetActive(_dx.gameObject, !enabled);
+			UiBuilder.SetActive(_combo.gameObject, !enabled);
+			UiBuilder.SetActive(_comboMax.gameObject, !enabled);
+			ApplyDifficultyChip();
+		}
+
 		public void PlacePauseOnBoard(Transform board)
 		{
 			_pauseBoard = board;
@@ -282,16 +321,31 @@ namespace AstroDX.Runtime.Presentation
 			var target = PauseCanvas.transform;
 			target.SetPositionAndRotation(board.TransformPoint(
 				pos.x * PauseBoardWidth / UiTheme.DesignWidth,
-				pos.y * PauseBoardHeight / UiTheme.DesignHeight, -0.10f), board.rotation);
+				pos.y * PauseBoardHeight / UiTheme.DesignHeight, 0f) - board.forward * PauseFrontMetres, board.rotation);
 			float scale = Mathf.Clamp(board.lossyScale.x * PauseBoardWidth / UiTheme.DesignWidth, 0.00039f, 0.00115f);
 			target.localScale = Vector3.one * scale;
+			_resumeCanvas.transform.SetPositionAndRotation(board.position - board.forward * PauseFrontMetres, board.rotation);
+			_resumeCanvas.transform.localScale = Vector3.one * scale;
 		}
 
 		public void SetVisible(bool visible)
 		{
 			if (visible && _pauseBoard != null) PlacePauseOnBoard(_pauseBoard);
 			UiBuilder.SetActive(Canvas.gameObject, visible);
-			UiBuilder.SetActive(PauseCanvas.gameObject, visible);
+			SetPauseVisible(visible);
+			if (!visible) ShowResumeCount(0);
+		}
+
+		public void SetPauseVisible(bool visible) => UiBuilder.SetActive(PauseCanvas.gameObject, visible);
+
+		public void ShowResumeCount(int count)
+		{
+			UiBuilder.SetActive(_resumeCanvas.gameObject, count > 0);
+			if (count > 0)
+			{
+				string number = count >= 3 ? "3" : count == 2 ? "2" : "1";
+				if (_resumeNumber.text != number) _resumeNumber.text = number;
+			}
 		}
 
 		public void ApplyTheme(bool compact)

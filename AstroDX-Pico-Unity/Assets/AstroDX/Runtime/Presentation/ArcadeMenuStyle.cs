@@ -63,6 +63,140 @@ namespace AstroDX.Runtime.Presentation
 		}
 
 		static Sprite _rounded;
+		static Texture2D _cabinetSongSky;
+
+		public static Texture2D CabinetSongSky()
+		{
+			if (_cabinetSongSky != null) return _cabinetSongSky;
+			const int width = 432, height = 170;
+			var pixels = new Color32[width * height];
+			var horizon = new Color(1f, 0.92f, 0.75f);
+			var blush = new Color(1f, 0.79f, 0.87f);
+			var high = new Color(0.43f, 0.90f, 0.94f);
+			var cloud = new Color(1f, 0.99f, 0.95f);
+			var cloudEdge = new Color(0.98f, 0.75f, 0.83f);
+			Vector4[] banks =
+			{
+				new(-365, 139, 118, 57), new(-309, 150, 72, 61), new(-251, 128, 92, 55),
+				new(211, 124, 90, 56), new(258, 148, 74, 63), new(311, 154, 121, 66),
+				new(-302, 240, 73, 24), new(-248, 253, 61, 25), new(-200, 237, 84, 29)
+			};
+			for (int y = 0; y < height; y++)
+			for (int x = 0; x < width; x++)
+			{
+				float px = (x + 0.5f - width * 0.5f) * 2f;
+				float py = 100f + (y + 0.5f) * 2f;
+				float altitude = (py - 100f) / 330f;
+				var tint = Color.Lerp(horizon, blush, Mathf.SmoothStep(0f, 1f, altitude * 2.5f));
+				tint = Color.Lerp(tint, high, Mathf.SmoothStep(0f, 1f, (altitude - 0.35f) * 1.9f));
+				float cloudDistance = float.PositiveInfinity;
+				foreach (var bank in banks)
+				{
+					float dx = (px - bank.x) / bank.z;
+					float dy = (py - bank.y) / bank.w;
+					cloudDistance = Mathf.Min(cloudDistance, dx * dx + dy * dy);
+				}
+				tint = Color.Lerp(tint, cloudEdge, Mathf.Clamp01((1.025f - cloudDistance) * 24f));
+				tint = Color.Lerp(tint, cloud, Mathf.Clamp01((0.98f - cloudDistance) * 28f));
+				tint.a = Mathf.Clamp01((430f - Mathf.Sqrt(px * px + py * py)) * 0.5f);
+				pixels[y * width + x] = tint;
+			}
+			_cabinetSongSky = new Texture2D(width, height, TextureFormat.RGBA32, false)
+			{
+				name = "CN2026 song carousel pastel sky",
+				wrapMode = TextureWrapMode.Clamp,
+				filterMode = FilterMode.Bilinear
+			};
+			_cabinetSongSky.SetPixels32(pixels);
+			_cabinetSongSky.Apply(false, true);
+			return _cabinetSongSky;
+		}
+
+		static Texture2D _cabinetSongHorizon;
+
+		public static Texture2D CabinetSongHorizon()
+		{
+			if (_cabinetSongHorizon != null) return _cabinetSongHorizon;
+			const int width = 432, height = 270;
+			var pixels = new Color32[width * height];
+			var floor = new Color(1f, 0.97f, 0.88f);
+			var cloud = new Color(1f, 0.995f, 0.95f);
+			var outline = new Color(0.99f, 0.79f, 0.81f);
+			Color[] rainbow = {
+				new(0.55f, 0.78f, 0.96f), new(0.66f, 0.88f, 0.66f), new(1f, 0.92f, 0.54f),
+				new(1f, 0.84f, 0.56f), new(0.99f, 0.71f, 0.72f)
+			};
+			Vector4[] banks = {
+				new(-335, -304, 75, 48), new(-280, -330, 83, 62), new(-228, -351, 82, 56),
+				new(-135, -408, 110, 66), new(2, -438, 110, 74), new(122, -408, 105, 69),
+				new(227, -356, 85, 54), new(276, -324, 88, 57), new(335, -311, 78, 63)
+			};
+			for (int y = 0; y < height; y++)
+			for (int x = 0; x < width; x++)
+			{
+				float px = (x + 0.5f - width * 0.5f) * 2f;
+				float py = -430f + (y + 0.5f) * 2f;
+				float radial = Mathf.Sqrt(px * px + (py + 429f) * (py + 429f));
+				int band = Mathf.FloorToInt((radial - 277f) / 13f);
+				var tint = py > -429f && (uint)band < (uint)rainbow.Length ? rainbow[band] : floor;
+				float distance = float.PositiveInfinity;
+				foreach (var bank in banks)
+				{
+					float dx = (px - bank.x) / bank.z;
+					float dy = (py - bank.y) / bank.w;
+					distance = Mathf.Min(distance, dx * dx + dy * dy);
+				}
+				tint = Color.Lerp(tint, outline, Mathf.Clamp01((1.03f - distance) * 24f));
+				tint = Color.Lerp(tint, cloud, Mathf.Clamp01((0.96f - distance) * 24f));
+				tint.a = Mathf.Clamp01((430f - Mathf.Sqrt(px * px + py * py)) * 0.5f);
+				pixels[y * width + x] = tint;
+			}
+			_cabinetSongHorizon = new Texture2D(width, height, TextureFormat.RGBA32, false)
+			{
+				name = "CN2026 song carousel rainbow horizon",
+				wrapMode = TextureWrapMode.Clamp,
+				filterMode = FilterMode.Bilinear
+			};
+			_cabinetSongHorizon.SetPixels32(pixels);
+			_cabinetSongHorizon.Apply(false, true);
+			return _cabinetSongHorizon;
+		}
+
+		static Texture2D _cabinetResultRainbow;
+
+		public static Texture2D CabinetResultRainbow()
+		{
+			if (_cabinetResultRainbow != null) return _cabinetResultRainbow;
+			const int size = 460;
+			var pixels = new Color32[size * size];
+			Color[] palette = { new(0.47f, 0.87f, 0.99f), new(0.80f, 0.65f, 1f),
+				new(1f, 0.68f, 0.83f), new(1f, 0.86f, 0.47f), new(1f, 0.98f, 0.72f) };
+			for (int y = 0; y < size; y++)
+			for (int x = 0; x < size; x++)
+			{
+				float px = x + 0.5f - size * 0.5f, py = y + 0.5f - size * 0.5f;
+				float distance = Mathf.Abs(px - py) / size;
+				float band = Mathf.Clamp((1f - distance * 1.65f) * 4f, 0f, 3.999f);
+				int index = (int)band;
+				var tint = Color.Lerp(palette[index], palette[index + 1], band - index);
+				int tileX = x / 22, tileY = y / 22;
+				int hash = (tileX * 73 ^ tileY * 193) & 31;
+				if (hash < 9 && Mathf.Abs(x % 22 - 11) + Mathf.Abs(y % 22 - 11) < 2 + hash % 3)
+					tint = Color.Lerp(tint, Color.white, 0.48f);
+				tint.a = Mathf.Clamp01(221f - Mathf.Sqrt(px * px + py * py));
+				pixels[y * size + x] = tint;
+			}
+			_cabinetResultRainbow = new Texture2D(size, size, TextureFormat.RGBA32, false)
+			{
+				name = "CN2026 result disc rainbow",
+				wrapMode = TextureWrapMode.Clamp,
+				filterMode = FilterMode.Bilinear
+			};
+			_cabinetResultRainbow.SetPixels32(pixels);
+			_cabinetResultRainbow.Apply(false, true);
+			return _cabinetResultRainbow;
+		}
+
 		static Texture2D _backgroundStandard;
 		static Texture2D _backgroundOfficial;
 
@@ -134,6 +268,16 @@ namespace AstroDX.Runtime.Presentation
 			label.resizeTextMaxSize = fontSize;
 			Paint(button, Paper, Ink);
 			return button;
+		}
+
+		public static void ShapeNavigationButton(Button button, bool circular)
+		{
+			var image = (Image)button.targetGraphic;
+			var sprite = circular ? ProceduralArt.Get(ProceduralArt.Shape.Circle) : RoundedSprite();
+			if (image.sprite == sprite) return;
+			image.sprite = sprite;
+			image.type = circular ? Image.Type.Simple : Image.Type.Sliced;
+			image.rectTransform.sizeDelta = circular ? new Vector2(67f, 67f) : new Vector2(75f, 62f);
 		}
 
 		public static void Paint(Button button, Color background, Color text)

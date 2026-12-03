@@ -146,6 +146,9 @@ namespace AstroDX.Tests
 		{
 			int invokeCount = 0;
 			int lastDelta = 0;
+			// The shipped default is the official palette now: start from standard so the
+			// selection really is a change (delta +1).
+			menu.SetSettingsValues(new AstroDXSettings { MenuPalette = 0 }, "Test");
 			menu.MenuPaletteCycle = delta => { invokeCount++; lastDelta = delta; };
 
 			// Open dropdown

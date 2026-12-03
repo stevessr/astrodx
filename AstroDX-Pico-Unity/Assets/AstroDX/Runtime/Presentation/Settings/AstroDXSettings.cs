@@ -34,6 +34,7 @@ namespace AstroDX.Runtime.Presentation
 		const string KeyNoteSpeed      = "astrodx.noteSpeed";
 		const string KeyTouchSpeed     = "astrodx.touchSpeed";
 		const string KeyBackgroundDim  = "astrodx.backgroundDim";
+		const string KeyGameplayDevice = "astrodx.gameplayDevice";
 		const string KeyControllerMode = "astrodx.controllerPlayMode";
 		const string KeyHaptics        = "astrodx.hapticsEnabled";
 		const string KeyCenterDisplay  = "astrodx.showCenterDisplay";
@@ -52,6 +53,9 @@ namespace AstroDX.Runtime.Presentation
 		const string KeyRenderScale    = "astrodx.renderScale";
 		const string KeyMsaaLevel      = "astrodx.msaaLevel";
 		const string KeyFoveationLevel = "astrodx.foveationLevel";
+		const string KeyCabinetSensorGuide = "astrodx.cabinetSensorGuide";
+		const string KeyCabinetCenterMode = "astrodx.cabinetCenterMode";
+		const string KeyCabinetUpperAdditive = "astrodx.cabinetUpperAdditive";
 		const string KeyMenuStyle = "astrodx.menuStyle";
 		const string KeyCoverOpacity = "astrodx.coverArtOpacity";
 		const string KeyMenuPalette = "astrodx.menuPalette";
@@ -117,12 +121,16 @@ namespace AstroDX.Runtime.Presentation
 
 		/// <summary>Controller gameplay mode: 0=Auto, 1=Physical, 2=RaySweep, 3=RayTrigger.</summary>
 		public int ControllerPlayMode = 0;
+		public int GameplayDevice;
 
 		/// <summary>Whether XR controller haptics are enabled on note hits and UI clicks.</summary>
 		public bool HapticsEnabled = true;
 
 		/// <summary>Whether the center combo/achievement display is shown inside the spawn ring.</summary>
 		public bool ShowCenterDisplay = true;
+		public bool CabinetUpperAdditive;
+		public bool CabinetSensorGuide;
+		public CabinetCenterMode CabinetCenter;
 
 		/// <summary>Whether right-stick turning snaps in 30° increments instead of smooth turning.</summary>
 		public bool SnapTurnEnabled = false;
@@ -148,18 +156,11 @@ namespace AstroDX.Runtime.Presentation
 		public float MenuDoubleTapSeconds =>
 			DefaultDoubleTapSeconds / Mathf.Clamp(MenuSensitivity, 1f, 2.5f);
 
-		/// <summary>Highest <see cref="WideWindow"/> step: 8x the standard judgement window.</summary>
 		public const int WideWindowSteps = 3;
 
-		/// <summary>
-		///     Wide-window mode (developer aid, hidden behind the last settings page). Multiplies every
-		///     judgement window the player meets - note timing windows used for judgement, slide skip
-		///     tolerance, hold release grace and the physical contact radius. Charts are still judged with
-		///     the standard windows, so nothing learned while debugging leaks into the shipped score rules.
-		/// </summary>
+		/// <summary>Persisted assistance level: off, light, medium or high.</summary>
 		public int WideWindow = 0;
 
-		/// <summary>Window multiplier for the play engine and the input contact radius (1 = off).</summary>
 		public double WideWindowScale => WideWindowScaleFor(WideWindow);
 
 		/// <summary>True while wide-window mode is on, so the HUD can say so.</summary>
@@ -187,9 +188,9 @@ namespace AstroDX.Runtime.Presentation
 		/// </summary>
 		public bool ReducedEffects = false;
 
-		/// <summary>Step 0..<see cref="WideWindowSteps"/> to a multiplier: 1, 2, 4 or 8 times.</summary>
+		/// <summary>Step 0..<see cref="WideWindowSteps"/> to a multiplier: 1, 1.15, 1.30 or 1.45 times.</summary>
 		public static double WideWindowScaleFor(int step) =>
-			System.Math.Pow(2.0, Mathf.Clamp(step, 0, WideWindowSteps));
+			(100 + 15 * Mathf.Clamp(step, 0, WideWindowSteps)) / 100.0;
 
 		/// <summary>Absolute path of the selected 360° background image; empty keeps passthrough.</summary>
 		public string BackgroundImage = string.Empty;
@@ -230,7 +231,7 @@ namespace AstroDX.Runtime.Presentation
 		///     <see cref="AstroDX.Runtime.Presentation.ArcadeMenuStyle.ApplyPalette"/>
 		///     before the menu is built, so an in-game change takes effect on the next launch.
 		/// </summary>
-		public int MenuPalette = 0;
+		public int MenuPalette = 1;
 
 		public void ApplyGraphicsPreset(int preset)
 		{
@@ -316,9 +317,14 @@ namespace AstroDX.Runtime.Presentation
 			NoteSpeed             = Mathf.Clamp(PlayerPrefs.GetFloat(KeyNoteSpeed, 5.5f), 1.0f, 10.0f);
 			TouchSpeed            = Mathf.Clamp(PlayerPrefs.GetFloat(KeyTouchSpeed, 5.5f), 1.0f, 10.0f);
 			BackgroundDim         = Mathf.Clamp(PlayerPrefs.GetFloat(KeyBackgroundDim, 0.78f), 0.0f, 0.95f);
+			GameplayDevice = Mathf.Clamp(PlayerPrefs.GetInt(KeyGameplayDevice, 0), 0, 2);
 			ControllerPlayMode    = Mathf.Clamp(PlayerPrefs.GetInt(KeyControllerMode, 0), 0, 3);
 			HapticsEnabled        = PlayerPrefs.GetInt(KeyHaptics, 1) != 0;
 			ShowCenterDisplay     = PlayerPrefs.GetInt(KeyCenterDisplay, 1) != 0;
+			CabinetSensorGuide = PlayerPrefs.GetInt(KeyCabinetSensorGuide, 0) != 0;
+			CabinetUpperAdditive = PlayerPrefs.GetInt(KeyCabinetUpperAdditive, 0) != 0;
+			CabinetCenter = (CabinetCenterMode)Mathf.Clamp(PlayerPrefs.GetInt(KeyCabinetCenterMode, 0),
+				0, (int)CabinetCenterMode.Off);
 			SnapTurnEnabled       = PlayerPrefs.GetInt(KeySnapTurn, 0) != 0;
 			CabinetTheme          = Mathf.Clamp(PlayerPrefs.GetInt(KeyCabinetTheme, 0), 0, 2);
 			MenuSensitivity       = Mathf.Clamp(PlayerPrefs.GetFloat(KeyMenuSensitivity, 1f), 0.4f, 2.5f);
@@ -336,7 +342,7 @@ namespace AstroDX.Runtime.Presentation
 			FoveationLevel        = Mathf.Clamp(PlayerPrefs.GetInt(KeyFoveationLevel, 2), 0, 4);
 			MenuStyle             = Mathf.Clamp(PlayerPrefs.GetInt(KeyMenuStyle, 0), 0, 1);
 			CoverArtOpacity       = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyCoverOpacity, 0.9f));
-			MenuPalette           = Mathf.Clamp(PlayerPrefs.GetInt(KeyMenuPalette, 0), 0, 1);
+			MenuPalette           = Mathf.Clamp(PlayerPrefs.GetInt(KeyMenuPalette, 1), 0, 1);
 			SyncGraphicsPresetFromValues();
 		}
 
@@ -359,9 +365,13 @@ namespace AstroDX.Runtime.Presentation
 			PlayerPrefs.SetFloat(KeyNoteSpeed, NoteSpeed);
 			PlayerPrefs.SetFloat(KeyTouchSpeed, TouchSpeed);
 			PlayerPrefs.SetFloat(KeyBackgroundDim, BackgroundDim);
+			PlayerPrefs.SetInt(KeyGameplayDevice, GameplayDevice);
 			PlayerPrefs.SetInt(KeyControllerMode, ControllerPlayMode);
 			PlayerPrefs.SetInt(KeyHaptics, HapticsEnabled ? 1 : 0);
 			PlayerPrefs.SetInt(KeyCenterDisplay, ShowCenterDisplay ? 1 : 0);
+			PlayerPrefs.SetInt(KeyCabinetSensorGuide, CabinetSensorGuide ? 1 : 0);
+			PlayerPrefs.SetInt(KeyCabinetUpperAdditive, CabinetUpperAdditive ? 1 : 0);
+			PlayerPrefs.SetInt(KeyCabinetCenterMode, (int)CabinetCenter);
 			PlayerPrefs.SetInt(KeySnapTurn, SnapTurnEnabled ? 1 : 0);
 			PlayerPrefs.SetInt(KeyCabinetTheme, CabinetTheme);
 			PlayerPrefs.SetFloat(KeyMenuSensitivity, MenuSensitivity);

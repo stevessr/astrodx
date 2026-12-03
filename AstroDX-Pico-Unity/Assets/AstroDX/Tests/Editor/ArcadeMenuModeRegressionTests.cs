@@ -40,6 +40,103 @@ namespace AstroDX.Tests
 		}
 
 		[Test]
+		public void RankFoilIsLimitedToCabinetSssResults()
+		{
+			menu.SetCabinetMenuMode(true);
+			menu.ShowPanel(UiPanel.Results);
+			var text = new ScoreSnapshot { ClearStatus = ClearStatus.Clear };
+			menu.SetResults("Track", in text, 100.0);
+			var foil = menu.Canvas.GetComponentInChildren<CabinetRankFoil>(true);
+			Assert.That(foil.enabled, Is.True);
+			menu.SetResults("Track", in text, 80.0);
+			Assert.That(foil.enabled, Is.False);
+			menu.SetResults("Track", in text, 100.75);
+			Assert.That(foil.enabled, Is.True);
+			menu.SetCabinetMenuMode(false);
+			Assert.That(foil.enabled, Is.False);
+		}
+
+		[Test]
+		public void ResultGridDisplaysRealCountsInGradeColumns()
+		{
+			menu.SetCabinetMenuMode(true);
+			var cells = new int[25];
+			cells[0] = 64;
+			cells[21] = 12;
+			menu.SetCabinetResultJudgements(cells);
+			menu.ShowPanel(UiPanel.Results);
+			var grid = menu.ArcadeUpperCanvas.transform.Find("ResultJudgementTable");
+			Assert.That(grid.gameObject.activeInHierarchy, Is.True);
+			Assert.That(grid.Find("Cell0").GetComponent<Image>().sprite, Is.Null);
+			Assert.That(grid.Find("Count0").GetComponent<Text>().text, Is.EqualTo("64"));
+			Assert.That(grid.Find("Count21").GetComponent<Text>().text, Is.EqualTo("12"));
+			Assert.That(grid.Find("Count0").GetComponent<Text>().color, Is.Not.EqualTo(grid.Find("Count1").GetComponent<Text>().color));
+			menu.ShowPanel(UiPanel.Library);
+			Assert.That(grid.gameObject.activeSelf, Is.False);
+		}
+
+		[Test]
+		public void UpperLoadingArtworkDoesNotPersistIntoErrorOrLibrary()
+		{
+			menu.SetCabinetMenuMode(true);
+			menu.SetLoading("Loading", cabinetTransition: true);
+			menu.ShowPanel(UiPanel.Loading);
+			var upper = menu.ArcadeUpperCanvas.transform;
+			var artwork = upper.Find("CabinetUpperLoadingArt").gameObject;
+			var title = upper.Find("TrackTitle").gameObject;
+			Assert.That(artwork.activeInHierarchy, Is.True);
+			Assert.That(title.activeSelf, Is.False);
+			menu.SetLoading("Missing audio");
+			Assert.That(artwork.activeSelf, Is.False);
+			Assert.That(title.activeSelf, Is.True);
+			menu.SetLoading("Retry", cabinetTransition: true);
+			Assert.That(artwork.activeInHierarchy, Is.True);
+			menu.ShowPanel(UiPanel.Library);
+			Assert.That(artwork.activeSelf, Is.False);
+			menu.SetCabinetMenuMode(false);
+			menu.ShowPanel(UiPanel.Loading);
+			Assert.That(artwork.activeInHierarchy, Is.False);
+		}
+
+		[Test]
+		public void PastelSkyOnlyAppearsOnCabinetSongSelection()
+		{
+			menu.SetLibrary(new ContentIndex { Songs = new[] {
+				new SongRecord { Id = "test", Title = "Track", Difficulties = new[] {
+					new DifficultyRecord { Index = 2, Name = "Basic", Level = "5" }
+				} }
+			} }, null, "");
+			menu.SetCabinetMenuMode(true);
+			var sky = menu.ArcadeDiscCanvas.transform.Find("BrowseChrome/SongChrome/PastelSky").GetComponent<RawImage>();
+			Assert.That(sky.gameObject.activeInHierarchy, Is.False);
+			menu.NavigateCabinetDisc(1UL << 3);
+			Assert.That(sky.gameObject.activeInHierarchy, Is.True);
+			Assert.That(sky.texture, Is.Not.Null);
+			Assert.That(sky.raycastTarget, Is.False);
+			menu.NavigateCabinetDisc(1UL << 3);
+			Assert.That(sky.gameObject.activeInHierarchy, Is.False);
+		}
+
+		[Test]
+		public void FocusedJacketDisplaysChartLevelBadges()
+		{
+			menu.SetLibrary(new ContentIndex { Songs = new[] {
+				new SongRecord { Id = "test", Title = "Track", Difficulties = new[] {
+					new DifficultyRecord { Index = 2, Name = "Basic", Level = "5" },
+					new DifficultyRecord { Index = 4, Name = "Expert", Level = "11+" }
+				} }
+			} }, null, "");
+			menu.SetCabinetMenuMode(true);
+			menu.NavigateCabinetDisc(1UL << 3);
+			var strip = menu.ArcadeDiscCanvas.transform.Find("Songs/ArcadeSong2/LevelStrip");
+			Assert.That(strip.gameObject.activeInHierarchy, Is.True);
+			Assert.That(strip.Find("LevelPlate0/Level").GetComponent<Text>().text, Is.EqualTo("5"));
+			Assert.That(strip.Find("LevelPlate1/Level").GetComponent<Text>().text, Is.EqualTo("11+"));
+			Assert.That(strip.Find("LevelPlate0").GetComponent<Image>().color, Is.EqualTo(MenuUi.DifficultyAccent(2)));
+			Assert.That(strip.Find("LevelPlate2").gameObject.activeSelf, Is.False);
+		}
+
+		[Test]
 		public void CabinetStyleUsesFullDiscAndSeparateUpperScreen()
 		{
 			var menu = new MenuUi(root.transform, null);

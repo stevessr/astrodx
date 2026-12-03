@@ -65,8 +65,31 @@ namespace AstroDX.Runtime.Presentation
 		bool _arcadeMode;
 		readonly Button[] _arcadeSongs = new Button[LibraryRows];
 		readonly RawImage[] _arcadeCovers = new RawImage[LibraryRows];
+		Button _arcadeBack, _arcadeConfirm;
 		Button _arcadeStart, _arcadePrev, _arcadeNext;
 		Text _arcadeCoin, _arcadeDifficulty, _arcadeUpperTitle, _arcadeUpperSubtitle, _arcadeStepTitle;
+		GameObject _arcadeBrowseChrome, _arcadeUtilityChrome;
+		GameObject _arcadeSongChrome, _arcadeStepChrome;
+		RectTransform _arcadeCarouselTrack;
+		RectTransform _arcadeSongLevelRow;
+		readonly Text[] _arcadeSongLevelLabels = new Text[6];
+		readonly Image[] _arcadeSongLevelPlates = new Image[6];
+		RectTransform _upperResultTable;
+		RectTransform _upperLive;
+		Image _arcadeUpperAccent;
+		RawImage _upperLiveJacket;
+		Text _upperLiveChart, _upperLiveDifficulty, _upperLiveLevel, _upperLiveScore, _upperLiveDx;
+		Image _upperLiveDifficultyBand, _upperLiveLevelChip;
+		bool _cabinetLiveShown, _cabinetUpperAdditive;
+		Text _cabinetUpperModeLabel, _cabinetSensorGuideLabel;
+		bool _cabinetSensorGuide;
+		public Action CabinetSensorGuideToggle;
+		public Action CabinetUpperModeToggle, CabinetCenterModeCycle;
+		Text _cabinetCenterModeLabel;
+		CabinetCenterMode _cabinetCenterMode;
+		int _upperLiveScoreBasis = -1, _upperLiveDxValue = -1, _upperLiveDxMax = -1;
+		readonly Text[] _upperResultCells = new Text[25];
+		readonly List<(Image Panel, Color PanelColor, RawImage Backdrop, Image Header, Color HeaderColor, Image Rule, Color RuleColor)> _cabinetFrames = new();
 		RectTransform _arcadeCategoryRail, _arcadeSongRail, _arcadeChartRail, _arcadeOptionRail;
 		readonly Button[] _arcadeCharts = new Button[3];
 		enum CabinetStep { Category, Song, Difficulty, Options }
@@ -185,12 +208,16 @@ namespace AstroDX.Runtime.Presentation
 		Transform _clearBadge;
 		float _clearBadgePopT = 1f;
 		readonly Text _resultsDx;
+		readonly Text[] _resultsStarLabels = new Text[5];
 		readonly Text _resultsCounts;
 		readonly Text _resultsTiming;
 		readonly Text _resultsRecord;
 		readonly Text _resultsBest;
 
 		readonly Text _loadingLabel;
+		GameObject _cabinetLoadingArt;
+		GameObject _cabinetUpperLoadingArt;
+		bool _cabinetLoadingTransition;
 		RectTransform _quickNav;
 		RectTransform _quickLibrary, _quickSettings;
 		Button _quickPrevSong, _quickNextSong, _quickStart;
@@ -250,6 +277,10 @@ namespace AstroDX.Runtime.Presentation
 		public Action<int> DisplayModeCycle;
 		public Action ReducedEffectsToggle;
 		public Action<int> WideWindowCycle;
+		public Action JudgementTestRequested;
+		public Action TutorialRequested;
+		public Action<CabinetCue> CabinetFeedback;
+		public Action<int> GameplayDeviceSelected;
 		public Action ThemesRequested;
 		public Action<int> ThemeSelected;
 		public Action<int> CabinetThemeCycle;
@@ -400,12 +431,54 @@ namespace AstroDX.Runtime.Presentation
 			var root = canvas.transform;
 			Arcade.Circle(root, "Rim", new Color(0.83f, 0.95f, 0.99f), 900f, Vector2.zero);
 			Arcade.Circle(root, "RoundScreen", CnSky, 871f, Vector2.zero);
-			Arcade.Circle(root, "InnerTrack", CnOrange, 635f, Vector2.zero);
-			Arcade.Circle(root, "InnerFill", CnSky, 573f, Vector2.zero);
-			Arcade.Circle(root, "Header", CnOrange, 167f, new Vector2(0f, 301f));
+			var browseChrome = UiBuilder.CreateRect(root, "BrowseChrome");
+			_arcadeBrowseChrome = browseChrome.gameObject;
+			var stepChrome = UiBuilder.CreateRect(browseChrome, "StepChrome");
+			_arcadeStepChrome = stepChrome.gameObject;
+			Arcade.Circle(stepChrome, "InnerTrack", CnOrange, 635f, Vector2.zero);
+			Arcade.Circle(stepChrome, "InnerFill", CnSky, 573f, Vector2.zero);
+			Arcade.Circle(stepChrome, "Header", CnOrange, 167f, new Vector2(0f, 301f));
+
+			// The song carousel has pale upper artwork, a horizontal purple
+			// divider and a lavender lower arc. The other steps keep their own art.
+			var songChrome = UiBuilder.CreateRect(browseChrome, "SongChrome");
+			_arcadeSongChrome = songChrome.gameObject;
+			Arcade.Circle(songChrome, "PastelFace", new Color(0.82f, 0.96f, 0.94f), 860f, Vector2.zero);
+			var horizon = UiBuilder.CreateRect(songChrome, "RainbowHorizon");
+			horizon.sizeDelta = new Vector2(864f, 540f);
+			horizon.anchoredPosition = new Vector2(0f, -160f);
+			var horizonImage = horizon.gameObject.AddComponent<RawImage>();
+			horizonImage.texture = Arcade.CabinetSongHorizon();
+			horizonImage.raycastTarget = false;
+			Arcade.Circle(songChrome, "LowerArc", new Color(0.61f, 0.37f, 0.86f), 573f, new Vector2(0f, -81f));
+			Arcade.Circle(songChrome, "ArcFill", new Color(0.94f, 0.89f, 0.97f), 497f, new Vector2(0f, -68f));
+			var sky = UiBuilder.CreateRect(songChrome, "PastelSky");
+			sky.sizeDelta = new Vector2(864f, 340f);
+			sky.anchoredPosition = new Vector2(0f, 270f);
+			var skyImage = sky.gameObject.AddComponent<RawImage>();
+			skyImage.texture = Arcade.CabinetSongSky();
+			skyImage.raycastTarget = false;
+			Arcade.Panel(songChrome, "TitleBand", new Color(0.30f, 0.21f, 0.62f),
+				new Vector2(782f, 51f), new Vector2(0f, 129f)).raycastTarget = false;
+			_arcadeSongChrome.SetActive(false);
+
+			// Utility pages use their own circular shell, not the carousel's track and step badge.
+			var utility = UiBuilder.CreateRect(root, "UtilityChrome");
+			_arcadeUtilityChrome = utility.gameObject;
+			Arcade.Circle(utility, "UtilityTrack", new Color(0.30f, 0.82f, 1f), 832f, Vector2.zero);
+			Arcade.Circle(utility, "UtilityFace", new Color(0.05f, 0.29f, 0.60f), 808f, Vector2.zero);
+			for (int i = 0; i < 8; i++)
+			{
+				float angle = 45f * i;
+				var offset = Quaternion.Euler(0f, 0f, angle) * Vector3.up * 407f;
+				var mark = Arcade.Panel(utility, "LaneMark" + i, CnOrange, new Vector2(32f, 9f), offset);
+				mark.rectTransform.localRotation = Quaternion.Euler(0f, 0f, angle);
+				mark.raycastTarget = false;
+			}
 			_arcadeStepTitle = Arcade.Display(root, "StepTitle", "", 34, TextAnchor.MiddleCenter,
 				new Vector2(362f, 56f), new Vector2(0f, 303f), Color.white, 24);
-			Arcade.Panel(root, "CarouselTrack", new Color(0.86f, 0.96f, 1f), new Vector2(706f, 236f), Vector2.zero);
+			_arcadeCarouselTrack = Arcade.Panel(root, "CarouselTrack", new Color(0.86f, 0.96f, 1f),
+				new Vector2(706f, 236f), Vector2.zero).rectTransform;
 
 			_arcadeCategoryRail = UiBuilder.CreateRect(root, "Categories");
 			_arcadeSongRail = UiBuilder.CreateRect(root, "Songs");
@@ -425,11 +498,28 @@ namespace AstroDX.Runtime.Presentation
 				int slot = i;
 				_arcadeSongs[i] = Arcade.Button(_arcadeSongRail, "ArcadeSong" + i, "", new Vector2(116f, 196f),
 					Vector2.zero, () => ChooseCabinetSong(slot), 19);
-				var label = _arcadeSongs[i].transform.Find("Label").GetComponent<Text>();
-				label.rectTransform.anchoredPosition = new Vector2(0f, -64f);
-				label.rectTransform.sizeDelta = new Vector2(115f, 52f);
-				_arcadeCovers[i] = CreateRowCover(_arcadeSongs[i].transform, 0f);
-				_arcadeCovers[i].rectTransform.anchoredPosition = new Vector2(0f, 22f);
+				var card = _arcadeSongs[i].transform;
+				var label = card.Find("Label").GetComponent<Text>();
+				label.resizeTextMinSize = 11;
+				var captionPlate = Arcade.Panel(card, "CaptionPlate", new Color(0.10f, 0.14f, 0.38f),
+					new Vector2(100f, 38f), new Vector2(0f, -62f));
+				captionPlate.sprite = null;
+				captionPlate.type = Image.Type.Simple;
+				captionPlate.transform.SetAsFirstSibling();
+				_arcadeCovers[i] = CreateRowCover(card, 0f);
+				label.transform.SetAsLastSibling();
+			}
+			// The jacket's lower strip lists available chart levels in their difficulty colors.
+			_arcadeSongLevelRow = UiBuilder.CreateRect(_arcadeSongs[2].transform, "LevelStrip");
+			_arcadeSongLevelRow.anchoredPosition = new Vector2(0f, -103f);
+			for (int i = 0; i < _arcadeSongLevelLabels.Length; i++)
+			{
+				var plate = Arcade.Panel(_arcadeSongLevelRow, "LevelPlate" + i, Arcade.Ink,
+					new Vector2(26f, 24f), Vector2.zero);
+				plate.raycastTarget = false;
+				_arcadeSongLevelPlates[i] = plate;
+				_arcadeSongLevelLabels[i] = Arcade.Display(plate.transform, "Level", "", 15,
+					TextAnchor.MiddleCenter, new Vector2(24f, 22f), Vector2.zero, Color.white, 10);
 			}
 			for (int i = 0; i < _arcadeCharts.Length; i++)
 			{
@@ -439,6 +529,7 @@ namespace AstroDX.Runtime.Presentation
 					{
 						if (offset != 0) MoveCabinetDifficulty(offset);
 						SetCabinetStep(CabinetStep.Options);
+						CabinetFeedback?.Invoke(CabinetCue.Confirm);
 					}, 33);
 			}
 			Button(_arcadeOptionRail, "ArcadeSettings", UiText.Settings, new Vector2(190f, 110f),
@@ -449,6 +540,19 @@ namespace AstroDX.Runtime.Presentation
 			_arcadeStart = Button(_arcadeOptionRail, "Start", UiText.Start, new Vector2(190f, 110f),
 				new Vector2(212f, 0f), OnStartClicked, 35);
 			Arcade.Paint(_arcadeStart, new Color(0.27f, 0.73f, 0.17f), Color.white);
+			var upperMode = Arcade.Button(_arcadeOptionRail, "UpperAchievementMode", "", new Vector2(258f, 44f),
+				new Vector2(-138f, -108f), () => CabinetUpperModeToggle?.Invoke(), 22);
+			_cabinetUpperModeLabel = upperMode.transform.Find("Label").GetComponent<Text>();
+			_cabinetUpperModeLabel.text = _labels.Get(UiText.UpperSubtractive);
+
+			var centerMode = Arcade.Button(_arcadeOptionRail, "CenterDisplayMode", "", new Vector2(258f, 44f),
+				new Vector2(138f, -108f), () => CabinetCenterModeCycle?.Invoke(), 21);
+			_cabinetCenterModeLabel = centerMode.transform.Find("Label").GetComponent<Text>();
+			var guide = Arcade.Button(_arcadeOptionRail, "SensorGuide", "", new Vector2(244f, 41f),
+				new Vector2(0f, 92f), () => CabinetSensorGuideToggle?.Invoke(), 22);
+			_cabinetSensorGuideLabel = guide.transform.Find("Label").GetComponent<Text>();
+			SetCabinetSensorGuide(false);
+			SetCabinetCenterMode(CabinetCenterMode.ComboAndType2);
 
 			_arcadePrev = Arcade.Button(root, "Previous", "◀", new Vector2(75f, 62f), new Vector2(-300f, -135f),
 				() => MoveCabinetSelection(-1), 31);
@@ -458,10 +562,12 @@ namespace AstroDX.Runtime.Presentation
 			Arcade.Paint(_arcadeNext, Color.white, CnBlue);
 			_arcadeDifficulty = Arcade.Display(root, "Selection", "", 29, TextAnchor.MiddleCenter,
 				new Vector2(430f, 49f), new Vector2(0f, -182f), Color.white, 22);
-			Arcade.Paint(Button(root, "Back", UiText.Back, new Vector2(164f, 56f), new Vector2(-110f, -310f),
-				BackCabinetStep, 30), CnBlue, Color.white);
-			Arcade.Paint(Button(root, "Confirm", UiText.Confirm, new Vector2(164f, 56f), new Vector2(110f, -310f),
-				ConfirmCabinetStep, 30), CnOrange, Color.white);
+			_arcadeBack = Button(root, "Back", UiText.Back, new Vector2(164f, 56f), new Vector2(-110f, -310f),
+				BackCabinetStep, 30);
+			Arcade.Paint(_arcadeBack, CnBlue, Color.white);
+			_arcadeConfirm = Button(root, "Confirm", UiText.Confirm, new Vector2(164f, 56f), new Vector2(110f, -310f),
+				ConfirmCabinetStep, 30);
+			Arcade.Paint(_arcadeConfirm, CnOrange, Color.white);
 			Button(root, "Browse", UiText.OnlineImport, new Vector2(168f, 45f), new Vector2(0f, 214f),
 				() => OnlineImportRequested?.Invoke(), 23);
 			Button(root, "ArcadeSkins", UiText.Skins, new Vector2(136f, 44f), new Vector2(-165f, 214f),
@@ -476,12 +582,160 @@ namespace AstroDX.Runtime.Presentation
 			var canvas = CreateArcadeCanvas(parent, camera, "ArcadeUpperDisplay", new Vector2(840f, 320f), 101, false);
 			var root = canvas.transform;
 			Arcade.Panel(root, "Glass", Arcade.Ink, new Vector2(840f, 320f), Vector2.zero);
-			Arcade.Panel(root, "Accent", Arcade.Cyan, new Vector2(794f, 11f), new Vector2(0f, 128f));
+			_arcadeUpperAccent = Arcade.Panel(root, "Accent", Arcade.Cyan, new Vector2(794f, 11f), new Vector2(0f, 128f));
 			_arcadeUpperTitle = Arcade.Display(root, "TrackTitle", "", 69, TextAnchor.MiddleCenter,
 				new Vector2(792f, 125f), new Vector2(0f, 24f), Arcade.White, 32);
 			_arcadeUpperSubtitle = Arcade.Display(root, "Details", "", 39, TextAnchor.MiddleCenter,
 				new Vector2(790f, 70f), new Vector2(0f, -84f), Arcade.Cyan, 22);
+			_cabinetUpperLoadingArt = BuildCabinetUpperLoading(root).gameObject;
+			_cabinetUpperLoadingArt.SetActive(false);
+			_upperResultTable = UiBuilder.CreateRect(root, "ResultJudgementTable");
+			void TableBlock(string name, Color tint, Vector2 size, Vector2 position)
+			{
+				var block = Arcade.Panel(_upperResultTable, name, tint, size, position);
+				block.sprite = null;
+				block.type = Image.Type.Simple;
+			}
+
+			TableBlock("Grid", new Color(0.31f, 0.64f, 0.85f), new Vector2(804f, 283f), Vector2.zero);
+			string[] rows = { "TAP", "HOLD", "SLIDE", "TOUCH", "BREAK" };
+			string[] columns = { "CRITICAL", "PERFECT", "GREAT", "GOOD", "MISS" };
+			Color[] colors = { new(1f, 0.77f, 0.28f), new(1f, 0.89f, 0.49f), new(1f, 0.72f, 0.87f),
+				new(0.68f, 0.89f, 0.58f), new(0.82f, 0.87f, 0.91f) };
+			Color[] countInk = { new(0.67f, 0.37f, 0.06f), new(0.55f, 0.37f, 0.09f),
+				new(0.66f, 0.22f, 0.44f), new(0.25f, 0.46f, 0.19f), new(0.29f, 0.38f, 0.47f) };
+			for (int grade = 0; grade < columns.Length; grade++)
+			{
+				float x = -201f + 132f * grade;
+				TableBlock("Grade" + grade, colors[grade], new Vector2(130f, 43f), new Vector2(x, 112f));
+				Arcade.Display(_upperResultTable, "GradeLabel" + grade, columns[grade], 23, TextAnchor.MiddleCenter,
+					new Vector2(123f, 37f), new Vector2(x, 112f), Arcade.Ink, 15);
+			}
+			for (int row = 0; row < rows.Length; row++)
+			{
+				float y = 66f - 45f * row;
+				TableBlock("TypePlate" + row, new Color(0.15f, 0.33f, 0.62f),
+					new Vector2(130f, 43f), new Vector2(-333f, y));
+				Arcade.Display(_upperResultTable, "Type" + row, rows[row], 23, TextAnchor.MiddleCenter,
+					new Vector2(128f, 41f), new Vector2(-333f, y), Color.white, 16);
+				for (int grade = 0; grade < columns.Length; grade++)
+				{
+					int cell = row * 5 + grade;
+					var point = new Vector2(-201f + 132f * grade, y);
+					TableBlock("Cell" + cell, row % 2 == 0 ? new Color(0.96f, 0.99f, 1f) : new Color(0.91f, 0.97f, 1f),
+						new Vector2(130f, 43f), point);
+					_upperResultCells[cell] = Arcade.Display(_upperResultTable, "Count" + cell, "—", 27,
+						TextAnchor.MiddleCenter, new Vector2(122f, 39f), point, countInk[grade], 16);
+				}
+			}
+			_upperResultTable.gameObject.SetActive(false);
+			_upperLive = UiBuilder.CreateRect(root, "LiveScore");
+			var strip = new Color(0.29f, 0.25f, 0.58f);
+			var inset = new Color(0.055f, 0.15f, 0.36f);
+			Arcade.Panel(_upperLive, "JacketFrame", new Color(0.86f, 0.75f, 0.99f),
+				new Vector2(227f, 227f), new Vector2(-287f, -10f));
+			_upperLiveJacket = CreateRowCover(_upperLive, -287f);
+			_upperLiveJacket.rectTransform.anchoredPosition = new Vector2(-287f, -10f);
+			_upperLiveJacket.rectTransform.sizeDelta = Vector2.one * 205f;
+			_upperLiveDifficultyBand = Arcade.Panel(_upperLive, "DifficultyBand", strip,
+				new Vector2(547f, 58f), new Vector2(124f, 104f));
+			_upperLiveLevelChip = Arcade.Panel(_upperLive, "LevelChip", Color.white,
+				new Vector2(115f, 48f), new Vector2(333f, 104f));
+			Arcade.Panel(_upperLive, "TrackBand", inset, new Vector2(547f, 51f), new Vector2(124f, 41f));
+			Arcade.Panel(_upperLive, "ScoreWell", inset, new Vector2(547f, 115f), new Vector2(124f, -52f));
+			_upperLiveDifficulty = Arcade.Display(_upperLive, "Difficulty", "", 37, TextAnchor.MiddleLeft,
+				new Vector2(400f, 52f), new Vector2(63f, 104f), Color.white, 24);
+			_upperLiveLevel = Arcade.Display(_upperLive, "Level", "", 40, TextAnchor.MiddleCenter,
+				new Vector2(106f, 48f), new Vector2(333f, 104f), Arcade.Ink, 24);
+			_upperLiveChart = Arcade.Display(_upperLive, "Track", "", 32, TextAnchor.MiddleCenter,
+				new Vector2(523f, 47f), new Vector2(124f, 41f), Color.white, 19);
+			_upperLiveScore = Arcade.Display(_upperLive, "Percentage", "", 78, TextAnchor.MiddleRight,
+				new Vector2(417f, 101f), new Vector2(97f, -50f), new Color(1f, 0.76f, 0.27f), 48);
+			var percent = Arcade.Display(_upperLive, "PercentSign", "%", 48, TextAnchor.MiddleLeft,
+				new Vector2(61f, 80f), new Vector2(338f, -59f), _upperLiveScore.color, 33);
+			foreach (var label in new[] { _upperLiveScore, percent })
+			{
+				var scoreStroke = label.gameObject.AddComponent<Outline>();
+				scoreStroke.effectColor = new Color(0.52f, 0.22f, 0.09f);
+				scoreStroke.effectDistance = new Vector2(2f, -2f);
+			}
+			_upperLiveDx = Arcade.Display(_upperLive, "DxScore", "", 36, TextAnchor.MiddleCenter,
+				new Vector2(518f, 40f), new Vector2(124f, -133f), new Color(0.54f, 0.92f, 1f), 16);
+			_upperLive.gameObject.SetActive(false);
 			return canvas;
+		}
+
+		public void ShowCabinetLiveScore(string title, string difficulty, string level, in ScoreSnapshot score, Texture2D jacket = null)
+		{
+			SetRowCover(_upperLiveJacket, jacket);
+			_upperLiveChart.text = title;
+			_upperLiveDifficulty.text = UiLocalization.DifficultyName(_labels.Language, difficulty);
+			_upperLiveLevel.text = string.IsNullOrWhiteSpace(level) ? "—" : level;
+			var accent = DifficultyAccent(DifficultyIndex(difficulty));
+			_upperLiveDifficultyBand.color = Color.Lerp(accent, Arcade.Ink, 0.23f);
+			_upperLiveLevelChip.color = Color.Lerp(accent, Color.white, 0.71f);
+			_cabinetLiveShown = true;
+			UpdateCabinetLiveScore(in score);
+			UpdateArcadeCanvasVisibility();
+		}
+
+		static int DifficultyIndex(string difficulty) => (difficulty ?? "").ToUpperInvariant() switch
+		{
+			"EASY" => 1, "BASIC" => 2, "ADVANCED" => 3, "EXPERT" => 4, "MASTER" => 5, "RE:MASTER" => 6, _ => 0
+		};
+
+		public void SetCabinetSensorGuide(bool enabled)
+		{
+			_cabinetSensorGuide = enabled;
+			_cabinetSensorGuideLabel.text = _labels.Get(enabled ? UiText.CabinetSensorGuideOn : UiText.CabinetSensorGuideOff);
+		}
+
+		public void SetCabinetCenterMode(CabinetCenterMode mode)
+		{
+			_cabinetCenterMode = mode;
+			var option = mode switch
+			{
+				CabinetCenterMode.Combo => "COMBO",
+				CabinetCenterMode.Additive => "+",
+				CabinetCenterMode.Type1 => "−1",
+				CabinetCenterMode.Type2 => "−2",
+				CabinetCenterMode.DxScore => "DX",
+				CabinetCenterMode.Off => "OFF",
+				_ => "COMBO / −2"
+			};
+			_cabinetCenterModeLabel.text = _labels.Get(UiText.CenterDisplayMode) + "  " + option;
+		}
+
+		public void SetCabinetUpperAdditive(bool enabled)
+		{
+			_cabinetUpperAdditive = enabled;
+			_cabinetUpperModeLabel.text = _labels.Get(enabled ? UiText.UpperAdditive : UiText.UpperSubtractive);
+		}
+
+		public void UpdateCabinetLiveScore(in ScoreSnapshot score)
+		{
+			if (!_arcadeMode || !_cabinetLiveShown || Current != UiPanel.None)
+				return;
+			double value = _cabinetUpperAdditive ? score.Achievement : score.AchievementFrom101;
+			int basis = (int)Math.Round(value * 10000.0);
+			if (basis != _upperLiveScoreBasis)
+			{
+				_upperLiveScoreBasis = basis;
+				_upperLiveScore.text = (basis / 10000.0).ToString("F4", System.Globalization.CultureInfo.InvariantCulture);
+			}
+			if (score.DxScore != _upperLiveDxValue || score.MaxDxScore != _upperLiveDxMax)
+			{
+				_upperLiveDxValue = score.DxScore;
+				_upperLiveDxMax = score.MaxDxScore;
+				_upperLiveDx.text = FormattableString.Invariant($"DX SCORE   {score.DxScore} / {score.MaxDxScore}");
+			}
+		}
+
+		public void SetCabinetResultJudgements(int[] cells)
+		{
+			for (int i = 0; i < _upperResultCells.Length; i++)
+				_upperResultCells[i].text = cells != null && cells.Length == _upperResultCells.Length
+					? cells[i].ToString(System.Globalization.CultureInfo.InvariantCulture) : "—";
 		}
 
 		void SetCabinetStep(CabinetStep step)
@@ -497,6 +751,7 @@ namespace AstroDX.Runtime.Presentation
 			_query.Sort = category == 1 ? ChartListSort.Title : category == 2 ? ChartListSort.LevelAscending : ChartListSort.Source;
 			RequeryLibrary();
 			SetCabinetStep(CabinetStep.Song);
+			CabinetFeedback?.Invoke(CabinetCue.Confirm);
 		}
 
 		int CabinetSongIndex => _libraryOrder.IndexOf(_selectedSongIndex);
@@ -506,7 +761,7 @@ namespace AstroDX.Runtime.Presentation
 			int index = Mathf.Max(0, CabinetSongIndex) + slot - 2;
 			if ((uint)index >= (uint)_libraryOrder.Count) return;
 			if (index == CabinetSongIndex) ConfirmCabinetStep();
-			else SelectSong(_libraryOrder[index]);
+			else { SelectSong(_libraryOrder[index]); CabinetFeedback?.Invoke(CabinetCue.Select); }
 		}
 
 		void MoveCabinetDifficulty(int delta)
@@ -515,6 +770,7 @@ namespace AstroDX.Runtime.Presentation
 			if ((uint)next >= (uint)_diffOrder.Count) return;
 			_selectedDiffIndex = _diffOrder[next];
 			RefreshSelectedCard();
+			CabinetFeedback?.Invoke(CabinetCue.Select);
 		}
 
 		void MoveCabinetSelection(int delta)
@@ -524,7 +780,7 @@ namespace AstroDX.Runtime.Presentation
 			else if (_cabinetStep == CabinetStep.Song)
 			{
 				int index = CabinetSongIndex + delta;
-				if ((uint)index < (uint)_libraryOrder.Count) SelectSong(_libraryOrder[index]);
+				if ((uint)index < (uint)_libraryOrder.Count) { SelectSong(_libraryOrder[index]); CabinetFeedback?.Invoke(CabinetCue.Select); }
 			}
 		}
 
@@ -533,20 +789,57 @@ namespace AstroDX.Runtime.Presentation
 			switch (_cabinetStep)
 			{
 				case CabinetStep.Category: ChooseCabinetCategory(0); break;
-				case CabinetStep.Song: if (_diffOrder.Count > 0) SetCabinetStep(CabinetStep.Difficulty); break;
-				case CabinetStep.Difficulty: if (_diffOrder.Count > 0) SetCabinetStep(CabinetStep.Options); break;
+				case CabinetStep.Song: if (_diffOrder.Count > 0) { SetCabinetStep(CabinetStep.Difficulty); CabinetFeedback?.Invoke(CabinetCue.Confirm); } break;
+				case CabinetStep.Difficulty: if (_diffOrder.Count > 0) { SetCabinetStep(CabinetStep.Options); CabinetFeedback?.Invoke(CabinetCue.Confirm); } break;
 				case CabinetStep.Options: if (_arcadeStart.interactable) OnStartClicked(); break;
 			}
 		}
 
 		void BackCabinetStep()
 		{
-			if (_cabinetStep != CabinetStep.Category) SetCabinetStep((CabinetStep)((int)_cabinetStep - 1));
+			if (_cabinetStep == CabinetStep.Category) return;
+			SetCabinetStep((CabinetStep)((int)_cabinetStep - 1));
+			CabinetFeedback?.Invoke(CabinetCue.Back);
+		}
+
+		void RefreshCabinetSongLevels(DifficultyRecord[] charts, int selected)
+		{
+			int count = Mathf.Min(charts?.Length ?? 0, _arcadeSongLevelLabels.Length);
+			int first = Mathf.Clamp(selected - count + 1, 0, Mathf.Max(0, (charts?.Length ?? 0) - count));
+			for (int i = 0; i < _arcadeSongLevelLabels.Length; i++)
+			{
+				var plate = _arcadeSongLevelPlates[i];
+				UiBuilder.SetActive(plate.gameObject, i < count);
+				if (i >= count) continue;
+				int index = first + i;
+				var chart = charts[index];
+				bool highlighted = index == selected;
+				plate.rectTransform.anchoredPosition = new Vector2((i - (count - 1) * 0.5f) * 28f, 0f);
+				plate.rectTransform.sizeDelta = new Vector2(26f, highlighted ? 25f : 19f);
+				plate.color = DifficultyAccent(chart.Index);
+				var label = _arcadeSongLevelLabels[i];
+				label.text = string.IsNullOrWhiteSpace(chart.Level) ? "—" : chart.Level;
+				label.color = highlighted ? Color.white : Arcade.Ink;
+			}
+		}
+
+		void LayoutCabinetSongControls(bool songs)
+		{
+			var cyan = new Color(0.22f, 0.77f, 0.94f);
+			Arcade.ShapeNavigationButton(_arcadePrev, songs);
+			Arcade.ShapeNavigationButton(_arcadeNext, songs);
+			Arcade.Paint(_arcadePrev, songs ? cyan : Color.white, songs ? Color.white : CnBlue);
+			Arcade.Paint(_arcadeNext, songs ? cyan : Color.white, songs ? Color.white : CnBlue);
+			_arcadeBack.transform.localRotation = songs ? Quaternion.Euler(0f, 0f, -21f) : Quaternion.identity;
+			_arcadeConfirm.transform.localRotation = songs ? Quaternion.Euler(0f, 0f, 21f) : Quaternion.identity;
 		}
 
 		void RefreshArcadeDisc()
 		{
 			if (ArcadeDiscCanvas == null || !_arcadeMode) return;
+			SetCabinetUpperAdditive(_cabinetUpperAdditive);
+			SetCabinetCenterMode(_cabinetCenterMode);
+			SetCabinetSensorGuide(_cabinetSensorGuide);
 			var selected = CardSong;
 			var diffs = selected?.Difficulties;
 			int chart = _diffOrder.IndexOf(_selectedDiffIndex);
@@ -556,6 +849,16 @@ namespace AstroDX.Runtime.Presentation
 			{
 				var step = _cabinetStep;
 				int focus = Mathf.Max(0, CabinetSongIndex);
+				bool songs = step == CabinetStep.Song;
+				LayoutCabinetSongControls(songs);
+				UiBuilder.SetActive(_arcadeStepChrome, !songs);
+				UiBuilder.SetActive(_arcadeSongChrome, songs);
+				_arcadeStepTitle.rectTransform.anchoredPosition = new Vector2(0f, songs ? 129f : 303f);
+				_arcadeCarouselTrack.anchoredPosition = new Vector2(0f, songs ? -32f : 0f);
+				_arcadeCarouselTrack.sizeDelta = new Vector2(songs ? 743f : 706f, songs ? 265f : 236f);
+				_arcadeDifficulty.color = songs ? Arcade.Ink : Color.white;
+				_arcadeCarouselTrack.GetComponent<Image>().color = songs
+					? new Color(0.95f, 0.91f, 0.98f) : new Color(0.86f, 0.96f, 1f);
 				UiBuilder.SetActive(_arcadeCategoryRail.gameObject, step == CabinetStep.Category);
 				UiBuilder.SetActive(_arcadeSongRail.gameObject, step == CabinetStep.Song);
 				UiBuilder.SetActive(_arcadeChartRail.gameObject, step == CabinetStep.Difficulty);
@@ -571,12 +874,25 @@ namespace AstroDX.Runtime.Presentation
 						if (!visible) continue;
 						var song = _libraryIndex.Songs[_libraryOrder[index]];
 						var rect = (RectTransform)_arcadeSongs[i].transform;
-						rect.anchoredPosition = new Vector2(offset * 122f + Math.Sign(offset) * 27f, offset == 0 ? -8f : 9f);
-						rect.sizeDelta = offset == 0 ? new Vector2(162f, 226f) : new Vector2(116f, 181f);
+						bool selectedSong = offset == 0;
+						rect.anchoredPosition = new Vector2(offset * 119f + Math.Sign(offset) * 34f, selectedSong ? -29f : -42f);
+						rect.sizeDelta = selectedSong ? new Vector2(182f, 251f) : new Vector2(111f, 166f);
+						if (selectedSong)
+							RefreshCabinetSongLevels(song.Difficulties, _selectedDiffIndex);
 						var cover = _arcadeCovers[i].rectTransform;
-						cover.sizeDelta = Vector2.one * (offset == 0 ? 142f : 100f);
+						cover.sizeDelta = Vector2.one * (selectedSong ? 153f : 94f);
+						cover.anchoredPosition = new Vector2(0f, selectedSong ? 37f : 24f);
+						var captionPosition = new Vector2(0f, selectedSong ? -63f : -46f);
+						var captionSize = new Vector2(selectedSong ? 158f : 96f, selectedSong ? 50f : 36f);
+						var captionPlate = (RectTransform)rect.Find("CaptionPlate");
+						captionPlate.anchoredPosition = captionPosition;
+						captionPlate.sizeDelta = captionSize;
+						var label = rect.Find("Label").GetComponent<Text>();
+						label.rectTransform.anchoredPosition = captionPosition;
+						label.rectTransform.sizeDelta = captionSize - new Vector2(8f, 2f);
 						UiBuilder.SetButtonLabel(_arcadeSongs[i], song.Title);
-						Arcade.Paint(_arcadeSongs[i], offset == 0 ? new Color(1f, 0.79f, 0.13f) : Color.white, Arcade.Ink);
+						Arcade.Paint(_arcadeSongs[i], selectedSong ? new Color(0.99f, 0.98f, 1f) :
+							new Color(0.72f, 0.56f, 0.96f), Color.white);
 						SetRowCover(_arcadeCovers[i], _coverLoader?.Load(song.CoverPath));
 					}
 				}
@@ -589,7 +905,10 @@ namespace AstroDX.Runtime.Presentation
 						if (!visible) continue;
 						var diff = diffs[_diffOrder[index]];
 						UiBuilder.SetButtonLabel(_arcadeCharts[i], DifficultyDisplayName(diff) + "\nLv. " + diff.Level);
-						Arcade.Paint(_arcadeCharts[i], DifficultyAccent(diff.Index), Arcade.Ink);
+						var chip = _arcadeCharts[i];
+						((RectTransform)chip.transform).sizeDelta = i == 1 ? new Vector2(196f, 180f) : new Vector2(174f, 150f);
+						var color = DifficultyAccent(diff.Index);
+						Arcade.Paint(chip, i == 1 ? color : Color.Lerp(color, Color.white, 0.34f), Arcade.Ink);
 					}
 				_arcadePrev.interactable = step == CabinetStep.Song ? focus > 0 : step == CabinetStep.Difficulty && chart > 0;
 				_arcadeNext.interactable = step == CabinetStep.Song ? focus + 1 < _libraryOrder.Count :
@@ -608,18 +927,28 @@ namespace AstroDX.Runtime.Presentation
 				? selected?.Title ?? _labels.Get(UiText.NoSongs)
 				: _labels.Get(Current switch
 				{
-					UiPanel.Settings => UiText.Settings, UiPanel.Skins => UiText.Skins, UiPanel.OnlineCatalog => UiText.OnlineImport,
+					UiPanel.Settings => UiText.Settings, UiPanel.Loading => UiText.Loading, UiPanel.Skins => UiText.Skins, UiPanel.OnlineCatalog => UiText.OnlineImport,
 					UiPanel.Themes => UiText.Background, UiPanel.Pause => UiText.Pause, UiPanel.Results => UiText.Results,
 					UiPanel.DeveloperSettings => UiText.DeveloperTools, _ => UiText.Songs
 				});
 			_arcadeUpperSubtitle.text = Current == UiPanel.Library || Current == UiPanel.ArcadeBrowse
-				? $"{difficulty}   ·   {_arcadeStepTitle.text}" : selected?.Title ?? "";
+				? $"{difficulty}   ·   {_arcadeStepTitle.text}"
+				: Current == UiPanel.Settings ? _labels.Get(CategoryNames[_settingsPage]) : selected?.Title ?? "";
 		}
 
 		public void SetCabinetMenuMode(bool enabled)
 		{
 			if (_arcadeMode == enabled) return;
 			_arcadeMode = enabled;
+			foreach (var frame in _cabinetFrames)
+			{
+				frame.Panel.color = enabled ? new Color(0.87f, 0.96f, 1f) : frame.PanelColor;
+				frame.Backdrop.enabled = !enabled;
+				frame.Header.color = enabled ? new Color(0.36f, 0.82f, 0.99f) : frame.HeaderColor;
+				frame.Rule.color = enabled ? CnOrange : frame.RuleColor;
+			}
+			ApplyCabinetResultLayout(enabled);
+			ApplyCabinetLoadingLayout();
 			if (!enabled && Current == UiPanel.ArcadeBrowse) ShowPanel(UiPanel.Library);
 			UpdateArcadeCanvasVisibility();
 		}
@@ -630,7 +959,20 @@ namespace AstroDX.Runtime.Presentation
 			bool main = _arcadeMode && Current == UiPanel.Library;
 			bool show = _arcadeMode && Current != UiPanel.None;
 			UiBuilder.SetActive(ArcadeDiscCanvas.gameObject, show);
-			UiBuilder.SetActive(ArcadeUpperCanvas.gameObject, show);
+			if (Current != UiPanel.None)
+				_cabinetLiveShown = false;
+			bool live = _arcadeMode && Current == UiPanel.None && _cabinetLiveShown;
+			UiBuilder.SetActive(ArcadeUpperCanvas.gameObject, show || live);
+			UiBuilder.SetActive(_upperLive.gameObject, live);
+			UiBuilder.SetActive(_arcadeUpperAccent.gameObject, !live);
+			bool results = show && Current == UiPanel.Results;
+			UiBuilder.SetActive(_upperResultTable.gameObject, results);
+			bool loading = show && Current == UiPanel.Loading && _cabinetLoadingTransition;
+			UiBuilder.SetActive(_cabinetUpperLoadingArt, loading);
+			UiBuilder.SetActive(_arcadeUpperTitle.gameObject, !results && !live && !loading);
+			UiBuilder.SetActive(_arcadeUpperSubtitle.gameObject, !results && !live && !loading);
+			UiBuilder.SetActive(_arcadeBrowseChrome, main);
+			UiBuilder.SetActive(_arcadeUtilityChrome, show && !main);
 			Canvas.enabled = !main;
 			UiBuilder.SetActive(_library.gameObject, !main &&
 				(Current == UiPanel.Library || Current == UiPanel.ArcadeBrowse));
@@ -665,7 +1007,11 @@ namespace AstroDX.Runtime.Presentation
 			disc.SetPositionAndRotation(board.position - front * (radius * 0.23f), plane);
 			disc.localScale = Vector3.one * (radius * 2f / ArcadeDiscDesign);
 			// Other pages appear inside the circular screen, never in the upper status display.
-			PlaceOnPanel(board, radius * 1.62f);
+			// Fit by the rectangle's diagonal, not just width: its corners must stay
+			// inside the illuminated inner rim while settings and popups are open.
+			const float safeRadiusFraction = 0.93f;
+			float designDiagonal = new Vector2(UiTheme.DesignWidth, UiTheme.DesignHeight).magnitude;
+			Root.localScale = Vector3.one * (2f * radius * safeRadiusFraction / designDiagonal);
 			Root.SetPositionAndRotation(disc.position - front * (radius * 0.035f), plane);
 			_rootBaseRotation = plane;
 
@@ -683,6 +1029,11 @@ namespace AstroDX.Runtime.Presentation
 
 			panel.GetComponent<Image>().raycastTarget = true;
 			Arcade.Frame(panel);
+			var background = panel.GetComponent<Image>();
+			var header = panel.Find("HeaderStripe").GetComponent<Image>();
+			var rule = panel.Find("HeaderRule").GetComponent<Image>();
+			_cabinetFrames.Add((background, background.color, panel.Find("ArcadeBackdrop").GetComponent<RawImage>(),
+				header, header.color, rule, rule.color));
 			if (title.HasValue)
 				Label(panel, "Title", title.Value, 62, TextAnchor.MiddleLeft,
 					new Vector2(1410f, 84f), new Vector2(0f, 367f), Arcade.Ink);
@@ -1032,7 +1383,24 @@ namespace AstroDX.Runtime.Presentation
 		int _coinCost = Mathf.Clamp(PlayerPrefs.GetInt("AstroDX.CoinCost", 1), 0, 9);
 		int _coinValue = Mathf.Clamp(PlayerPrefs.GetInt("AstroDX.CoinValue", 1), 1, 9);
 		Text _coinLabel;
+		Button _coinMode;
+		void RefreshCoinMode()
+		{
+			if (_coinMode != null)
+				UiBuilder.SetButtonLabel(_coinMode, _labels.Get(UseCoinBox ? UiText.CoinBox : UiText.CoinButtonMode));
+		}
+		public bool UseCoinBox { get; private set; } = PlayerPrefs.GetInt("AstroDX.UseCoinBox", 0) != 0;
+		public void InsertPickedCoin()
+		{
+			if (UseCoinBox) CreditCoins();
+		}
+
 		void InsertCoin()
+		{
+			if (!UseCoinBox) CreditCoins();
+		}
+
+		void CreditCoins()
 		{
 			_credits = Mathf.Min(999, _credits + _coinValue);
 			RefreshCoins();
@@ -1041,7 +1409,7 @@ namespace AstroDX.Runtime.Presentation
 
 		void RefreshCoinLabels()
 		{
-			string label = _coinCost == 0 ? $"+{_coinValue}  FREE PLAY" : $"+{_coinValue}  CREDIT {_credits}/{_coinCost}";
+			string label = UseCoinBox ? (_coinCost == 0 ? _labels.Get(UiText.CoinBox) : $"CREDIT {_credits}/{_coinCost}") : _coinCost == 0 ? $"+{_coinValue}  FREE PLAY" : $"+{_coinValue}  CREDIT {_credits}/{_coinCost}";
 			_coinLabel.text = label;
 			if (_quickCoinLabel != null)
 				_quickCoinLabel.text = label;
@@ -1088,11 +1456,15 @@ namespace AstroDX.Runtime.Presentation
 		public void SelectSong(int songIndex)
 		{
 			int previous = _selectedSongIndex;
-			if (songIndex != _selectedSongIndex)
-				SetSelection(songIndex);
-			if (previous >= 0 && songIndex != previous)
+			if (songIndex == previous) return;
+			int previousPage = _songPage;
+			SetSelection(songIndex);
+			if (previous >= 0)
 				BeginCoverSlide(songIndex - previous);
-			RefreshLibraryRows();
+			if (_songPage != previousPage)
+				RefreshLibraryRows();
+			else
+				RefreshLibraryRowSelection();
 			RefreshSelectedCard();
 		}
 
@@ -1119,7 +1491,7 @@ namespace AstroDX.Runtime.Presentation
 			{
 				var previousSong = SelectedSong;
 				var previousDifficulties = previousSong?.Difficulties;
-				int? previousDifficulty = _selectedDiffIndex < (previousDifficulties?.Length ?? 0)
+				int? previousDifficulty = _selectedDiffIndex >= 0 && _selectedDiffIndex < (previousDifficulties?.Length ?? 0)
 					? previousDifficulties[_selectedDiffIndex].Index
 					: null;
 				_libraryIndex = index;
@@ -1257,20 +1629,29 @@ namespace AstroDX.Runtime.Presentation
 
 				var song = _libraryIndex.Songs[_libraryOrder[view]];
 				SetRowCover(_songCovers[i], _coverLoader?.Load(song.CoverPath));
-				bool selected = _libraryOrder[view] == _selectedSongIndex;
 				_songTitles[i].text = string.IsNullOrEmpty(song.Title) ? _labels.Get(UiText.Untitled) : song.Title;
 				_songArtists[i].text = SongByline(song);
-				_songArtists[i].color = selected ? Arcade.Cyan : Arcade.Muted;
-				_songMarkers[i].enabled = selected;
-				Arcade.SetSelected(_songRows[i], selected);
 			}
 
+			RefreshLibraryRowSelection();
 			_previousSongPage.interactable = _songPage > 0;
 			_nextSongPage.interactable = _songPage < maxPage;
 			_libraryPage.text = (_songPage + 1) + " / " + (maxPage + 1);
 			RefreshQuickActions();
 			BeginRowStagger();
-			RefreshArcadeDisc();
+		}
+
+		void RefreshLibraryRowSelection()
+		{
+			for (int i = 0; i < LibraryRows; i++)
+			{
+				int view = _songPage * LibraryRows + i;
+				if (view >= _libraryOrder.Count) break;
+				bool selected = _libraryOrder[view] == _selectedSongIndex;
+				_songArtists[i].color = selected ? Arcade.Cyan : Arcade.Muted;
+				_songMarkers[i].enabled = selected;
+				Arcade.SetSelected(_songRows[i], selected);
+			}
 		}
 
 		void RefreshSelectedCard()
@@ -1570,8 +1951,8 @@ namespace AstroDX.Runtime.Presentation
 			BuildPauseEditor(panel);
 			Button(panel, "EditPause", UiText.LayoutGuide, new Vector2(220,62), new Vector2(-170,367),
 				OpenPauseEditor, 28);
-			var coins = Arcade.Panel(panel, "CoinMenu", Arcade.Tint, new Vector2(300f, 130f),
-				new Vector2(-570f, -245f));
+			var coins = Arcade.Panel(panel, "CoinMenu", Arcade.Tint, new Vector2(300f, 180f),
+				new Vector2(-570f, -219f));
 			coins.raycastTarget = true;
 			coins.gameObject.SetActive(false);
 			Button(panel, "Coins", UiText.Coins, new Vector2(260f, 48f), new Vector2(-570f, -344f), () =>
@@ -1586,7 +1967,7 @@ namespace AstroDX.Runtime.Presentation
 			}, 28);
 			Button price = null;
 			string PriceText() => $"COINS / PLAY: {_coinCost}";
-			price = Arcade.Button(coins.transform, "CoinCost", PriceText(), new Vector2(260,48), new Vector2(0f, 30f), () => {
+			price = Arcade.Button(coins.transform, "CoinCost", PriceText(), new Vector2(260,48), new Vector2(0f, 58f), () => {
 				_coinCost = (_coinCost + 1) % 10;
 				PlayerPrefs.SetInt("AstroDX.CoinCost", _coinCost);
 				PlayerPrefs.Save();
@@ -1596,13 +1977,25 @@ namespace AstroDX.Runtime.Presentation
 
 			Button value = null;
 			string ValueText() => $"COINS / TAP: {_coinValue}";
-			value = Arcade.Button(coins.transform, "CoinValue", ValueText(), new Vector2(260,48), new Vector2(0f, -30f), () => {
+			value = Arcade.Button(coins.transform, "CoinValue", ValueText(), new Vector2(260,48), Vector2.zero, () => {
 				_coinValue = _coinValue % 9 + 1;
 				PlayerPrefs.SetInt("AstroDX.CoinValue", _coinValue);
 				PlayerPrefs.Save();
 				value.transform.Find("Label").GetComponent<Text>().text = ValueText();
 				RefreshCoins();
 			}, 25);
+
+			var mode = Arcade.Button(coins.transform, "CoinMode", "", new Vector2(260, 48),
+				new Vector2(0f, -58f), () =>
+				{
+					UseCoinBox = !UseCoinBox;
+					PlayerPrefs.SetInt("AstroDX.UseCoinBox", UseCoinBox ? 1 : 0);
+					PlayerPrefs.Save();
+					RefreshCoinMode();
+					RefreshCoins();
+				}, 24);
+			_coinMode = mode;
+			RefreshCoinMode();
 
 			const float leftX = -SettingsCardCenter;
 			const float rightX = SettingsCardCenter;
@@ -1679,6 +2072,10 @@ namespace AstroDX.Runtime.Presentation
 				_ => UiText.Auto
 			}), i => { var current = _settingsValues?.ControllerPlayMode ?? 0; ControllerModeCycle?.Invoke((i - current + 4) % 4); },
 				() => ControllerModeCycle?.Invoke(-1), () => ControllerModeCycle?.Invoke(1));
+			RightDropdown(UiText.GameplayDevice, "Play input", 3, i => _labels.Get(DeviceName(i)),
+				i => GameplayDeviceSelected?.Invoke(i),
+				() => GameplayDeviceSelected?.Invoke(((_settingsValues?.GameplayDevice ?? 0) + 2) % 3),
+				() => GameplayDeviceSelected?.Invoke(((_settingsValues?.GameplayDevice ?? 0) + 1) % 3));
 			Right(UiText.Haptics, "Haptics", () => HapticsToggle?.Invoke(), () => HapticsToggle?.Invoke());
 			Right(UiText.CenterHud, "Center HUD", () => CenterDisplayToggle?.Invoke(), () => CenterDisplayToggle?.Invoke());
 			Right(UiText.TurnMode, "Turn mode", () => SnapTurnToggle?.Invoke(), () => SnapTurnToggle?.Invoke());
@@ -1962,6 +2359,11 @@ namespace AstroDX.Runtime.Presentation
 			Arcade.Paint(Arcade.Button(panel, "WideWindowPlus", "+", new Vector2(84f, 52f),
 				new Vector2(380f, 150f), () => CycleWideWindow(1), 34), Arcade.Cyan, Arcade.Ink);
 
+			Arcade.Paint(Button(panel, "JudgementTest", UiText.JudgementTest, new Vector2(420f, 62f),
+				new Vector2(-230f, -107f), () => JudgementTestRequested?.Invoke(), 30), Arcade.Cyan, Arcade.Ink);
+			Arcade.Paint(Button(panel, "PlayTutorial", UiText.PlayTutorial, new Vector2(420f, 62f),
+				new Vector2(230f, -107f), () => TutorialRequested?.Invoke(), 30), Arcade.Yellow, Arcade.Ink);
+
 			var hint = Label(panel, "WideWindowHint", UiText.WideWindowHint, 28, TextAnchor.UpperLeft,
 				new Vector2(940f, 150f), new Vector2(0f, -20f), Arcade.Muted, 18);
 			hint.raycastTarget = false;
@@ -1971,6 +2373,8 @@ namespace AstroDX.Runtime.Presentation
 				() => SettingsRequested?.Invoke(), 32);
 			return panel;
 		}
+
+		static UiText DeviceName(int value) => value == 1 ? UiText.GameplayHands : value == 2 ? UiText.GameplayControllers : UiText.Auto;
 
 		void CycleWideWindow(int delta)
 		{
@@ -2009,6 +2413,11 @@ namespace AstroDX.Runtime.Presentation
 			}
 		}
 
+#if UNITY_ANDROID && DEVELOPMENT_BUILD && !UNITY_EDITOR
+		internal int DebugSettingsCategory => _settingsPage;
+		internal void DebugSelectSettingsCategory(int page) => SelectSettingsCategory(page);
+#endif
+
 		void SelectSettingsCategory(int page)
 		{
 			CloseDropdown();
@@ -2021,6 +2430,8 @@ namespace AstroDX.Runtime.Presentation
 			ApplySettingsPageSide(_settingRowsLeft);
 			ApplySettingsPageSide(_settingRowsRight);
 			_settingsCategoryTitle.text = _labels.Get(CategoryNames[_settingsPage]);
+			if (_arcadeMode && Current == UiPanel.Settings)
+				_arcadeUpperSubtitle.text = _settingsCategoryTitle.text;
 			UiBuilder.SetActive(_cabinetDiagram.gameObject, _settingsPage == 3);
 			for (int i = 0; i < CategoryNames.Length; i++)
 			{
@@ -2347,6 +2758,7 @@ namespace AstroDX.Runtime.Presentation
 				3 => UiText.Trigger,
 				_ => UiText.Auto
 			}));
+			Value(UiText.GameplayDevice, _labels.Get(DeviceName(settings.GameplayDevice)));
 			Value(UiText.Haptics, Toggle(settings.HapticsEnabled));
 			Value(UiText.CenterHud, Toggle(settings.ShowCenterDisplay));
 			Value(UiText.TurnMode, _labels.Get(settings.SnapTurnEnabled ? UiText.SnapTurn : UiText.SmoothTurn));
@@ -2365,7 +2777,7 @@ namespace AstroDX.Runtime.Presentation
 
 			Value(UiText.WideWindow, settings.WideWindow <= 0
 				? _labels.Get(UiText.WideWindowOff)
-				: "×" + settings.WideWindowScale.ToString("0") + "  " +
+				: "×" + settings.WideWindowScale.ToString("0.00") + "  " +
 				  settings.WideWindow + "/" + AstroDXSettings.WideWindowSteps);
 			Value(UiText.CabinetTheme, Cabinet2026Textures.GetColors((CabinetTheme2026)settings.CabinetTheme).DisplayName);
 			Value(UiText.MirrorRight, Toggle(settings.MirrorRightCabinet));
@@ -2648,6 +3060,66 @@ namespace AstroDX.Runtime.Presentation
 
 		// ---------------------------------------------------------------- results
 
+		readonly List<(RectTransform Rect, Vector2 BasePosition, Vector2 BaseSize,
+			Vector2 ArcadePosition, Vector2 ArcadeSize)> _cabinetResultLayout = new();
+		Text _cabinetResultMedal, _cabinetResultTrack, _cabinetResultLevel;
+		Image _cabinetResultLevelPlate;
+		RawImage _cabinetResultJacket, _cabinetResultRainbow;
+		CabinetRankFoil _cabinetRankFoil;
+		Outline _cabinetRankOutline, _cabinetResultScoreOutline, _cabinetResultClearOutline;
+		Image _cabinetClearBanner;
+
+		void ApplyCabinetResultLayout(bool enabled)
+		{
+			foreach (var item in _cabinetResultLayout)
+			{
+				item.Rect.anchoredPosition = enabled ? item.ArcadePosition : item.BasePosition;
+				item.Rect.sizeDelta = enabled ? item.ArcadeSize : item.BaseSize;
+			}
+
+			foreach (var name in new[] { "ResultCard", "HeaderStripe", "HeaderRule", "Title", "AchievementCard", "RankRim", "ClearPill", "SongTitle" })
+				UiBuilder.SetActive(_results.Find(name).gameObject, !enabled);
+			_results.GetComponent<Image>().enabled = !enabled;
+			UiBuilder.SetActive(_results.Find("CabinetResultArt").gameObject, enabled);
+			_resultsClear.resizeTextMaxSize = enabled ? 68 : 34;
+			_resultsClear.fontSize = enabled ? 68 : 34;
+			_resultsAchievement.resizeTextMaxSize = enabled ? 124 : 87;
+			_resultsAchievement.fontSize = enabled ? 124 : 87;
+			_resultsTitle.alignment = enabled ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+			_resultsAchievement.alignment = enabled ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+			_resultsCounts.alignment = enabled ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+			_resultsTiming.alignment = enabled ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+			_resultsDx.alignment = enabled ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+			_rankDisc.GetComponent<Image>().enabled = !enabled;
+			_cabinetRankOutline.enabled = enabled;
+			RefreshCabinetRankFoil(enabled);
+			_cabinetResultScoreOutline.enabled = enabled;
+			_cabinetResultClearOutline.enabled = enabled;
+			_resultsAchievement.color = enabled ? new Color(1f, 0.78f, 0.36f) : Arcade.Ink;
+			_resultsClear.color = enabled ? Color.white : Arcade.Ink;
+			var caption = _results.Find("AchievementLabel").GetComponent<Text>();
+			caption.alignment = enabled ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+			_resultsRank.color = enabled ? new Color(1f, 0.90f, 0.48f) : Arcade.Ink;
+			if (_lastScore.HasValue) RefreshCabinetResultStatus(_lastScore.Value.ClearStatus);
+		}
+
+		void RefreshCabinetRankFoil(bool arcade)
+		{
+			_cabinetRankFoil.enabled = arcade && (_resultsRank.text is "SSS" or "SSS+");
+		}
+
+		void RefreshCabinetResultStatus(ClearStatus status)
+		{
+			_resultsClear.text = !_arcadeMode ? DescribeClear(status) :
+				status == ClearStatus.Failed ? "FAILED" : "CLEAR!";
+			_cabinetResultClearOutline.effectColor = status == ClearStatus.Failed
+				? new Color(0.21f, 0.39f, 0.64f) : new Color(0.66f, 0.25f, 0.57f);
+			UiBuilder.SetActive(_cabinetResultRainbow.gameObject, status != ClearStatus.Failed);
+			_cabinetResultMedal.text = status >= ClearStatus.FullCombo ? DescribeClear(status) : string.Empty;
+			_cabinetClearBanner.color = status == ClearStatus.Failed
+				? new Color(0.72f, 0.83f, 0.97f) : new Color(0.98f, 0.63f, 0.86f);
+		}
+
 		RectTransform BuildResults(out Text title, out Text rank, out Text achievement, out Text clear,
 			out Text dx, out Text counts, out Text timing, out Text record, out Text best)
 		{
@@ -2665,6 +3137,12 @@ namespace AstroDX.Runtime.Presentation
 			_rankDisc = medallion.rectTransform;
 			rank = Arcade.Display(medallion.transform, "Rank", "", 118, TextAnchor.MiddleCenter,
 				new Vector2(268f, 130f), new Vector2(0f, 5f), Arcade.Ink, 66);
+			_cabinetRankFoil = rank.gameObject.AddComponent<CabinetRankFoil>();
+			_cabinetRankFoil.enabled = false;
+			_cabinetRankOutline = rank.gameObject.AddComponent<Outline>();
+			_cabinetRankOutline.effectColor = new Color(0.38f, 0.18f, 0.59f);
+			_cabinetRankOutline.effectDistance = new Vector2(5f, -5f);
+			_cabinetRankOutline.enabled = false;
 
 			Arcade.Panel(panel, "AchievementCard", Arcade.Tint, new Vector2(846f, 295f), new Vector2(223f, 37f));
 			Label(panel, "AchievementLabel", UiText.Achievement, 27, TextAnchor.MiddleLeft,
@@ -2675,8 +3153,22 @@ namespace AstroDX.Runtime.Presentation
 			_clearBadge = panel.Find("ClearPill");
 			clear = Arcade.Display(panel, "ClearStatus", "", 34, TextAnchor.MiddleCenter,
 				new Vector2(292f, 50f), new Vector2(423f, -55f), Arcade.Ink, 23);
+			_cabinetResultClearOutline = clear.gameObject.AddComponent<Outline>();
+			_cabinetResultClearOutline.effectDistance = new Vector2(4f, -4f);
+			_cabinetResultClearOutline.enabled = false;
+			_cabinetResultScoreOutline = achievement.gameObject.AddComponent<Outline>();
+			_cabinetResultScoreOutline.effectDistance = new Vector2(4f, -4f);
+			_cabinetResultScoreOutline.effectColor = new Color(0.62f, 0.27f, 0.10f);
+			_cabinetResultScoreOutline.enabled = false;
 			dx = Arcade.Display(panel, "DxScore", "", 34, TextAnchor.MiddleLeft,
 				new Vector2(430f, 55f), new Vector2(62f, -55f), Arcade.Blue, 20);
+			// Five star slots under the DX line: the official star row pops one star at a time.
+			for (int i = 0; i < _resultsStarLabels.Length; i++)
+			{
+				_resultsStarLabels[i] = Arcade.Display(panel, "DxStar" + i, "★", 40, TextAnchor.MiddleCenter,
+					new Vector2(52f, 52f), new Vector2(316f + i * 54f, -55f), Arcade.Yellow, 24);
+				_resultsStarLabels[i].gameObject.SetActive(false);
+			}
 			counts = Arcade.Display(panel, "Judgements", "", 30, TextAnchor.MiddleLeft,
 				new Vector2(846f, 61f), new Vector2(223f, -157f), Arcade.Ink, 18);
 			timing = Arcade.Display(panel, "Timing", "", 27, TextAnchor.MiddleLeft,
@@ -2691,6 +3183,61 @@ namespace AstroDX.Runtime.Presentation
 			var retry = Button(panel, "Retry", UiText.Retry, new Vector2(372f, 78f), new Vector2(-223f, -349f), () => RetryRequested?.Invoke(), 42);
 			Arcade.Paint(retry, Arcade.Yellow, Arcade.Ink);
 			Button(panel, "Library", UiText.BackToLibrary, new Vector2(422f, 78f), new Vector2(224f, -349f), () => BackRequested?.Invoke(), 40);
+			// The cabinet's clear banner and track stripe sit above the score; the
+			// arcade result is a vertical composition, not a desktop two-column dialog.
+			var art = UiBuilder.CreateRect(panel, "CabinetResultArt");
+			art.SetAsFirstSibling();
+			Arcade.Circle(art, "ResultField", new Color(0.98f, 0.85f, 0.50f), 1840f, Vector2.zero);
+			Arcade.Circle(art, "ResultFieldInner", new Color(1f, 0.96f, 0.78f), 1770f, Vector2.zero);
+			var backdrop = UiBuilder.CreateRect(art, "ClearRainbow");
+			backdrop.sizeDelta = Vector2.one * 1840f;
+			_cabinetResultRainbow = backdrop.gameObject.AddComponent<RawImage>();
+			_cabinetResultRainbow.texture = Arcade.CabinetResultRainbow();
+			_cabinetResultRainbow.raycastTarget = false;
+			_cabinetClearBanner = Arcade.Panel(art, "ClearBanner", new Color(0.98f, 0.63f, 0.86f),
+				new Vector2(650f, 108f), new Vector2(0f, 552f));
+			_cabinetClearBanner.raycastTarget = false;
+			foreach (var band in new[]
+			{
+				Arcade.Panel(art, "TrackStripe", new Color(0.82f, 0.91f, 1f), new Vector2(1120f, 81f), new Vector2(0f, 402f)),
+				Arcade.Panel(art, "DetailStripe", new Color(0.83f, 0.94f, 1f), new Vector2(1170f, 109f), new Vector2(0f, -205f))
+			})
+				band.raycastTarget = false;
+			_cabinetResultJacket = CreateRowCover(art, -487f);
+			_cabinetResultJacket.rectTransform.anchoredPosition = new Vector2(-487f, 402f);
+			_cabinetResultJacket.rectTransform.sizeDelta = Vector2.one * 76f;
+			_cabinetResultTrack = Arcade.Display(art, "TrackName", "", 44, TextAnchor.MiddleCenter,
+				new Vector2(740f, 74f), new Vector2(0f, 402f), Arcade.Ink, 24);
+			_cabinetResultLevelPlate = Arcade.Panel(art, "TrackLevelPlate", Arcade.Lilac,
+				new Vector2(150f, 66f), new Vector2(471f, 402f));
+			_cabinetResultLevelPlate.raycastTarget = false;
+			_cabinetResultLevel = Arcade.Display(art, "TrackLevel", "", 38, TextAnchor.MiddleCenter,
+				new Vector2(145f, 63f), new Vector2(471f, 402f), Arcade.Ink, 20);
+
+			_cabinetResultMedal = Arcade.Display(art, "ComboMedal", "", 29, TextAnchor.MiddleCenter,
+				new Vector2(440f, 45f), new Vector2(0f, -81f), new Color(0.35f, 0.19f, 0.57f), 18);
+			_cabinetResultMedal.raycastTarget = false;
+			art.gameObject.SetActive(false);
+
+			void Position(string name, float x, float y, float width, float height)
+			{
+				var rect = (RectTransform)panel.Find(name);
+				_cabinetResultLayout.Add((rect, rect.anchoredPosition, rect.sizeDelta,
+					new Vector2(x, y), new Vector2(width, height)));
+			}
+
+			Position("ClearStatus", 0, 552, 580, 104);
+			Position("AchievementLabel", 0, 306, 350, 39);
+			Position("Achievement", 0, 209, 1020, 144);
+			Position("RankDisc", 0, 9, 318, 153);
+			Position("DxScore", 0, -130, 750, 52);
+			Position("Judgements", 0, -184, 1100, 48);
+			Position("Timing", 0, -229, 1070, 44);
+			Position("NewRecord", 444, -13, 312, 52);
+			Position("BestRecord", -449, -13, 320, 54);
+			Position("Retry", -221, -336, 360, 78);
+			Position("Library", 225, -336, 422, 78);
+
 			return panel;
 		}
 
@@ -2702,9 +3249,17 @@ namespace AstroDX.Runtime.Presentation
 		///     separates "beat my earlier run" from "first clear", which read very differently.
 		/// </summary>
 		public void SetResults(string title, in ScoreSnapshot score, double achievement,
-			bool isNewRecord, bool hasPreviousBest, double previousBest)
+			bool isNewRecord, bool hasPreviousBest, double previousBest, string cabinetTrack = null,
+			string difficulty = null, string level = null, Texture2D jacket = null)
 		{
 			_resultsTitle.text = title;
+			_cabinetResultTrack.text = cabinetTrack ?? title;
+			SetRowCover(_cabinetResultJacket, jacket);
+			bool hasLevel = !string.IsNullOrWhiteSpace(level);
+			UiBuilder.SetActive(_cabinetResultLevelPlate.gameObject, hasLevel);
+			UiBuilder.SetActive(_cabinetResultLevel.gameObject, hasLevel);
+			_cabinetResultLevel.text = level ?? string.Empty;
+			_cabinetResultLevelPlate.color = Color.Lerp(DifficultyAccent(DifficultyIndex(difficulty)), Color.white, 0.65f);
 			_lastScore = score;
 			_lastAchievement = achievement;
 			_resultsRecord.text = isNewRecord ? _labels.Get(hasPreviousBest ? UiText.NewRecord : UiText.FirstRecord) : string.Empty;
@@ -2718,11 +3273,12 @@ namespace AstroDX.Runtime.Presentation
 		void RefreshResults(in ScoreSnapshot score, double achievement)
 		{
 			_resultsRank.text = GradePalette.GetRank(achievement);
+			RefreshCabinetRankFoil(_arcadeMode);
 			_resultsAchievementTarget = achievement;
 			// The final percentage shows immediately, so a caller that never ticks (tests,
 			// language refreshes) still reads the real result; the count-up re-rolls it.
 			_resultsAchievement.text = achievement.ToString("F4") + "%";
-			_resultsClear.text = DescribeClear(score.ClearStatus);
+			RefreshCabinetResultStatus(score.ClearStatus);
 			bool celebrated = score.ClearStatus >= ClearStatus.FullCombo && score.ClearStatus != ClearStatus.Failed;
 			if (_clearBadge != null && celebrated)
 			{
@@ -2732,8 +3288,15 @@ namespace AstroDX.Runtime.Presentation
 			else if (_clearBadge != null)
 				_clearBadge.localScale = Vector3.one;
 			int stars = GradePalette.GetDxStars(score.DxScore, score.MaxDxScore);
-			string starSuffix = stars > 0 ? " " + GradePalette.FormatDxStars(stars) : string.Empty;
-			_resultsDx.text = "DX " + score.DxScore + " / " + score.MaxDxScore + starSuffix;
+			_resultsDx.text = "DX " + score.DxScore + " / " + score.MaxDxScore;
+			for (int i = 0; i < _resultsStarLabels.Length; i++)
+			{
+				bool lit = i < stars;
+				_resultsStarLabels[i].gameObject.SetActive(lit);
+				_resultsStarLabels[i].transform.localScale = Vector3.one;
+				if (lit)
+					PulseScale(_resultsStarLabels[i].transform, DxStarBeatPeakScale, DxStarBeatSeconds, 1, DxStarBeatDelay + i * DxStarBeatSpacing);
+			}
 			_resultsCounts.text = _labels.Format(UiText.Judgements,
 				score.CriticalPerfect, score.Perfect, score.Great, score.Good, score.Miss);
 			_resultsTiming.text = _labels.Format(UiText.Timing, score.FastCount, score.LateCount,
@@ -2798,7 +3361,7 @@ namespace AstroDX.Runtime.Presentation
 
 			// The angle only grows with time, so the disc never snaps back on a card refresh.
 			_discSpinAngle = Mathf.Repeat(_discSpinAngle + DiscSpinDegreesPerSecond * deltaTime, 360f);
-			if (_trackDisc != null)
+			if (_trackDisc != null && _trackDisc.gameObject.activeInHierarchy)
 				_trackDisc.localRotation = Quaternion.Euler(0f, 0f, _discSpinAngle);
 
 			TickResultsCountUp(deltaTime);
@@ -2971,6 +3534,68 @@ namespace AstroDX.Runtime.Presentation
 
 		// ---------------------------------------------------------------- loading
 
+		static RectTransform BuildCabinetUpperLoading(Transform parent)
+		{
+			var art = UiBuilder.CreateRect(parent, "CabinetUpperLoadingArt");
+			void Block(string name, Color color, Vector2 size, Vector2 position)
+			{
+				var tile = Arcade.Panel(art, name, color, size, position);
+				tile.sprite = null;
+				tile.type = Image.Type.Simple;
+				tile.raycastTarget = false;
+			}
+
+			var paper = new Color(1f, 0.99f, 0.95f);
+			Block("Paper", paper, new Vector2(840f, 320f), Vector2.zero);
+			for (int side = 0; side < 2; side++)
+			{
+				float sign = side == 0 ? 1f : -1f;
+				for (int row = 0; row < 20; row++)
+				{
+					float y = row * 16f - 152f;
+					// Every edge advances with the row so the stripes are parallel,
+					// not vertical columns chopped off by a diagonal silhouette.
+					float edge = y - 353f;
+					for (int band = 0; band < 4; band++)
+					{
+						float start = band == 0 ? -420f : Mathf.Max(-420f, edge - (4 - band) * 28f);
+						float end = edge - (3 - band) * 28f;
+						if (end <= start) continue;
+						Color tint = band switch
+						{
+							0 => new Color(0.23f, 0.81f, 0.91f),
+							1 => new Color(0.36f, 0.76f, 0.95f),
+							2 => new Color(0.30f, 0.91f, 0.82f),
+							_ => new Color(0.57f, 0.96f, 0.87f)
+						};
+						Block($"Corner{side}_{row}_{band}", tint, new Vector2(end - start, 16f),
+							new Vector2((start + end) * 0.5f, y) * sign);
+					}
+					if (row % 2 == 0 && edge >= -420f)
+						Block($"EdgePixel{side}_{row}", new Color(0.57f, 0.96f, 0.87f), new Vector2(8f, 8f),
+							new Vector2(edge + 4f, y + 4f) * sign);
+				}
+				for (int i = 0; i < 5; i++)
+				{
+					var dash = Arcade.Panel(art, $"Dash{side}_{i}", new Color(1f, 0.69f, 0.64f),
+						new Vector2(21f, 7f), new Vector2(-236f + 16f * i, -95f + 16f * i) * sign);
+					dash.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+					dash.raycastTarget = false;
+				}
+			}
+			Arcade.Circle(art, "Ring", new Color(1f, 0.77f, 0.56f), 214f, Vector2.zero).raycastTarget = false;
+			Arcade.Circle(art, "RingCenter", paper, 169f, Vector2.zero).raycastTarget = false;
+			for (int i = 0; i < 8; i++)
+			{
+				var rotation = Quaternion.Euler(0f, 0f, 45f * i);
+				var mark = Arcade.Panel(art, "RingTick" + i, paper, new Vector2(23f, 12f),
+					rotation * Vector3.up * 95f);
+				mark.rectTransform.localRotation = rotation;
+				mark.raycastTarget = false;
+			}
+			return art;
+		}
+
 		RectTransform BuildLoading(out Text label)
 		{
 			var panel = BuildBase("LoadingPanel", UiText.Loading);
@@ -2979,11 +3604,79 @@ namespace AstroDX.Runtime.Presentation
 				new Vector2(1180f, 320f), new Vector2(0f, 38f), Arcade.Ink, 24);
 
 			Button(panel, "Back", UiText.Back, new Vector2(340f, 80f), new Vector2(0f, -348f), () => BackRequested?.Invoke());
+			var art = UiBuilder.CreateRect(panel, "CabinetLoadingArt");
+			art.SetAsFirstSibling();
+			_cabinetLoadingArt = art.gameObject;
+			Arcade.Circle(art, "MintRim", new Color(0.24f, 0.88f, 0.81f), 1840f, Vector2.zero);
+			Arcade.Circle(art, "PaperDisc", new Color(1f, 0.99f, 0.95f), 1816f, Vector2.zero);
+			// Opposing diagonal cyan corner fields, with a stepped pixel edge.
+			for (int side = 0; side < 2; side++)
+			{
+				float sign = side == 0 ? 1f : -1f;
+				for (int row = 0; row < 25; row++)
+				for (int col = 0; col < 25; col++)
+				{
+					var center = new Vector2(col * 36f - 864f, row * 36f + 18f);
+					float diagonal = center.y - center.x;
+					if (diagonal < 1000f || (new Vector2(Mathf.Abs(center.x) + 18f,
+						center.y + 18f)).sqrMagnitude > 908f * 908f)
+						continue;
+					var color = diagonal > 1170f ? new Color(0.23f, 0.81f, 0.91f)
+						: diagonal > 1060f ? new Color(0.30f, 0.91f, 0.82f)
+						: new Color(0.57f, 0.96f, 0.87f);
+					var tile = Arcade.Panel(art, $"Corner{side}_{row}_{col}", color,
+						new Vector2(36f, 36f), center * sign);
+					tile.sprite = null;
+					tile.type = Image.Type.Simple;
+					tile.raycastTarget = false;
+				}
+			}
+			var ringCenter = new Vector2(0f, 80f);
+			Arcade.Circle(art, "ReadyRing", new Color(1f, 0.77f, 0.56f), 383f, ringCenter);
+			Arcade.Circle(art, "ReadyCenter", new Color(1f, 0.98f, 0.91f), 303f, ringCenter);
+			for (int i = 0; i < 8; i++)
+			{
+				var rotation = Quaternion.Euler(0f, 0f, 45f * i);
+				var position = rotation * Vector3.up * 171f + (Vector3)ringCenter;
+				var mark = Arcade.Panel(art, "ReadyTick" + i, new Color(1f, 0.95f, 0.78f),
+					new Vector2(39f, 25f), position);
+				mark.rectTransform.localRotation = rotation;
+				mark.raycastTarget = false;
+			}
+			for (int i = 0; i < 6; i++)
+			{
+				var position = new Vector2(-400f + i * 43f, -465f + i * 43f);
+				for (int side = 0; side < 2; side++)
+				{
+					var stripe = Arcade.Panel(art, $"PeachStripe{side}_{i}", new Color(1f, 0.69f, 0.64f),
+						new Vector2(48f, 15f), side == 0 ? position : -position);
+					stripe.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+					stripe.raycastTarget = false;
+				}
+			}
+			_cabinetLoadingArt.SetActive(false);
 			return panel;
 		}
 
-		public void SetLoading(string text)
+		void ApplyCabinetLoadingLayout()
 		{
+			bool transition = _arcadeMode && _cabinetLoadingTransition;
+			UiBuilder.SetActive(_cabinetLoadingArt, transition);
+			foreach (var name in new[] { "MessageCard", "Title", "HeaderStripe", "HeaderRule" })
+				UiBuilder.SetActive(_loading.Find(name).gameObject, !transition);
+			_loading.GetComponent<Image>().enabled = !transition;
+			_loadingLabel.rectTransform.anchoredPosition = new Vector2(0f, transition ? -180f : 38f);
+			_loadingLabel.rectTransform.sizeDelta = new Vector2(1180f, transition ? 110f : 320f);
+		}
+
+		public void SetLoading(string text, bool cabinetTransition = false)
+		{
+			if (_cabinetLoadingTransition != cabinetTransition)
+			{
+				_cabinetLoadingTransition = cabinetTransition;
+				ApplyCabinetLoadingLayout();
+				if (Current == UiPanel.Loading) UpdateArcadeCanvasVisibility();
+			}
 			_hasLoadingMessage = !string.IsNullOrEmpty(text);
 			_loadingLabel.text = _hasLoadingMessage ? text : _labels.Get(UiText.Loading);
 		}
@@ -3009,6 +3702,8 @@ namespace AstroDX.Runtime.Presentation
 		{
 			if (!_labels.SetLanguage(Root, language))
 				return false;
+			RefreshCoinMode();
+			RefreshCoinLabels();
 
 			_labels.ApplyFont(ArcadeDiscCanvas.transform);
 			_labels.ApplyFont(ArcadeUpperCanvas.transform);
@@ -3457,6 +4152,7 @@ namespace AstroDX.Runtime.Presentation
 
 		Quaternion _rootBaseRotation = Quaternion.identity;
 		float _idleSeconds;
+		bool _idleBreathApplied;
 
 		bool MenuIsIdle =>
 			_activeDropdown == null && _buttonStamps.Count == 0 &&
@@ -3464,30 +4160,27 @@ namespace AstroDX.Runtime.Presentation
 
 		void TickIdleBreath(float deltaTime)
 		{
-			if (Current != UiPanel.Library && Current != UiPanel.Skins && Current != UiPanel.Difficulty)
+			bool supportsBreath = Current == UiPanel.Library || Current == UiPanel.Skins ||
+			                     Current == UiPanel.Difficulty;
+			if (!supportsBreath || !MenuIsIdle)
 			{
 				_idleSeconds = 0f;
-				Root.rotation = _rootBaseRotation;
-				return;
-			}
-
-			if (!MenuIsIdle)
-			{
-				_idleSeconds = 0f;
-				Root.rotation = _rootBaseRotation;
+				if (_idleBreathApplied)
+				{
+					Root.rotation = _rootBaseRotation;
+					_idleBreathApplied = false;
+				}
 				return;
 			}
 
 			_idleSeconds += deltaTime;
 			if (_idleSeconds < IdleBreathDelay)
-			{
-				Root.rotation = _rootBaseRotation;
 				return;
-			}
 
 			float phase = (_idleSeconds - IdleBreathDelay) * Mathf.PI * 2f / IdleBreathSeconds;
 			float angle = Mathf.Sin(phase) * IdleBreathDegrees;
 			Root.rotation = _rootBaseRotation * Quaternion.Euler(0f, 0f, angle);
+			_idleBreathApplied = true;
 		}
 		// ---------------------------------------------------------------- micro feedback
 
@@ -3617,22 +4310,6 @@ namespace AstroDX.Runtime.Presentation
 				else
 					_textPulses[i] = (target, elapsed, restAlpha);
 			}
-		}
-
-		/// <summary>
-		///     Results: the DX stars land one beat after another. The string keeps its single
-		///     text object, so each beat bounces the DX line - one beat per star, at most three.
-		/// </summary>
-		void BeginDxStarBeats()
-		{
-			if (_resultsDx == null)
-				return;
-			ScoreSnapshot score = _lastScore ?? default;
-			int stars = Mathf.Clamp(GradePalette.GetDxStars(score.DxScore, score.MaxDxScore), 0, 3);
-			if (stars <= 0)
-				return;
-			PulseScale(_resultsDx.transform, DxStarBeatPeakScale, DxStarBeatSeconds,
-				stars, DxStarBeatDelay, DxStarBeatSpacing);
 		}
 
 		// ---------------------------------------------------------------- maimai list presentation

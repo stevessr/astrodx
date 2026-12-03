@@ -25,6 +25,34 @@ namespace AstroDX.Tests
         }
 
         [Test]
+        public void SubtractiveType1EarnsBreakBonusOnlyAfterJudgement()
+        {
+            var engine = Engine(Tap(1, 0, NoteFlags.Break), Tap(2, 1));
+            Assert.That(engine.Score.AchievementFrom100, Is.EqualTo(100));
+            Assert.That(engine.Score.AchievementFrom101, Is.EqualTo(101));
+            engine.Tick(1.025, Press(0));
+            Assert.That(engine.Score.AchievementFrom100, Is.EqualTo(100.75).Within(1e-9));
+            Assert.That(engine.Score.AchievementFrom101, Is.EqualTo(100.75).Within(1e-9));
+        }
+
+        [Test]
+        public void ResultTableSeparatesBreaksFromTapAndOmitsPendingNotes()
+        {
+            var engine = Engine(Tap(1, 0), Tap(2, 1, NoteFlags.Break), Tap(3, 2));
+            engine.Tick(1, Press(0));
+            var partial = engine.BuildResultJudgementTable();
+            Assert.That(partial[0], Is.EqualTo(1));
+            Assert.That(partial[20], Is.Zero);
+            engine.Tick(2.025, Press(1));
+            engine.Tick(3.5, default);
+            var complete = engine.BuildResultJudgementTable();
+            Assert.That(complete[0], Is.EqualTo(1));
+            Assert.That(complete[4], Is.EqualTo(1));
+            Assert.That(complete[21], Is.EqualTo(1));
+            Assert.That(partial[21], Is.Zero, "earlier snapshots must not mutate");
+        }
+
+        [Test]
         public void OneRisingEdgeCannotConsumeTwoOverlappingSameLaneTaps()
         {
             GameplayEngine engine = Engine(Tap(1.0, 0), Tap(1.05, 0));
@@ -188,14 +216,14 @@ namespace AstroDX.Tests
         [Test]
         public void WideWindowStretchesTheTapLadderAndLeavesTheStandardLadderAlone()
         {
-            // 0.200 s is outside the shipped 0.150 s Good window, so it misses without the aid.
+            // 0.180 s is outside the shipped 0.150 s Good window, so it misses without the aid.
             GameplayEngine standard = Engine(Tap(1.0, 0));
-            standard.Tick(1.2, Press(0));
+            standard.Tick(1.18, Press(0));
             Assert.That(standard.States[0].Grade, Is.EqualTo(JudgeGrade.Miss));
 
             // The same hit with the wide-window multiplier lands inside the stretched window.
-            GameplayEngine wide = Engine(new GameplayOptions { WideWindowScale = 2.0 }, Tap(1.0, 0));
-            wide.Tick(1.2, Press(0));
+            GameplayEngine wide = Engine(new GameplayOptions { WideWindowScale = 1.30 }, Tap(1.0, 0));
+            wide.Tick(1.18, Press(0));
             Assert.That(wide.States[0].Grade, Is.EqualTo(JudgeGrade.Good));
             Assert.That(wide.Score.JudgedNotes, Is.EqualTo(1));
         }
@@ -203,20 +231,56 @@ namespace AstroDX.Tests
         [Test]
         public void WideWindowKeepsTheGradeOrderInsideTheStretchedWindow()
         {
-            GameplayEngine wide = Engine(new GameplayOptions { WideWindowScale = 4.0 }, Tap(1.0, 0));
+            GameplayEngine wide = Engine(new GameplayOptions { WideWindowScale = 1.45 }, Tap(1.0, 0));
             wide.Tick(1.0 + 0.04, Press(0));
             // 0.04 s is Perfect at the shipped width; only the outer edge moves, so it stays Perfect.
             Assert.That(wide.States[0].Grade, Is.EqualTo(JudgeGrade.Perfect));
 
-            GameplayEngine far = Engine(new GameplayOptions { WideWindowScale = 4.0 }, Tap(1.0, 0));
-            far.Tick(1.0 + 0.40, Press(0));
+            GameplayEngine far = Engine(new GameplayOptions { WideWindowScale = 1.45 }, Tap(1.0, 0));
+            far.Tick(1.0 + 0.20, Press(0));
             Assert.That(far.States[0].Grade, Is.EqualTo(JudgeGrade.Good),
-                "0.40 s is inside 0.150 s x 4 but outside every tighter band");
+                "0.20 s is inside 0.150 s x 1.45 but outside every tighter band");
 
-            GameplayEngine tight = Engine(new GameplayOptions { WideWindowScale = 4.0 }, Tap(1.0, 0));
+            GameplayEngine tight = Engine(new GameplayOptions { WideWindowScale = 1.45 }, Tap(1.0, 0));
             tight.Tick(1.0 + 0.08, Press(0));
             Assert.That(tight.States[0].Grade, Is.EqualTo(JudgeGrade.Great),
                 "0.08 s keeps the shipped Great band even with the wide outer edge");
+        }
+
+        [Test]
+        public void WideWindowDoesNotLetAnOlderTapStealAnOnTimeHit()
+        {
+            var engine = Engine(new GameplayOptions { WideWindowScale = 1.45 },
+                Tap(1, 0), Tap(1.18, 0), Tap(1.18, 1));
+            engine.Tick(1.18, new SensorFrame(Bit(0) | Bit(1), Bit(0) | Bit(1), 0));
+            Assert.That(engine.States[0].Status, Is.Not.EqualTo(NoteStatus.Completed));
+            Assert.That(engine.Score.CriticalPerfect, Is.EqualTo(2));
+            engine.Tick(1.30, default);
+            Assert.That(engine.Score.Miss, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void WideWindowCapsLegacyScalesAndDoesNotGiveLateExCriticalPerfect()
+        {
+            var late = Engine(new GameplayOptions { WideWindowScale = 8 }, Tap(1, 0, NoteFlags.Ex));
+            late.Tick(1.20, Press(0));
+            Assert.That(late.States[0].Grade, Is.EqualTo(JudgeGrade.Good));
+            var beyond = Engine(new GameplayOptions { WideWindowScale = 8 }, Tap(1, 0));
+            beyond.Tick(1.30, Press(0));
+            Assert.That(beyond.States[0].Grade, Is.EqualTo(JudgeGrade.Miss));
+        }
+
+        [Test]
+        public void SubtractiveAchievementOnlyDropsForLostBaseOrBonus()
+        {
+            var engine = Engine(Tap(1, 0), Tap(2, 1, NoteFlags.Break));
+            Assert.That(engine.Score.AchievementFrom101, Is.EqualTo(101.0));
+            engine.Tick(1, Press(0));
+            Assert.That(engine.Score.AchievementFrom101, Is.EqualTo(101.0));
+            Assert.That(engine.Score.Achievement, Is.LessThan(101.0));
+            engine.Tick(2.025, Press(1));
+            Assert.That(engine.Score.AchievementFrom101, Is.EqualTo(100.75).Within(1e-9));
+            Assert.That(engine.Score.Achievement, Is.EqualTo(100.75).Within(1e-9));
         }
 
         [Test]

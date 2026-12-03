@@ -71,16 +71,35 @@ namespace AstroDX.Runtime
 
 		public ScoreSnapshot Score => _score;
 
+		/// <summary>Result table in row-major order: TAP, HOLD, SLIDE, TOUCH, BREAK × JudgeGrade.</summary>
+		public int[] BuildResultJudgementTable()
+		{
+			const int grades = 5;
+			var cells = new int[PartitionCount * grades];
+			for (int i = 0; i < _count; i++)
+			{
+				if (States[i].Status != NoteStatus.Completed)
+					continue;
+				int row = _partition[i] switch
+				{
+					PartitionTap => 0,
+					PartitionHold => 1,
+					PartitionSlide => 2,
+					PartitionTouch => 3,
+					_ => 4
+				};
+				cells[row * grades + (int)States[i].Grade]++;
+			}
+			return cells;
+		}
+
 		public event Action<Judgement> Judged;
 		public event Action<Judgement> NoteEngaged;
 		public event Action<int, int, int> SlideCheckpointAdvanced;
 
 		private readonly GameplayOptions _options;
 
-		/// <summary>
-		///     Developer wide-window multiplier (1 = shipped judgement). Applied to every timing window the
-		///     engine compares against; the chart and the score weights stay untouched.
-		/// </summary>
+		public const double MaxWideWindowScale = 1.45;
 		private readonly double _wide;
 		private readonly NoteDefinition[] _notes;
 		private readonly int _count;
@@ -95,6 +114,8 @@ namespace AstroDX.Runtime
 		private readonly double[] _holdLastCovered;
 		private readonly double[] _slideStart;
 		private readonly double[] _slideLead;
+		private readonly double[] _preferredSensorTime = new double[BoardLayout.SensorCount];
+		private readonly double[] _preferredSensorDistance = new double[BoardLayout.SensorCount];
 		private readonly double[] _consumedSensorTime = new double[BoardLayout.SensorCount];
 
 		private readonly int[]    _maxCount;
@@ -107,6 +128,7 @@ namespace AstroDX.Runtime
 		private int    _fastCount;
 		private int    _lateCount;
 		private double _breakExtras;
+		private int _judgedBaseWeight;
 		private int    _breakCritical;
 		private int    _breakPassed;
 		private double _totalPoints;
@@ -120,7 +142,7 @@ namespace AstroDX.Runtime
 		{
 			Chart   = chart ?? throw new ArgumentNullException(nameof(chart));
 			_options = options ?? new GameplayOptions();
-			_wide    = Math.Clamp(_options.WideWindowScale, 1.0, 16.0);
+			_wide    = Math.Clamp(_options.WideWindowScale, 1.0, MaxWideWindowScale);
 
 			_notes = chart.Notes ?? Array.Empty<NoteDefinition>();
 			_count = _notes.Length;
@@ -186,7 +208,7 @@ namespace AstroDX.Runtime
 				_maxCount[partition]++;
 
 				var scale = (style & StyleTouchScale) != 0 ? _options.TouchWindowMultiplier : 1.0;
-				_bestWindow[i] = _options.GoodWindow * scale * _wide;
+				_bestWindow[i] = _options.GoodWindow * scale * ((style & StyleMine) != 0 ? 1.0 : _wide);
 
 				if (note.Kind == NoteKind.Slide)
 				{
@@ -200,7 +222,7 @@ namespace AstroDX.Runtime
 						throw new ArgumentException($"Slide note {note.Id} baked no checkpoints.");
 
 					_slideStart[i] = note.Time + note.SlideDelay;
-					_slideLead[i]  = Math.Min(_options.SlideGoodWindow * _wide, note.Duration * 0.5);
+					_slideLead[i]  = Math.Min(_options.SlideGoodWindow, note.Duration * 0.5);
 					_slideLead[i]  = Math.Max(0.0, _slideLead[i]);
 				}
 			}
@@ -236,6 +258,9 @@ namespace AstroDX.Runtime
 			while (_scanLimit < _count && _noteTime[_scanLimit] <= horizon)
 				_scanLimit++;
 
+			if (_wide > 1.0 && press != 0)
+				SelectWideEdges(now, press);
+
 			for (var i = _cursor; i < _scanLimit; i++)
 			{
 				var state = States[i];
@@ -250,7 +275,7 @@ namespace AstroDX.Runtime
 						break;
 					case NoteKind.Hold:
 					case NoteKind.TouchHold:
-						TickHoldNote(i, now, ref press, held);
+						TickHoldNote(i, now, ref press, held | sensors.HoldContinuity);
 						break;
 					case NoteKind.Slide:
 						TickSlideNote(i, now, held);
@@ -304,9 +329,29 @@ namespace AstroDX.Runtime
 				Finalize(index, JudgeGrade.Miss, window);
 		}
 
+		// A widened window must not let an older off-beat note steal a correctly timed press.
+		// Multiple notes on the same sensor at the same chart time keep sharing one edge.
+		private void SelectWideEdges(double now, ulong press)
+		{
+			Array.Fill(_preferredSensorDistance, double.PositiveInfinity);
+			for (var i = _cursor; i < _scanLimit; i++)
+			{
+				if ((press & _sensorBit[i]) == 0 || _notes[i].Kind == NoteKind.Slide ||
+				    (_style[i] & StyleMine) != 0 || States[i].Status == NoteStatus.Completed || States[i].Engaged)
+					continue;
+				int sensor = _sensorId[i];
+				double distance = Math.Abs(now - _noteTime[i]);
+				if (distance > _bestWindow[i] || distance >= _preferredSensorDistance[sensor])
+					continue;
+				_preferredSensorDistance[sensor] = distance;
+				_preferredSensorTime[sensor] = _noteTime[i];
+			}
+		}
+
 		private bool EdgeAvailable(ulong press, int sensorId, ulong bit, double time)
 		{
-			return (press & bit) != 0 || _consumedSensorTime[sensorId] == time;
+			return _consumedSensorTime[sensorId] == time ||
+			       ((press & bit) != 0 && (_wide <= 1.0 || _preferredSensorTime[sensorId] == time));
 		}
 
 		private void ConsumeEdge(ref ulong press, int sensorId, ulong bit, double time)
@@ -410,8 +455,8 @@ namespace AstroDX.Runtime
 			if (current < count && now >= start + checkpoints[current].Progress * duration - lead)
 				seen |= held & checkpoints[current].Sensors;
 
-			// Wide-window mode also forgives skipped checkpoints: a slow developer drag still traverses.
-			var tolerance = _options.SlideSkipTolerance * (int)_wide;
+			// Keep path coverage identical to standard play.
+			var tolerance = _options.SlideSkipTolerance;
 			var newIndex  = current;
 			var k         = current;
 
@@ -427,7 +472,7 @@ namespace AstroDX.Runtime
 				{
 					newIndex  = k + 1;
 					k++;
-					tolerance = _options.SlideSkipTolerance * (int)_wide;
+					tolerance = _options.SlideSkipTolerance;
 					continue;
 				}
 
@@ -479,7 +524,10 @@ namespace AstroDX.Runtime
 			// simai EX notes: judged Critical Perfect when hit inside the Good window or better
 			// (simai notation reference, "EX Notes").
 			if ((style & StyleEx) != 0)
-				return abs <= _options.GoodWindow * scale * _wide ? JudgeGrade.CriticalPerfect : JudgeGrade.Miss;
+				{
+				if (abs <= _options.GoodWindow * scale) return JudgeGrade.CriticalPerfect;
+				return abs <= _options.GoodWindow * scale * _wide ? JudgeGrade.Good : JudgeGrade.Miss;
+			}
 
 			// Wide-window mode only moves the outer edge: a hit that would have missed becomes Good, while
 			// the tighter bands keep their shipped offsets so grades still mean what they mean.
@@ -532,6 +580,7 @@ namespace AstroDX.Runtime
 			}
 
 			var partition = _partition[index];
+			_judgedBaseWeight += PartitionWeights[partition];
 			_points[partition] += GradePoints[(int)grade];
 			_dxScore           += DxWeights[(int)grade];
 
@@ -579,11 +628,18 @@ namespace AstroDX.Runtime
 			_score.MaxDxScore      = _count * 3;
 			_score.FastCount       = _fastCount;
 			_score.LateCount       = _lateCount;
-			_score.Achievement     = ComputeAchievement();
-			_score.ClearStatus     = ComputeClearStatus();
+			double earnedBase = ComputeBaseAchievement();
+			_score.Achievement = earnedBase + (_maxCount[PartitionBreak] > 0 ? _breakExtras / _maxCount[PartitionBreak] : 0.0);
+			_score.ClearStatus = ComputeClearStatus();
+			double baseLoss = _totalPoints > 0 ? 100.0 * _judgedBaseWeight / _totalPoints - earnedBase : 0.0;
+			double bonusLoss = _maxCount[PartitionBreak] > 0
+				? (_breakPassed - _breakExtras) / _maxCount[PartitionBreak] : 0.0;
+			_score.AchievementFrom101 = Math.Clamp(101.0 - baseLoss - bonusLoss, 0.0, 101.0);
+			double earnedBonus = _maxCount[PartitionBreak] > 0 ? _breakExtras / _maxCount[PartitionBreak] : 0.0;
+			_score.AchievementFrom100 = Math.Clamp(100.0 - baseLoss + earnedBonus, 0.0, 101.0);
 		}
 
-		private double ComputeAchievement()
+		private double ComputeBaseAchievement()
 		{
 			if (_totalPoints <= 0)
 				return 0.0;
@@ -594,8 +650,6 @@ namespace AstroDX.Runtime
 			for (var p = 0; p < PartitionCount; p++)
 				total += _points[p] * baseScore * PartitionWeights[p];
 
-			if (_maxCount[PartitionBreak] > 0)
-				total += _breakExtras / _maxCount[PartitionBreak];
 
 			return total;
 		}

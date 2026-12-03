@@ -9,9 +9,9 @@ namespace AstroDX.Runtime.Presentation
 	///     Procedural 3D 2026 maimai DX cabinet hardware upgrade kit mounted onto the base Twin cabinet:
 	///     <list type="bullet">
 	///         <item><c>Marquee2026</c>: backlit overhead 2026 marquee sign + angled left/right wing POPs.</item>
-	///         <item><c>LedStrips2026</c>: outer edge neon tubes, center pillar strips, canopy arch, and underglow bar.</item>
-	///         <item><c>CardReaderP1</c> / <c>CardReaderP2</c>: angled Aime/IC pads, QR windows, and headphone/volume hardware.</item>
-	///         <item><c>CenterCameraPod</c>: twin overhead camera lenses + upper stereo speaker grilles.</item>
+	///         <item><c>LedStrips2026</c>: outer edge neon tubes, canopy arch, and underglow bar.</item>
+	///         <item><c>ChinaCentrePanel</c>: shared QR reader above a vertical coin door, plus per-station headphone hardware.</item>
+	///         <item><c>CenterCameraPod</c>: single overhead camera lens + upper stereo speaker grilles.</item>
 	///         <item><c>RingHaloP1</c> / <c>RingHaloP2</c>: 2026 outer circular glowing bezel halos.</item>
 	///         <item><c>ButtonLedPodsP1</c>: 8 physical button perimeter LED pods synced to gameplay.</item>
 	///     </list>
@@ -32,7 +32,6 @@ namespace AstroDX.Runtime.Presentation
 		readonly Color[] _buttonFlashColors = new Color[BoardLayout.TapCount];
 
 		readonly Material _marqueeFaceMat;
-		readonly Material _cardFaceMat;
 		readonly Material _ambientLedEvenMat;
 		readonly Material _ambientLedOddMat;
 		readonly Material _ringHaloP1Mat;
@@ -74,7 +73,6 @@ namespace AstroDX.Runtime.Presentation
 		internal Cabinet2026Kit(
 			GameObject root,
 			Material marqueeFaceMat,
-			Material cardFaceMat,
 			Material ambientLedEvenMat,
 			Material ambientLedOddMat,
 			Material ringHaloP1Mat,
@@ -83,7 +81,6 @@ namespace AstroDX.Runtime.Presentation
 		{
 			Root = root;
 			_marqueeFaceMat = marqueeFaceMat;
-			_cardFaceMat = cardFaceMat;
 			_ambientLedEvenMat = ambientLedEvenMat;
 			_ambientLedOddMat = ambientLedOddMat;
 			_ringHaloP1Mat = ringHaloP1Mat;
@@ -121,14 +118,6 @@ namespace AstroDX.Runtime.Presentation
 				if (_marqueeFaceMat.HasProperty("_BaseMap")) _marqueeFaceMat.SetTexture("_BaseMap", tex);
 				if (_marqueeFaceMat.HasProperty("_MainTex")) _marqueeFaceMat.SetTexture("_MainTex", tex);
 				SetMaterialColor(_marqueeFaceMat, Color.white);
-			}
-
-			if (_cardFaceMat != null)
-			{
-				Texture2D cardTex = Cabinet2026Textures.GetCardReaderTexture(theme);
-				if (_cardFaceMat.HasProperty("_BaseMap")) _cardFaceMat.SetTexture("_BaseMap", cardTex);
-				if (_cardFaceMat.HasProperty("_MainTex")) _cardFaceMat.SetTexture("_MainTex", cardTex);
-				SetMaterialColor(_cardFaceMat, Color.white);
 			}
 
 			RefreshAllLeds();
@@ -433,22 +422,17 @@ namespace AstroDX.Runtime.Presentation
 			Material pearlWhiteMat,
 			Material gunmetalMat,
 			Material chromeMat,
-			Func<string, Color, bool, Material> createLitMaterial,
 			Func<string, Color, Material> createUnlitMaterial)
 		{
 			var kitRoot = new GameObject("Cabinet2026Kit");
 			kitRoot.transform.SetParent(cabinetRoot, false);
 
 			Material marqueeFaceMat = createUnlitMaterial("AstroDX.Marquee2026Face", Color.white);
-			Material cardFaceMat = createUnlitMaterial("AstroDX.CardReader2026Face", Color.white);
 			Material ambientLedEvenMat = createUnlitMaterial("AstroDX.Led2026Even", Color.white);
 			Material ambientLedOddMat = createUnlitMaterial("AstroDX.Led2026Odd", Color.white);
 			Material ringHaloP1Mat = createUnlitMaterial("AstroDX.RingHalo2026P1", Color.white);
 			Material ringHaloP2Mat = createUnlitMaterial("AstroDX.RingHalo2026P2", Color.white);
 			Material coinLedMat = createUnlitMaterial("AstroDX.CoinSlot2026Led", Color.white);
-			Material darkGlassMat = createLitMaterial("AstroDX.CameraLens2026", new Color(0.03f, 0.04f, 0.06f, 1f), false);
-			if (darkGlassMat.HasProperty("_Smoothness"))
-				darkGlassMat.SetFloat("_Smoothness", 0.92f);
 
 			Mesh boxMesh = CreateBoxMesh("Cabinet2026.Box");
 			Mesh cylMesh = CreateCylinderMesh("Cabinet2026.Cyl", 12);
@@ -464,20 +448,17 @@ namespace AstroDX.Runtime.Presentation
 			AddPart(kitRoot.transform, "RingHaloP1", ringHaloMesh, ringHaloP1Mat, p1HaloPos, panelRot, Vector3.one);
 			AddPart(kitRoot.transform, "RingHaloP2", ringHaloMesh, ringHaloP2Mat, p2HaloPos, panelRot, Vector3.one);
 
-			var kit = new Cabinet2026Kit(kitRoot, marqueeFaceMat, cardFaceMat, ambientLedEvenMat, ambientLedOddMat, ringHaloP1Mat, ringHaloP2Mat, coinLedMat);
+			var kit = new Cabinet2026Kit(kitRoot, marqueeFaceMat, ambientLedEvenMat, ambientLedOddMat, ringHaloP1Mat, ringHaloP2Mat, coinLedMat);
 			kit.RegisterMesh(boxMesh);
 			kit.RegisterMesh(cylMesh);
 			kit.RegisterMesh(ringHaloMesh);
 			kit.RegisterMesh(podMesh);
 			kit.RegisterMaterial(marqueeFaceMat);
-			kit.RegisterMaterial(cardFaceMat);
-			kit.RegisterMaterial(darkGlassMat);
 			kit.RegisterMaterial(coinLedMat);
 
 			var pearlInstances = new List<CombineInstance>(4);
 			var gunmetalInstances = new List<CombineInstance>(8);
 			var chromeInstances = new List<CombineInstance>(10);
-			var darkGlassInstances = new List<CombineInstance>(4);
 			var evenLedInstances = new List<CombineInstance>(8);
 			var oddLedInstances = new List<CombineInstance>(8);
 			int ledIndex = 0;
@@ -511,49 +492,65 @@ namespace AstroDX.Runtime.Presentation
 				QueueCombine(chromeInstances, boxMesh, marqueeMtx, new Vector3(side * 0.867f, -0.193f, -0.015f),
 					Quaternion.Euler(0f, 0f, side * -9f), new Vector3(0.12f, 0.13f, 0.09f));
 			}
-			// Body-colour spine and a slim access panel connect the canopy and both stations.
-			// The detail stays in the gap, leaving the playfields and card readers unobstructed.
-			QueueCombine(pearlInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 1.13f, 0.140f),
-				Quaternion.identity, new Vector3(0.188f, 1.72f, 0.15f));
-			QueueCombine(gunmetalInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 1.11f, 0.219f),
-				Quaternion.identity, new Vector3(0.133f, 1.40f, 0.024f));
-			QueueCombine(darkGlassInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 1.32f, 0.236f),
-				Quaternion.identity, new Vector3(0.106f, 0.20f, 0.013f));
-			for (int i = 0; i < 4; i++)
-				QueueCombine(chromeInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 1.38f - i * 0.032f, 0.245f),
-					Quaternion.identity, new Vector3(0.072f, 0.007f, 0.007f));
-			QueueCombine(gunmetalInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 0.52f, 0.235f),
-				Quaternion.identity, new Vector3(0.14f, 0.255f, 0.048f));
-			QueueCombine(chromeInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 0.57f, 0.264f),
-				Quaternion.identity, new Vector3(0.084f, 0.018f, 0.010f));
+			// Wahlap DX: a slim white service plate, not a full-height dark LED tower.
+			// Keep the white plate and printed controls legible with the dark
+			// room themes; these small parts should not depend on scene lighting.
+			Material centreWhite = createUnlitMaterial("AstroDX.ChinaCentreWhite", new Color(0.86f, 0.87f, 0.88f));
+			Material centreMetal = createUnlitMaterial("AstroDX.ChinaCentreMetal", new Color(0.47f, 0.49f, 0.52f));
+			Material centreTrim = createUnlitMaterial("AstroDX.ChinaCentreTrim", new Color(0.15f, 0.16f, 0.18f));
+			Material centreGlass = createUnlitMaterial("AstroDX.ChinaCentreGlass", new Color(0.032f, 0.040f, 0.055f));
+			kit.RegisterMaterial(centreWhite);
+			kit.RegisterMaterial(centreMetal);
+			kit.RegisterMaterial(centreTrim);
+			kit.RegisterMaterial(centreGlass);
+			var centre = new GameObject("ChinaCentrePanel").transform;
+			centre.SetParent(kitRoot.transform, false);
+			AddPart(centre, "WhiteServicePlate", boxMesh, centreWhite, new Vector3(0f, 1.11f, 0.221f),
+				Quaternion.identity, new Vector3(0.168f, 1.38f, 0.041f));
 
 			// 2. LedStrips2026 (outer vertical neon tubes, center pillar strips, canopy bar, underglow)
 			var leds = new GameObject("LedStrips2026");
 			leds.transform.SetParent(kitRoot.transform, false);
 
-			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, Matrix4x4.identity, new Vector3(0.055f, 1.16f, 0.16f), Quaternion.identity, new Vector3(0.020f, 1.32f, 0.024f));
-			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, Matrix4x4.identity, new Vector3(-0.055f, 1.16f, 0.16f), Quaternion.identity, new Vector3(0.020f, 1.32f, 0.024f));
 			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 2.04f, 0.19f), Quaternion.identity, new Vector3(1.76f, 0.026f, 0.028f));
 			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, Matrix4x4.identity, new Vector3(0f, 0.035f, 0.28f), Quaternion.identity, new Vector3(1.66f, 0.024f, 0.030f));
 
-			// 3. CardReaderP1 & CardReaderP2 (Aime/IC pad + QR scanner bezel + headphone jack)
-			BuildCardReader(kitRoot.transform, "CardReaderP1", P1X, boxMesh, cylMesh, cardFaceMat, gunmetalInstances, chromeInstances, darkGlassInstances, evenLedInstances, oddLedInstances, ref ledIndex);
-			BuildCardReader(kitRoot.transform, "CardReaderP2", P2X, boxMesh, cylMesh, cardFaceMat, gunmetalInstances, chromeInstances, darkGlassInstances, evenLedInstances, oddLedInstances, ref ledIndex);
+			// Shared mainland QR reader in the narrow bridge between the playfields.
+			var qr = new GameObject("SharedQrReader").transform;
+			qr.SetParent(centre, false);
+			qr.localPosition = new Vector3(0f, 1.225f, 0.252f);
+			AddPart(qr, "ScanRecess", boxMesh, centreTrim, Vector3.zero,
+				Quaternion.identity, new Vector3(0.089f, 0.061f, 0.024f));
+			AddPart(qr, "ScanWindow", boxMesh, centreGlass, new Vector3(0f, 0.001f, 0.014f),
+				Quaternion.Euler(-12f, 0f, 0f), new Vector3(0.059f, 0.036f, 0.012f));
+			Mesh triangleMesh = CreateCylinderMesh("Cabinet2026.CentreTriangle", 3);
+			kit.RegisterMesh(triangleMesh);
+			for (int side = -1; side <= 1; side += 2)
+			{
+				Material key = createUnlitMaterial("AstroDX.CentreSelect" + side,
+					side > 0 ? new Color(0.035f, 0.39f, 0.82f) : new Color(0.86f, 0.12f, 0.09f));
+				kit.RegisterMaterial(key);
+				AddPart(qr, side > 0 ? "LeftSelectKey" : "RightSelectKey", triangleMesh, key,
+					new Vector3(side * 0.058f, 0f, 0.008f),
+					Quaternion.Euler(90f, 0f, side < 0 ? 180f : 0f), new Vector3(0.029f, 0.017f, 0.030f));
+			}
+			BuildHeadphoneJack(kitRoot.transform, "HeadphoneP1", P1X, boxMesh, cylMesh, centreTrim, centreMetal, centreGlass);
+			BuildHeadphoneJack(kitRoot.transform, "HeadphoneP2", P2X, boxMesh, cylMesh, centreTrim, centreMetal, centreGlass);
 
-			// 3b. CoinSlot2026 — the centre coin mechanism between both stations. The imported
-			// model has no coin geometry of its own, so the middle of the cabinet read as a
-			// blank dark panel. This assembly always renders: bezel, chrome face, slot, and
-			// credit pips that light up as virtual coins are inserted.
+			// Narrow vertical metal mechanism below the QR assembly. Credit feedback
+			// stays local to the simulation and does not pretend to scan real QR codes.
 			var coinSlot = new GameObject("CoinSlot2026");
-			coinSlot.transform.SetParent(kitRoot.transform, false);
-			Vector3 coinPos = new Vector3(0f, 0.86f, 0.255f);
+			coinSlot.transform.SetParent(centre, false);
+			Vector3 coinPos = new Vector3(0f, 0.943f, 0.244f);
 			coinSlot.transform.localPosition = coinPos;
-			Matrix4x4 coinMtx = Matrix4x4.TRS(coinPos, Quaternion.identity, Vector3.one);
-
-			QueueCombine(gunmetalInstances, boxMesh, coinMtx, Vector3.zero, Quaternion.identity, new Vector3(0.186f, 0.18f, 0.055f));
-			QueueCombine(chromeInstances, boxMesh, coinMtx, new Vector3(0f, 0f, 0.030f), Quaternion.identity, new Vector3(0.164f, 0.145f, 0.014f));
-			QueueCombine(darkGlassInstances, boxMesh, coinMtx, new Vector3(0f, 0.026f, 0.039f), Quaternion.identity, new Vector3(0.155f, 0.021f, 0.007f));
-			AddPart(coinSlot.transform, "CoinSlotLed", boxMesh, coinLedMat, new Vector3(0f, -0.016f, 0.039f), Quaternion.identity, new Vector3(0.14f, 0.013f, 0.006f));
+			AddPart(coinSlot.transform, "VerticalCoinDoor", boxMesh, centreMetal, Vector3.zero,
+				Quaternion.identity, new Vector3(0.087f, 0.196f, 0.025f));
+			AddPart(coinSlot.transform, "CoinInlet", boxMesh, centreGlass, new Vector3(0f, 0.060f, 0.016f),
+				Quaternion.identity, new Vector3(0.008f, 0.038f, 0.006f));
+			AddPart(coinSlot.transform, "CoinReturn", boxMesh, centreTrim, new Vector3(0f, -0.048f, 0.015f),
+				Quaternion.identity, new Vector3(0.051f, 0.053f, 0.006f));
+			AddPart(coinSlot.transform, "CoinSlotLed", boxMesh, coinLedMat, new Vector3(0f, 0.014f, 0.014f),
+				Quaternion.identity, new Vector3(0.021f, 0.006f, 0.006f));
 
 			// Credit pips under the slot: one per prepaid play (up to three).
 			for (int pip = 0; pip < 3; pip++)
@@ -562,28 +559,17 @@ namespace AstroDX.Runtime.Presentation
 				kit.RegisterMaterial(pipMat);
 				kit.SetCoinPipMaterial(pip, pipMat);
 				AddPart(coinSlot.transform, "CoinPip" + pip, boxMesh, pipMat,
-					new Vector3(-0.052f + pip * 0.052f, -0.049f, 0.039f), Quaternion.identity, new Vector3(0.024f, 0.024f, 0.005f));
+					new Vector3(-0.016f + pip * 0.016f, -0.081f, 0.014f), Quaternion.identity, new Vector3(0.007f, 0.007f, 0.005f));
 			}
 
-			// Recessed surround so the slot reads as an opening, not a painted stripe.
-			QueueCombine(gunmetalInstances, boxMesh, coinMtx, new Vector3(0f, 0.026f, 0.033f), Quaternion.identity, new Vector3(0.175f, 0.040f, 0.012f));
-			// 4. CenterCameraPod (twin overhead cameras + status LEDs + stereo speaker grilles)
-			var camPod = new GameObject("CenterCameraPod");
-			camPod.transform.SetParent(kitRoot.transform, false);
-			Vector3 camPos = new Vector3(0f, 1.84f, 0.192f);
-			camPod.transform.localPosition = camPos;
-			Matrix4x4 camMtx = Matrix4x4.TRS(camPos, Quaternion.identity, Vector3.one);
-
-			QueueCombine(gunmetalInstances, boxMesh, camMtx, Vector3.zero, Quaternion.identity, new Vector3(0.173f, 0.145f, 0.066f));
-			QueueCombine(chromeInstances, boxMesh, camMtx, new Vector3(0f, 0.060f, 0.025f), Quaternion.identity, new Vector3(0.180f, 0.019f, 0.06f));
-			for (int s = -1; s <= 1; s += 2)
-			{
-				Quaternion lensRot = Quaternion.Euler(78f, s * -16f, 0f);
-				Vector3 lensPos = new Vector3(s * 0.058f, 0.015f, 0.046f);
-				QueueCombine(chromeInstances, cylMesh, camMtx, lensPos, lensRot, new Vector3(0.054f, 0.026f, 0.054f));
-				QueueCombine(darkGlassInstances, cylMesh, camMtx, lensPos + lensRot * new Vector3(0f, 0.012f, 0f), lensRot, new Vector3(0.042f, 0.008f, 0.042f));
-				QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, camMtx, new Vector3(s * 0.058f, -0.055f, 0.046f), Quaternion.identity, new Vector3(0.036f, 0.010f, 0.008f));
-			}
+			// One camera in a small white housing at the top of the bridge.
+			var camPod = new GameObject("CenterCameraPod").transform;
+			camPod.SetParent(centre, false);
+			camPod.localPosition = new Vector3(0f, 1.765f, 0.226f);
+			AddPart(camPod, "CameraHousing", boxMesh, centreWhite, Vector3.zero,
+				Quaternion.identity, new Vector3(0.163f, 0.145f, 0.052f));
+			AddPart(camPod, "CameraLens", cylMesh, centreGlass, new Vector3(0f, 0.017f, 0.031f),
+				Quaternion.Euler(90f, 0f, 0f), new Vector3(0.045f, 0.013f, 0.045f));
 
 			// Upper stereo speaker grilles above P1 and P2.
 			QueueCombine(gunmetalInstances, boxMesh, Matrix4x4.identity, new Vector3(P1X, 1.96f, 0.14f), Quaternion.Euler(14f, 0f, 0f), new Vector3(0.36f, 0.08f, 0.03f));
@@ -593,7 +579,6 @@ namespace AstroDX.Runtime.Presentation
 			BuildCombinedPart(kitRoot.transform, "StaticPearlWhite", pearlInstances, pearlWhiteMat, kit);
 			BuildCombinedPart(kitRoot.transform, "StaticGunmetal", gunmetalInstances, gunmetalMat, kit);
 			BuildCombinedPart(kitRoot.transform, "StaticChrome", chromeInstances, chromeMat, kit);
-			BuildCombinedPart(kitRoot.transform, "StaticDarkGlass", darkGlassInstances, darkGlassMat, kit);
 			BuildCombinedPart(leds.transform, "LedStripsEven", evenLedInstances, ambientLedEvenMat, kit);
 			BuildCombinedPart(leds.transform, "LedStripsOdd", oddLedInstances, ambientLedOddMat, kit);
 
@@ -650,37 +635,19 @@ namespace AstroDX.Runtime.Presentation
 			AddPart(parent, name, combined, material, Vector3.zero, Quaternion.identity, Vector3.one);
 		}
 
-		static void BuildCardReader(
-			Transform kitRoot,
-			string name,
-			float centerX,
-			Mesh boxMesh,
-			Mesh cylMesh,
-			Material cardFaceMat,
-			List<CombineInstance> gunmetalInstances,
-			List<CombineInstance> chromeInstances,
-			List<CombineInstance> darkGlassInstances,
-			List<CombineInstance> evenLedInstances,
-			List<CombineInstance> oddLedInstances,
-			ref int ledIndex)
+		static void BuildHeadphoneJack(Transform root, string name, float x, Mesh box, Mesh cylinder,
+			Material housing, Material metal, Material inset)
 		{
-			var reader = new GameObject(name);
-			reader.transform.SetParent(kitRoot, false);
-			Vector3 readerPos = new Vector3(centerX, 0.72f, 0.25f);
-			Quaternion readerRot = Quaternion.Euler(-34f, 0f, 0f);
-			reader.transform.localPosition = readerPos;
-			reader.transform.localRotation = readerRot;
-			Matrix4x4 readerMtx = Matrix4x4.TRS(readerPos, readerRot, Vector3.one);
-
-			QueueCombine(gunmetalInstances, boxMesh, readerMtx, Vector3.zero, Quaternion.identity, new Vector3(0.24f, 0.13f, 0.042f));
-			AddPart(reader.transform, "AimePadFace", boxMesh, cardFaceMat, new Vector3(-0.045f, 0.005f, 0.023f), Quaternion.identity, new Vector3(0.11f, 0.095f, 0.008f));
-			QueueCombine(chromeInstances, boxMesh, readerMtx, new Vector3(0.065f, 0.005f, 0.022f), Quaternion.identity, new Vector3(0.075f, 0.085f, 0.010f));
-			QueueCombine(darkGlassInstances, boxMesh, readerMtx, new Vector3(0.065f, 0.005f, 0.026f), Quaternion.identity, new Vector3(0.058f, 0.068f, 0.006f));
-			QueueCombine((ledIndex++ & 1) == 0 ? evenLedInstances : oddLedInstances, boxMesh, readerMtx, new Vector3(0f, 0.062f, 0.024f), Quaternion.identity, new Vector3(0.22f, 0.010f, 0.010f));
-
-			// Headphone jack & volume dial beside the reader.
-			QueueCombine(chromeInstances, cylMesh, readerMtx, new Vector3(-0.15f, -0.02f, 0.018f), Quaternion.Euler(90f, 0f, 0f), new Vector3(0.022f, 0.016f, 0.022f));
-			QueueCombine(chromeInstances, cylMesh, readerMtx, new Vector3(-0.15f, 0.025f, 0.020f), Quaternion.Euler(90f, 0f, 0f), new Vector3(0.028f, 0.022f, 0.028f));
+			var jack = new GameObject(name).transform;
+			jack.SetParent(root, false);
+			jack.localPosition = new Vector3(x, 0.786f, 0.235f);
+			AddPart(jack, "Housing", box, housing, Vector3.zero,
+				Quaternion.identity, new Vector3(0.069f, 0.074f, 0.031f));
+			var axis = Quaternion.Euler(90f, 0f, 0f);
+			AddPart(jack, "SocketRim", cylinder, metal, new Vector3(0f, 0f, 0.017f),
+				axis, new Vector3(0.025f, 0.008f, 0.025f));
+			AddPart(jack, "Socket", cylinder, inset, new Vector3(0f, 0f, 0.022f),
+				axis, new Vector3(0.013f, 0.004f, 0.013f));
 		}
 
 		static Renderer AddPart(
